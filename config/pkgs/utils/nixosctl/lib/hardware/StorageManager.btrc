@@ -125,7 +125,7 @@ class StorageManager {
         if (foreign.length > 0) { throw f"The device holds more than {self.library}: {Strings.join(foreign.sorted(), ", ")}. Move it off the device first."; }
         if (self.library.isEmpty() || !FileSystem.isDir(f"{mount}/{self.library}")) { return; }
         NixosLog.info(f"Checking that everything in {mount}/{self.library} is on the Drive (every file is read once)...");
-        if (!self.shell.run(f"drive adopt {ShellWords.quote(mount + "/" + self.library)} {ShellWords.quote(self.driveFolder)} --check", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false).ok()) {
+        if (!self.shell.run(f"btrdrive adopt {ShellWords.quote(mount + "/" + self.library)} {ShellWords.quote(self.driveFolder)} --check", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false).ok()) {
             throw "The device holds files that are not on the Drive. They would be lost; nothing was changed.";
         }
     }

@@ -143,7 +143,7 @@ class StorageScenario {
         self.pull();
         self.machine.waitUntil(f"(ls {self.drive.mount}/Games/Library 2>&1 || true) | grep -q 'No such device'");
         self.gone();  // the client let go, so the card's container could close
-        self.machine.waitUntil(f"drive status --runtime {self.drive.runtime} | grep -q 'waiting for the volume of Games/Library'");
+        self.machine.waitUntil(f"btrdrive status --runtime {self.drive.runtime} | grep -q 'waiting for the volume of Games/Library'");
         self.insert();
         self.mounted();
         try {
@@ -152,7 +152,7 @@ class StorageScenario {
             print(self.machine.succeed(f"(ls -la {self.drive.mount}/Games/Library 2>&1 || true); (cmp {self.drive.mount}/Games/Library/a.bin {self.drive.source}/a 2>&1 || true); btrdrive status --runtime {self.drive.runtime}; ls -la /sd/drive/tree /dev/disk/by-label/ 2>&1 | head -20; getfattr --absolute-names -d /sd/drive/tree {self.drive.store}/tree/Games/Library 2>&1 | head -20; journalctl -u btrdrive-door -u btrdrive-engine --no-pager | tail -20"));
             throw error;
         }
-        self.machine.waitUntil(f"! drive status --runtime {self.drive.runtime} | grep -q 'waiting for the volume'");  // the engine carries on
+        self.machine.waitUntil(f"! btrdrive status --runtime {self.drive.runtime} | grep -q 'waiting for the volume'");  // the engine carries on
         self.asleepReading();
         self.drive.stop("btrdrive-engine");
         self.drive.stop("btrdrive-door");

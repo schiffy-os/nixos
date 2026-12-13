@@ -57,14 +57,14 @@ class DriveFixture {
     }
 
     public void startDoor(string extra = "") {
-        self.machine.succeed(f"systemd-run --unit {self.unit}-door --collect drive door --store {self.store} --mount {self.mount} --runtime {self.runtime} --allow-others {extra}");
+        self.machine.succeed(f"systemd-run --unit {self.unit}-door --collect btrdrive door --store {self.store} --mount {self.mount} --runtime {self.runtime} --allow-others {extra}");
         self.machine.waitUntil(f"mountpoint -q {self.mount}");
         self.connected();
     }
 
-    public void connected() { self.machine.waitUntil(f"drive status --runtime {self.runtime} | grep -q 'door connected'"); }  // the engine has found the door
+    public void connected() { self.machine.waitUntil(f"btrdrive status --runtime {self.runtime} | grep -q 'door connected'"); }  // the engine has found the door
 
     public void stop(string unit) { self.machine.succeed(f"systemctl kill --signal=KILL {unit}.service || true; systemctl stop {unit}.service 2>/dev/null || true; systemctl reset-failed {unit}.service 2>/dev/null || true"); }
 
-    public string drive(string command) { return self.machine.succeed(f"drive {command} --runtime {self.runtime}"); }
+    public string drive(string command) { return self.machine.succeed(f"btrdrive {command} --runtime {self.runtime}"); }
 }

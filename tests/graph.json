@@ -942,7 +942,7 @@
     {
       "after": [],
       "id": "btrdrive-module",
-      "spec": "drive/module/test.json"
+      "spec": "btrdrive/module/test.json"
     },
     {
       "after": [],

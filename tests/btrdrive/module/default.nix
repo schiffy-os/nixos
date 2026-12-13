@@ -47,7 +47,7 @@ let
   }).config;
   engine = profile.systemd.services.btrdrive-engine.serviceConfig.ExecStart;
   door = profile.systemd.services.btrdrive-door.serviceConfig.ExecStart;
-  holds = message: condition: if condition then true else throw "drive adapter: ${message}";
+  holds = message: condition: if condition then true else throw "btrdrive adapter: ${message}";
 in assert holds "the engine runs as the admin user, on its store" (profile.systemd.services.btrdrive-engine.serviceConfig.User == "fixture" && lib.hasInfix "--store /var/lib/btrdrive/fixture " engine);
 assert holds "a pinned folder, a placement and a host's own ignore reach the engine" (lib.hasInfix "--pin Pinned" engine && lib.hasInfix "--place 'Games/Library=/sd/drive'" engine && lib.hasInfix "--ignore '*.host-adds-this'" engine);
 assert holds "the client's own ignores are still there" (lib.hasInfix "--ignore '*.part'" engine);

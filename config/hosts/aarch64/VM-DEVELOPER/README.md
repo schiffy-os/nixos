@@ -1,6 +1,6 @@
 # aarch64 VM-DEVELOPER Host
 
-Full ARM64 Linux development workstation VM for running under SVM on Apple Silicon:
+Full ARM64 Linux development workstation VM for running under BTRVM on Apple Silicon:
 
 - architecture: `aarch64-linux`
 - host entry: `config/hosts/aarch64/VM-DEVELOPER/default.nix`
