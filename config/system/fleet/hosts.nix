@@ -160,7 +160,7 @@ let
     };
   };
 
-  devicesToml = (pkgs.formats.toml {}).generate "ci-local-devices.toml" {
+  devicesToml = (pkgs.formats.toml {}).generate "btrci-devices.toml" {
     schema = 1;
     local_host = localHost;
     hosts = lib.mapAttrs renderHost config.settings.fleet.hosts;
@@ -168,7 +168,7 @@ let
 in {
   settings.fleet.hosts = defaultHosts;
 
-  environment.etc."ci-local/devices.toml" = lib.mkIf config.settings.fleet.catalog.enable {
+  environment.etc."btrci/devices.toml" = lib.mkIf config.settings.fleet.catalog.enable {
     source = devicesToml;
   };
 }

@@ -149,13 +149,13 @@ class StorageScenario {
         try {
             self.machine.waitUntil(f"cmp -s {self.drive.mount}/Games/Library/a.bin {self.drive.source}/a", 40);
         } catch (string error) {
-            print(self.machine.succeed(f"(ls -la {self.drive.mount}/Games/Library 2>&1 || true); (cmp {self.drive.mount}/Games/Library/a.bin {self.drive.source}/a 2>&1 || true); drive status --runtime {self.drive.runtime}; ls -la /sd/drive/tree /dev/disk/by-label/ 2>&1 | head -20; getfattr --absolute-names -d /sd/drive/tree {self.drive.store}/tree/Games/Library 2>&1 | head -20; journalctl -u drive-door -u drive-engine --no-pager | tail -20"));
+            print(self.machine.succeed(f"(ls -la {self.drive.mount}/Games/Library 2>&1 || true); (cmp {self.drive.mount}/Games/Library/a.bin {self.drive.source}/a 2>&1 || true); btrdrive status --runtime {self.drive.runtime}; ls -la /sd/drive/tree /dev/disk/by-label/ 2>&1 | head -20; getfattr --absolute-names -d /sd/drive/tree {self.drive.store}/tree/Games/Library 2>&1 | head -20; journalctl -u btrdrive-door -u btrdrive-engine --no-pager | tail -20"));
             throw error;
         }
         self.machine.waitUntil(f"! drive status --runtime {self.drive.runtime} | grep -q 'waiting for the volume'");  // the engine carries on
         self.asleepReading();
-        self.drive.stop("drive-engine");
-        self.drive.stop("drive-door");
+        self.drive.stop("btrdrive-engine");
+        self.drive.stop("btrdrive-door");
         self.machine.succeed(f"umount -l {self.drive.mount} || true");
     }
 

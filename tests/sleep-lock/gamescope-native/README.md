@@ -91,7 +91,7 @@ compositor through AMD native context.
 The fixture therefore pins the guest's `hardware.graphics.package` to Mesa
 26.2.6 from the nixpkgs revision that last passed. Remove the pin when a later
 Mesa passes the control node without it. No upstream report has been filed:
-[issue 2](https://github.com/schiffy91/nixos/issues/2).
+[issue 2](https://github.com/schiffy-os/nixos/issues/2).
 
 ## Real suspend in the guest
 
@@ -111,7 +111,7 @@ reproduction identifies a native-context VM power-management failure
 independent of the root lock. It does not establish real Steam Deck suspend
 behavior. No kernel, QEMU, Mesa, or Gamescope patch was added to hide it, and
 neither assertions nor production GPU handling were changed to conceal the
-failures. This is [issue 1](https://github.com/schiffy91/nixos/issues/1).
+failures. This is [issue 1](https://github.com/schiffy-os/nixos/issues/1).
 
 virtio does not reproduce the Deck's AMD-specific color properties either, so
 these runs validate the shared lock lifecycle and not the display-state reset

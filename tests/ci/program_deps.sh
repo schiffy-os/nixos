@@ -35,6 +35,6 @@ expected='DEPS_main := app/Main.btrc app/btrc.toml app/lib/Deeper.btrc app/lib/H
 cd "$root"
 power=$(python3 ci/btrc-deps.py power_test=tests/core/PowerTests.btrc)
 [[ "$power" == *" tests/core/PowerTests.btrc"* ]] || { echo "a program is not made from its own entry"; exit 1; }
-if [[ "$power" == *"config/pkgs/utils/drive/"* || "$power" == *"tests/drive/"* ]]; then echo "the power suite is listed as made from Drive"; exit 1; fi
+if [[ "$power" == *"config/pkgs/utils/btrdrive/"* || "$power" == *"tests/btrdrive/"* ]]; then echo "the power suite is listed as made from Drive"; exit 1; fi
 
 echo "PASS: a program is made from what its imports reach, their manifests and headers, and nothing else"

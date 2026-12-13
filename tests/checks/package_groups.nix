@@ -91,8 +91,8 @@ let
     steamDefinitions = deck.configuration.options.programs.steam.package.definitionsWithLocations;
   in
     check (!noGaming.programs.steam.enable && !noGaming.services.sunshine.enable
-      && !(noGaming.environment.sessionVariables ? SEMU_TARGET) && noGaming.settings.apps.utils.drive.pinned == [])
-      "Disabling gaming must disable Steam, Sunshine, Semu and its library sync."
+      && !(noGaming.environment.sessionVariables ? BTREMU_TARGET) && noGaming.settings.apps.utils.btrdrive.pinned == [])
+      "Disabling gaming must disable Steam, Sunshine, BTREmu and its library sync."
     ++ check (!noDev.programs.zsh.enable && !(builtins.elem "claude-code" (names noDev))
       && !(builtins.elem "codex" (names noDev)) && !(builtins.elem "lmstudio" (names noDev)))
       "Disabling dev must disable its shell and shared development packages."
@@ -116,13 +116,13 @@ let
     ++ check (lib.all (host: host.settings.apps.utils.chrome.passwordStore == "basic") [ desktop.config handheld ])
       "Chrome keeps its own key on every machine and asks no wallet: the disks are encrypted."
     ++ check (let
-        songs = "${desktop.config.settings.apps.utils.drive.mountPoint}/media/Games/Rocksmith/dlc";
+        songs = "${desktop.config.settings.apps.utils.btrdrive.mountPoint}/media/Games/Rocksmith/dlc";
         game = "${desktop.config.settings.users.admin.homeDirectory}/.local/share/Steam/steamapps/common/Rocksmith2014/dlc";
       in desktop.config.settings.apps.gaming.rocksmith.songsPath == songs
-        && lib.elem "media/Games/Rocksmith" desktop.config.settings.apps.utils.drive.pinned
+        && lib.elem "media/Games/Rocksmith" desktop.config.settings.apps.utils.btrdrive.pinned
         && lib.hasInfix "ln -sfn \"${songs}\" \"${game}\"" desktop.config.system.activationScripts.rocksmith.text
         && !(desktop.config.systemd.user.timers ? rocksmith-songs) && !(desktop.config.settings.apps.gaming.rocksmith ? drive)
-        && !(lib.elem "media/Games/Rocksmith" handheld.settings.apps.utils.drive.pinned))
+        && !(lib.elem "media/Games/Rocksmith" handheld.settings.apps.utils.btrdrive.pinned))
       "Rocksmith reads its songs through one link from the game's folder to songsPath; FRACTAL-NORTH points that at a Drive folder it keeps downloaded, and nothing copies or syncs."
     ++ check (lib.hasSuffix " --machine FRACTAL-NORTH" desktop.config.systemd.services.steam-shortcuts.serviceConfig.ExecStart
         && lib.hasSuffix " --machine STEAM-DECK-OLED" handheld.systemd.services.steam-shortcuts.serviceConfig.ExecStart)
@@ -182,29 +182,29 @@ let
       [ noApps noUtils (disabled "utils.chrome") ])
       "Disabling Chrome or its package groups must remove PWA installation policy and launcher watching."
     ++ check (lib.all (config:
-      !(config.environment.sessionVariables ? SEMU_ROOT)
-      && config.settings.apps.utils.drive.enable && lib.elem "media/Games/Emulation" config.settings.apps.utils.drive.pinned
-      && config.systemd.services ? drive-door && config.systemd.services ? drive-engine && config.systemd.services ? drive-push
-      && lib.hasInfix "--ignore '*.semu-partial'" config.systemd.services.drive-engine.serviceConfig.ExecStart
-      && lib.hasInfix "--pin media/Games/Emulation" config.systemd.services.drive-engine.serviceConfig.ExecStart
+      !(config.environment.sessionVariables ? BTREMU_ROOT)
+      && config.settings.apps.utils.btrdrive.enable && lib.elem "media/Games/Emulation" config.settings.apps.utils.btrdrive.pinned
+      && config.systemd.services ? btrdrive-door && config.systemd.services ? btrdrive-engine && config.systemd.services ? btrdrive-push
+      && lib.hasInfix "--ignore '*.btremu-partial'" config.systemd.services.btrdrive-engine.serviceConfig.ExecStart
+      && lib.hasInfix "--pin media/Games/Emulation" config.systemd.services.btrdrive-engine.serviceConfig.ExecStart
       && lib.elem "/var/lib/drive" config.settings.disk.immutability.persist.paths)
       [ desktop.config handheld plain ])
-      "Semu's library must be its Drive folder in place on every machine: no root of its own, kept downloaded by the Drive client, with no second copy and no sync beside it."
-    ++ check (desktop.config.settings.apps.utils.drive.placements == {}
+      "BTREmu's library must be its Drive folder in place on every machine: no root of its own, kept downloaded by BTRDrive, with no second copy and no sync beside it."
+    ++ check (desktop.config.settings.apps.utils.btrdrive.placements == {}
       && handheld.settings.disk.storage ? sdcard
-      && handheld.settings.apps.utils.drive.placements == { "media/Games/Emulation" = "/sd/drive"; }
-      && lib.hasInfix "--place 'media/Games/Emulation=/sd/drive'" handheld.systemd.services.drive-door.serviceConfig.ExecStart
-      && lib.hasInfix "--place-device '/sd/drive=/dev/disk/by-label/SD-crypt'" handheld.systemd.services.drive-engine.serviceConfig.ExecStart
+      && handheld.settings.apps.utils.btrdrive.placements == { "media/Games/Emulation" = "/sd/drive"; }
+      && lib.hasInfix "--place 'media/Games/Emulation=/sd/drive'" handheld.systemd.services.btrdrive-door.serviceConfig.ExecStart
+      && lib.hasInfix "--place-device '/sd/drive=/dev/disk/by-label/SD-crypt'" handheld.systemd.services.btrdrive-engine.serviceConfig.ExecStart
       && lib.hasInfix "/dev/disk/by-label/SD-crypt" handheld.environment.etc.crypttab.text
       && lib.any (mount: mount.where == "/sd") handheld.systemd.mounts
       && lib.elem pkgs.e2fsprogs handheld.environment.systemPackages && lib.elem pkgs.cryptsetup handheld.environment.systemPackages
-      && plain.settings.apps.utils.drive.placements == { "media/Games/Emulation" = "/run/media/alexanderschiffhauer/SD/drive"; }
-      && lib.hasInfix "--place 'media/Games/Emulation=/run/media/alexanderschiffhauer/SD/drive'" plain.systemd.services.drive-door.serviceConfig.ExecStart
-      && lib.hasInfix "--place-device '/run/media/alexanderschiffhauer/SD/drive=/dev/disk/by-label/SD'" plain.systemd.services.drive-engine.serviceConfig.ExecStart
+      && plain.settings.apps.utils.btrdrive.placements == { "media/Games/Emulation" = "/run/media/alexanderschiffhauer/SD/drive"; }
+      && lib.hasInfix "--place 'media/Games/Emulation=/run/media/alexanderschiffhauer/SD/drive'" plain.systemd.services.btrdrive-door.serviceConfig.ExecStart
+      && lib.hasInfix "--place-device '/run/media/alexanderschiffhauer/SD/drive=/dev/disk/by-label/SD'" plain.systemd.services.btrdrive-engine.serviceConfig.ExecStart
       && !(plain.environment.etc ? crypttab))
-      "The Deck keeps the library on its card through the Drive client: on the encrypted card at /sd, or, without the volume settings.disk.storage.sdcard, on the plain card as Jovian mounts it."
-    ++ check (lib.all (path: !(lib.hasInfix "semu" path) && !(lib.hasSuffix "/ES-DE" path)) desktop.config.settings.disk.immutability.persist.paths)
-      "Semu must persist nothing of its own: every asset lives in its library and its state is disposable."
+      "The Deck keeps the library on its card through BTRDrive: on the encrypted card at /sd, or, without the volume settings.disk.storage.sdcard, on the plain card as Jovian mounts it."
+    ++ check (lib.all (path: !(lib.hasInfix "btremu" path) && !(lib.hasSuffix "/ES-DE" path)) desktop.config.settings.disk.immutability.persist.paths)
+      "BTREmu must persist nothing of its own: every asset lives in its library and its state is disposable."
     ++ check (handheld.settings.apps.gaming.sunshine.capture == "auto" && desktop.config.settings.apps.gaming.sunshine.capture == "kwin")
       "Sunshine must preserve the Deck's automatic session capture and desktop KWin capture."
     ++ check (lib.length steamDefinitions == 1

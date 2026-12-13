@@ -1,12 +1,12 @@
-{ config, pkgs, lib, inputs, protonSge, winePrefixDpi, gameLaunch, assetto, ... }:
+{ config, pkgs, lib, inputs, proton, winePrefixDpi, gameLaunch, assetto, ... }:
 let
   user = config.settings.users.admin.username;
   home = config.settings.users.admin.homeDirectory;
   steamPath = "${home}/.local/share/Steam";
-  protonSgeName = protonSge.name;  # patched Wayland+SNI build
+  protonName = proton.name;  # patched Wayland+SNI build
   defaultLaunchPrefix = "${winePrefixDpi.launchPrefix} PROTON_ENABLE_HDR=1 DXVK_HDR=1";  # DPI into the prefix registry; no hdr_wsi layer (driver does HDR natively)
   games = import ./games.nix {
-    inherit protonSgeName;
+    inherit protonName;
     inherit assetto;
     rsSampleSize = config.settings.apps.gaming.rocksmith.sampleSize;
     rsSampleRate = config.settings.apps.gaming.rocksmith.sampleRate;
@@ -18,7 +18,7 @@ let
   inherit (import ./lib.nix { inherit pkgs inputs; }) configureSteamApps;
   whenSteamIsClosed = import ./when-closed.nix { inherit pkgs user; ready = "${config.systemd.package}/bin/systemd-notify --ready"; };
   configureApps = lib.concatStringsSep " " [
-    "${configureSteamApps}/bin/configure-steam-apps" "--steam-path" (lib.escapeShellArg steamPath) "--default-tool" (lib.escapeShellArg protonSgeName)
+    "${configureSteamApps}/bin/configure-steam-apps" "--steam-path" (lib.escapeShellArg steamPath) "--default-tool" (lib.escapeShellArg protonName)
     "--default-launch-prefix" (lib.escapeShellArg defaultLaunchPrefix) "--launch-wrapper" (lib.escapeShellArg gameLaunch.protonPrefix) "--app-config" "${appConfig}"
   ];
 in {
@@ -28,8 +28,8 @@ in {
       settings.apps.gaming.steam.shortcuts = lib.mapAttrs (_: shortcut: lib.mkDefault shortcut) (
         lib.optionalAttrs apps.gaming.battlenet.enable {
           "Battle.net" = { exe = "/etc/profiles/per-user/${user}/bin/battlenet"; } // artwork.battlenet;
-        } // lib.optionalAttrs apps.gaming.semu.enable {
-          Semu = { exe = "/run/current-system/sw/bin/semu-es-de"; } // artwork.semu;
+        } // lib.optionalAttrs apps.gaming.btremu.enable {
+          BTREmu = { exe = "/run/current-system/sw/bin/btremu-es-de"; } // artwork.btremu;
         } // lib.optionalAttrs apps.utils.chrome.enable {
           Chrome = { exe = "/run/current-system/sw/bin/google-chrome-stable"; } // artwork.chrome;
         } // lib.optionalAttrs apps.gaming.moonlight.enable {
@@ -53,7 +53,7 @@ in {
     {
       _module.args.steam = { inherit configureSteamApps; };
     }
-    (lib.mkIf (config.settings.apps.gaming.steam.protonSge.enable) {
+    (lib.mkIf (config.settings.apps.gaming.steam.proton.enable) {
       # The compatibility tool of each game and its launch options, written while Steam is closed: before
       # the session at boot, at an update that changes what is declared (the unit changes, and a changed
       # unit that is active is started anew), and when Steam has just exited (it saves config.vdf as it

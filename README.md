@@ -1,10 +1,10 @@
 # nixos
 
-Declarative NixOS and macOS (`nix-darwin`) fleet configuration managed by `nixosctl`, a native CLI and system tray written in [BTRC](https://github.com/schiffy91/btrc), backed by a declarative QEMU VM test graph.
+Declarative NixOS and macOS (`nix-darwin`) fleet configuration managed by `nixosctl`, a native CLI and system tray written in [BTRC](https://github.com/btr-apps/btrc), backed by a declarative QEMU VM test graph.
 
 ## What is inside
 
-- **Immutable Linux hosts with signed boot chains**: Btrfs root and home reset at boot via [`schiffy91/immutability`](https://github.com/schiffy91/immutability), Lanzaboote Secure Boot with self-owned PK/KEK/db keys, a built-in signed recovery UKI, TPM2 LUKS unlock, and 1Password SSH-agent `sudo`.
+- **Immutable Linux hosts with signed boot chains**: Btrfs root and home reset at boot via [`schiffy-os/immutability`](https://github.com/schiffy-os/immutability), Lanzaboote Secure Boot with self-owned PK/KEK/db keys, a built-in signed recovery UKI, TPM2 LUKS unlock, and 1Password SSH-agent `sudo`.
 - **Native `nixosctl` management CLI and tray**: local updates and garbage collection, remote build-and-push deployment (`nixosctl deploy`), Wake-on-LAN and initrd unlock (`nixosctl wake`), `CLEAN` snapshot diffs, Secure Boot/TPM2/LUKS password convergence, and desktop controls for displays, audio, power profiles, caffeine, and encrypted external storage.
 - **Modular first-party packages**: standalone tools consumed as flake inputs behind thin `settings.*` adapters so product development stays isolated from host configuration.
 - **Split Linux and macOS pins**: Linux (`nixpkgs`, `home-manager`, `disko`, `lanzaboote`, `jovian`) and macOS (`nixpkgs-darwin`, `home-manager-darwin`, `nix-darwin`) update independently without forcing cross-platform rebuilds.
@@ -30,15 +30,15 @@ Each Linux host exposes three targets:
 
 | Input | Purpose | Adapter |
 | --- | --- | --- |
-| [`schiffy91/btrc`](https://github.com/schiffy91/btrc) | Compiler, stdlib, `lib.buildPackage`, `lib.vmTest`, and LSP | `flake.nix` |
-| [`schiffy91/immutability`](https://github.com/schiffy91/immutability) | Boot-time Btrfs subvolume resets and persistence | `config/system/storage/immutability/` |
-| [`schiffy91/drive`](https://github.com/schiffy91/drive) | Native Google Drive mount and sync client | `config/pkgs/utils/drive/` |
-| [`schiffy91/vpn`](https://github.com/schiffy91/vpn) | WireGuard switch and kill switch | `config/pkgs/utils/vpn.nix` |
-| [`schiffy91/deckpad`](https://github.com/schiffy91/deckpad) | Steam Deck as a network controller | `config/pkgs/gaming/deckpad/` |
-| [`schiffy91/proton-sge`](https://github.com/schiffy91/proton-sge) | Patched GE-Proton build for Steam/Rocksmith/Battle.net | `config/pkgs/gaming/proton/` |
-| [`schiffy91/semu`](https://github.com/schiffy91/semu) | Multi-system emulator launcher and renderer | `config/pkgs/gaming/semu/` |
-| [`schiffy91/steam-cli`](https://github.com/schiffy91/steam-cli) | Steam shortcut library used by gaming tools and Semu | `config/pkgs/gaming/steam/` |
-| [`schiffy91/ci-local`](https://github.com/schiffy91/ci-local) | Signed local CI passes consumed by GitHub Actions | `ci/local.json` |
+| [`btr-apps/btrc`](https://github.com/btr-apps/btrc) | Compiler, stdlib, `lib.buildPackage`, `lib.vmTest`, and LSP | `flake.nix` |
+| [`schiffy-os/immutability`](https://github.com/schiffy-os/immutability) | Boot-time Btrfs subvolume resets and persistence | `config/system/storage/immutability/` |
+| [`btr-apps/btrdrive`](https://github.com/btr-apps/btrdrive) | Native Google Drive mount and sync client | `config/pkgs/utils/btrdrive/` |
+| [`btr-apps/btrvpn`](https://github.com/btr-apps/btrvpn) | WireGuard switch and kill switch | `config/pkgs/utils/btrvpn.nix` |
+| [`schiffy-gaming/deckpad`](https://github.com/schiffy-gaming/deckpad) | Steam Deck as a network controller | `config/pkgs/gaming/deckpad/` |
+| [`schiffy-gaming/proton`](https://github.com/schiffy-gaming/proton) | Patched GE-Proton build for Steam/Rocksmith/Battle.net | `config/pkgs/gaming/proton/` |
+| [`btr-apps/btremu`](https://github.com/btr-apps/btremu) | Multi-system emulator launcher and renderer | `config/pkgs/gaming/btremu/` |
+| [`schiffy-gaming/steam-cli`](https://github.com/schiffy-gaming/steam-cli) | Steam shortcut library used by gaming tools and BTREmu | `config/pkgs/gaming/steam/` |
+| [`btr-apps/btrci`](https://github.com/btr-apps/btrci) | Signed local CI passes consumed by GitHub Actions | `ci/local.json` |
 
 ## Common commands
 
@@ -77,7 +77,7 @@ ci/checks.sh                                   # build all flake checks for the 
 nix flake check --all-systems --no-build       # evaluate all Linux and Darwin outputs
 make -C tests graph-status                     # inspect VM E2E graph state
 make -C tests graph-full                       # run the declarative QEMU VM test graph
-ci-local run && ci-local push                  # record local passes and push
+btrci run && btrci push                  # record local passes and push
 ```
 
 ## Layout
@@ -89,7 +89,7 @@ config/outputs/         Host registry, NixOS/Darwin/Home/disko/installer outputs
 config/system/          Shared NixOS and nix-darwin modules and option catalogs
 config/pkgs/            Dev, desktop (Plasma 6), gaming, utility modules, and nixosctl BTRC source
 tests/                  Declarative VM test graph, scenario specs, and unit tests
-ci/                     Binary cache target list, check runners, and ci-local job table
+ci/                     Binary cache target list, check runners, and btrci job table
 ```
 
 ## Further reading

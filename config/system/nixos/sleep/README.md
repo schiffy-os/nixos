@@ -46,14 +46,14 @@ running compositor/client. Service tests exercise actual systemd user-unit
 stop/start conditions with harmless fixture processes, not a paired stream.
 A VM has none of the Deck's panel, digitizer or firmware suspend, and its
 native-context GPU loses state on real suspend even in the unlocked control
-([issue 1](https://github.com/schiffy91/nixos/issues/1)).
+([issue 1](https://github.com/schiffy-os/nixos/issues/1)).
 
 The Gaming policy is deployed on the physical Deck. There it has been seen
 through deep suspend, a Power-button wake and a touch-password return to the
 original Gaming Mode session, and through an RTC wake after 60 seconds with
 the same boot ID and Gamescope PID, Wi-Fi restored and the password display
 ready. Audible playback and extended gameplay after a resume were not tested
-([issue 16](https://github.com/schiffy91/nixos/issues/16)). Readiness failures
+([issue 16](https://github.com/schiffy-os/nixos/issues/16)). Readiness failures
 are logged through syslog without tracing password input. Native Plasma
 automatic locking is also enabled.
 

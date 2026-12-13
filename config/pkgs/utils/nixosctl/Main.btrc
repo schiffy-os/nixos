@@ -132,7 +132,7 @@ class NixosCtl {
         return false;
     }
 
-    public int immutability(Vector<string> words) {  /* schiffy91/immutability's tool, which reads its own settings */
+    public int immutability(Vector<string> words) {  /* schiffy-os/immutability's tool, which reads its own settings */
         var command = "immutability";
         for word in words { command = f"{command} {ShellWords.quote(word)}"; }
         return UnixShell().run(command, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false).code;

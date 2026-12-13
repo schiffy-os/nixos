@@ -13,7 +13,7 @@ composition and resolution; no generic icon-to-banner generator remains.
 
 | App | Artwork source | Selection |
 | --- | --- | --- |
-| Semu | [ES-DE](https://www.steamgriddb.com/game/5323156) | Illustrated retro cover, current ES-DE wordmark, console photography hero |
+| BTREmu | [ES-DE](https://www.steamgriddb.com/game/5323156) | Illustrated retro cover, current ES-DE wordmark, console photography hero |
 | Battle.net | [Battle.net](https://www.steamgriddb.com/game/5248250) | Blue branded covers, character panorama, transparent Battle.net wordmark |
 | Chrome | [Google Chrome](https://www.steamgriddb.com/game/37126) | Light branded covers, offset Chrome hero, readable dark wordmark |
 | Moonlight | [Moonlight Game Streaming](https://www.steamgriddb.com/game/5323697) | Coordinated OmniDeath lunar covers, starfield hero and title |
@@ -21,7 +21,7 @@ composition and resolution; no generic icon-to-banner generator remains.
 
 Deck Pad (deckpad) is the exception: SteamGridDB has no art of a Deck
 acting as a Steam Controller. Its set is the `artwork` package of
-[`schiffy91/deckpad`](https://github.com/schiffy91/deckpad), where `assets/compose.py` builds it from the
+[`schiffy-gaming/deckpad`](https://github.com/schiffy-gaming/deckpad), where `assets/compose.py` builds it from the
 pictures on [Valve's Steam Controller page](https://store.steampowered.com/hardware/steamcontroller):
 the controller on kraft paper for the hero, the product photograph placed on
 the same paper for both covers, and Valve's controller glyph for the logo and
@@ -35,7 +35,7 @@ artwork from Steam. They do not need duplicate non-Steam shortcuts.
 
 `icons.nix` uses the packaged upstream icons for ES-DE, Moonlight, chiaki-ng and
 Chrome. Steam gets PNGs because its shortcut icon loader does not handle SVGs.
-KDE keeps the native application icons; Semu publishes ES-DE's scalable SVG as
+KDE keeps the native application icons; BTREmu publishes ES-DE's scalable SVG as
 `es-de`, matching its desktop entry and keeping it sharp at high DPI.
 
 `battlenet.png` is Blizzard's 256px application icon, extracted from Battle.net
@@ -54,12 +54,12 @@ The tools serve different workflows:
   change art within Gaming Mode. The Deck already has Decky Loader; install
   SteamGridDB from its plugin store. This repository does not install that plugin.
 - [Steam ROM Manager](https://github.com/SteamGridDB/steam-rom-manager) imports
-  individual ROMs and manages their Steam art. Our existing Semu shortcut opens
+  individual ROMs and manages their Steam art. Our existing BTREmu shortcut opens
   the whole library, so SRM is not needed to populate these launchers.
 - Inside ES-DE, use its [scraper and theme
   downloader](https://gitlab.com/es-de/emulationstation-de/-/blob/master/USERGUIDE.md).
   ScreenScraper/TheGamesDB media and ES-DE themes are independent of Steam art.
-  The Deck's existing Semu paths keep ROM media on the SD card; changing these
+  The Deck's existing BTREmu paths keep ROM media on the SD card; changing these
   launcher assets does not scrape ROMs or replace the user's ES-DE theme.
 
 The shared Steam module declares shortcuts only for enabled apps. Names and

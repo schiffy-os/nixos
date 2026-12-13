@@ -1,8 +1,8 @@
 {
-  "name": "drive-module",
-  "state": "drive-module",
-  "stateMaterial": "drive-module:{{arch}}:drv={{derivation}}",
-  "derivation": "tests/drive/module",
+  "name": "btrdrive-module",
+  "state": "btrdrive-module",
+  "stateMaterial": "btrdrive-module:{{arch}}:drv={{derivation}}",
+  "derivation": "tests/btrdrive/module",
   "workDir": ".vm/e2e/{{state}}-{{stateHashShort}}",
   "operations": [
     {

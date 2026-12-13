@@ -3,7 +3,7 @@ let
   tools = import ./package.nix { inherit pkgs inputs settings; };
   addons = import ./bundle.nix { inherit pkgs; inherit (config.settings.apps.gaming.wow) addons; };
   localAddons = config.settings.apps.gaming.wow.localAddonsDirectory;
-  driveMount = config.settings.apps.utils.drive.mountPoint;
+  driveMount = config.settings.apps.utils.btrdrive.mountPoint;
   settings = pkgs.writeText "wow-settings.json" (builtins.toJSON {
     inherit (config.settings.apps.gaming.wow) directory;
     inherit addons;
@@ -13,8 +13,8 @@ let
   });
 in lib.mkIf config.settings.apps.gaming.wow.enable {
   settings.apps.gaming.wow.addonOverrides = import ./overrides.nix;
-  settings.apps.utils.drive.pinned = lib.optional (
-    config.settings.apps.utils.drive.enable
+  settings.apps.utils.btrdrive.pinned = lib.optional (
+    config.settings.apps.utils.btrdrive.enable
     && localAddons != null
     && lib.hasPrefix "${driveMount}/" localAddons
   ) (lib.removePrefix "${driveMount}/" localAddons);

@@ -1,6 +1,6 @@
 ---
 name: design-director
-description: Use when reviewing, designing, or polishing UI and UX across native desktop apps (photo-editor, btrdaw, btrsmith, SVM, vpn, drive, semu). Runs a closed-loop adversarial critique (Live Filmstrip & Telemetry -> Blind User -> Ruthless Design Director -> UI/Toolkit Fix -> Repeat) until the app reaches Apple Pro Apps / Studio craft quality.
+description: Use when reviewing, designing, or polishing UI and UX across native desktop apps (btrphoto, btrdaw, btrguitar, btrvm, btrvpn, btrdrive, btremu). Runs a closed-loop adversarial critique (Live Filmstrip & Telemetry -> Blind User -> Ruthless Design Director -> UI/Toolkit Fix -> Repeat) until the app reaches Apple Pro Apps / Studio craft quality.
 metadata:
   short-description: Closed-loop Design Director and Blind User UI/UX craft system
 ---

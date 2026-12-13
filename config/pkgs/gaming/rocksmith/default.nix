@@ -1,4 +1,4 @@
-{ config, pkgs, lib, inputs, protonSge, ... }:
+{ config, pkgs, lib, inputs, proton, ... }:
 let
   enabled = config.settings.apps.gaming.rocksmith.enable;
   user = config.settings.users.admin.username;
@@ -63,12 +63,12 @@ let
   steamAppsPath = "${steamPath}/steamapps";
   gamePath = "${steamAppsPath}/common/Rocksmith2014";
   dlcPath = "${gamePath}/dlc";
-  protonPath = "${protonSge.path}/files";
+  protonPath = "${proton.path}/files";
   prefixPath = "${steamAppsPath}/compatdata/221680/pfx";
 in lib.mkIf enabled {
-  settings.apps.gaming.steam.protonSge.extraFiles = ./assets;  # wineasio32.dll and wineasio32.dll.so
+  settings.apps.gaming.steam.proton.extraFiles = ./assets;  # wineasio32.dll and wineasio32.dll.so
 
-  system.activationScripts.rocksmith = lib.stringAfter [ "userFolder" "protonSgeCompatTool" ] ''
+  system.activationScripts.rocksmith = lib.stringAfter [ "userFolder" "protonCompatTool" ] ''
     export PATH="${pkgs.coreutils}/bin:${pkgs.findutils}/bin:${pkgs.gnused}/bin:${pkgs.gnugrep}/bin:${pkgs.util-linux}/bin:$PATH"
     if [ -d "$(dirname "${songsPath}")" ]; then user_folder "${songsPath}"; fi  # never on a volume that is away
 

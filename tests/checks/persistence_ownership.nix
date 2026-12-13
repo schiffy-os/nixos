@@ -40,7 +40,7 @@ let
     ".local/share/applications" ".local/share/icons" ".local/share/desktop-directories"
     ".local/share/flatpak/db" ".config/dconf/user" ".config/kdeglobals"
   ];
-  noDrive = fixture { apps.utils.drive.enable = lib.mkForce false; };
+  noDrive = fixture { apps.utils.btrdrive.enable = lib.mkForce false; };
   noUtils = fixture { apps.utils.enable = lib.mkForce false; };
   noGaming = fixture { apps.gaming.enable = lib.mkForce false; };
   noApps = fixture { apps.enable = lib.mkForce false; };
@@ -52,7 +52,7 @@ let
   customHome = "/srv/persistence-admin";
   relocated = fixture { users.admin.homeDirectory = lib.mkForce customHome; };
   retained = fixture {
-    apps.utils.drive.enable = lib.mkForce false;
+    apps.utils.btrdrive.enable = lib.mkForce false;
     disk.immutability.persist.paths = [ hostPath drivePath ];
   };
   persistenceOnly = fixture { disk.immutability.enable = lib.mkForce false; };
@@ -63,7 +63,7 @@ let
     ++ check (includes (core ++ [ drivePath chromePath sunshinePath ] ++ mullvadPaths) enabled)
       "Core, enabled packages and a host contribution must all survive the list merge."
     ++ check (includes core noDrive && excludes [ drivePath ] noDrive)
-      "Disabling the Drive client must remove its state without removing core or host state."
+      "Disabling BTRDrive must remove its state without removing core or host state."
     ++ check (includes core noUtils && excludes ([ drivePath chromePath ] ++ mullvadPaths) noUtils)
       "Disabling utils must remove its package state while retaining core and host state."
     ++ check (includes core noGaming && excludes [ sunshinePath ] noGaming)
@@ -84,7 +84,7 @@ let
     ] relocated && !(lib.any (lib.hasPrefix "${home}/") (paths relocated)))
       "Admin persistence must follow homeDirectory, including shared desktop and package paths."
     ++ check (includes (core ++ [ drivePath ]) retained
-      && !(retained.systemd.services ? drive-door))
+      && !(retained.systemd.services ? btrdrive-door))
       "A host can explicitly retain state after disabling the owning feature."
     ++ check (paths persistenceOnly == paths enabled
       && lib.elem "local-fs.target" persistenceOnly.systemd.services.persistence-mounts.wantedBy

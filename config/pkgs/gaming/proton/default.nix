@@ -5,36 +5,36 @@ let
   home = "/home/${user}";
   protonDir = "${home}/Games/proton";
   compatDir = "${home}/.local/share/Steam/compatibilitytools.d";
-  enabled = config.settings.apps.gaming.steam.protonSge.enable;
-  protonSge = inputs.proton-sge.packages.${pkgs.stdenv.hostPlatform.system}.proton-sge.override {  # schiffy91/proton-sge
-    inherit (config.settings.apps.gaming.steam.protonSge) extraFiles;
+  enabled = config.settings.apps.gaming.steam.proton.enable;
+  proton = inputs.proton.packages.${pkgs.stdenv.hostPlatform.system}.proton.override {  # schiffy-gaming/proton
+    inherit (config.settings.apps.gaming.steam.proton) extraFiles;
   };
-  path = "${protonDir}/${protonSge.pname}";  # canonical, persisted with ~/Games
-  steamPath = "${compatDir}/${protonSge.pname}";
+  path = "${protonDir}/${proton.pname}";  # canonical, persisted with ~/Games
+  steamPath = "${compatDir}/${proton.pname}";
 in lib.mkMerge [
   {
     # Export both locations so anything in the OS can launch this build.
-    _module.args.protonSge = {
-      name = protonSge.pname;
-      package = protonSge;
+    _module.args.proton = {
+      name = proton.pname;
+      package = proton;
       inherit path steamPath;
     };
   }
   (lib.mkIf enabled {
     # Steam still needs it discoverable under its own tools directory.
-    programs.steam.extraCompatPackages = [ protonSge ];
+    programs.steam.extraCompatPackages = [ proton ];
 
-    system.activationScripts.protonSgeCompatTool = lib.stringAfter [ "userFolder" ] ''
+    system.activationScripts.protonCompatTool = lib.stringAfter [ "userFolder" ] ''
       export PATH="${pkgs.coreutils}/bin:$PATH"
       link_tool() {  # replace our symlink, preserve anything installed by hand
         target="$1"
         if [ -L "$target" ] || [ ! -e "$target" ]; then
-          ln -sfn "${protonSge}" "$target"
+          ln -sfn "${proton}" "$target"
         else
           backup="$target.manual-backup"
           [ -e "$backup" ] && backup="$backup.$(date +%s)"
           mv "$target" "$backup"
-          ln -s "${protonSge}" "$target"
+          ln -s "${proton}" "$target"
         fi
         chown -h ${user}:${group} "$target"
       }

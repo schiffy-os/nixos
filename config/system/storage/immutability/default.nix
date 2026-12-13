@@ -1,4 +1,4 @@
-# The reset at boot and what persists are schiffy91/immutability. This fills that module's options from this
+# The reset at boot and what persists are schiffy-os/immutability. This fills that module's options from this
 # configuration's settings, which hosts and modules keep setting, and keeps the default persisted paths.
 { config, inputs, lib, pkgs, ... }:
 let

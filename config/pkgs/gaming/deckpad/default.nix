@@ -1,4 +1,4 @@
-# Deck Pad is schiffy91/deckpad. This is what connects it to this configuration: the settings a host sets
+# Deck Pad is schiffy-gaming/deckpad. This is what connects it to this configuration: the settings a host sets
 # become the module's options, and what belongs to this configuration stays here: the firewall port, what an
 # erased root keeps, and the Steam shortcut with its pictures.
 { config, inputs, lib, pkgs, ... }:

@@ -3,7 +3,7 @@
 }:
 let
   pkgs = import inputs.nixpkgs { inherit system; };
-  programs = inputs.drive.packages.${system};
+  programs = inputs.btrdrive.packages.${system};
   cli = import ../../config/pkgs/utils/nixosctl/package.nix { inherit pkgs inputs; inherit (inputs.btrc.packages.${system}) btrcpy; lib = pkgs.lib; };
 in (import ../lib/vm-test.nix { inherit pkgs inputs; }) {
   name = "storage";
@@ -25,7 +25,7 @@ in (import ../lib/vm-test.nix { inherit pkgs inputs; }) {
       "-drive if=none,id=usbdrive,file=usbdrive.raw,format=raw"
       "-device usb-storage,bus=storage-usb.0,drive=usbdrive,serial=STORAGE"
     ];
-    environment.systemPackages = [ cli programs.drive programs.fake pkgs.cryptsetup pkgs.curl pkgs.attr pkgs.python3 ];
+    environment.systemPackages = [ cli programs.btrdrive programs.fake pkgs.cryptsetup pkgs.curl pkgs.attr pkgs.python3 ];
     virtualisation.memorySize = 4096;  # opening the container derives its key in memory
     # The machine must be able to sleep: a store shared with the host cannot be frozen, so it gets an image of its own.
     virtualisation.useNixStoreImage = true;
@@ -37,5 +37,5 @@ in (import ../lib/vm-test.nix { inherit pkgs inputs; }) {
     virtualisation.cores = 2;
   };
   scenario = ./Main.btrc;
-  extraFiles = [ ./DriveFixture.btrc ];  # the helpers of schiffy91/drive's own tests, as they were when the client moved: this scenario runs the client beside a card
+  extraFiles = [ ./DriveFixture.btrc ];  # the helpers of btr-apps/btrdrive's own tests, as they were when the client moved: this scenario runs the client beside a card
 }

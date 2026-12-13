@@ -9,11 +9,11 @@ let
   };
 in {
   assertions = hierarchy [ "settings" "apps" ] options.settings.apps apps null
-    ++ map (app: requires [ "gaming" app ] [ "gaming" "steam" "protonSge" ])
+    ++ map (app: requires [ "gaming" app ] [ "gaming" "steam" "proton" ])
       [ "assettocorsa" "battlenet" "rocksmith" ]
     ++ [ (requires [ "gaming" "wow" ] [ "gaming" "battlenet" ]) ]
     ++ map (app: {
       assertion = !apps.gaming.${app}.enable || (pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64);
       message = "settings.apps.gaming.${app}.enable requires an x86_64 Linux host.";
-    }) [ "steam" "assettocorsa" "battlenet" "rocksmith" "semu" "simracing" "wow" ];
+    }) [ "steam" "assettocorsa" "battlenet" "rocksmith" "btremu" "simracing" "wow" ];
 }

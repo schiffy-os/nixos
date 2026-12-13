@@ -58,7 +58,7 @@ Read `references/native-bindings.md` whenever creating or editing `btrc.toml` or
   - `Crypto`: `Library.Crypto.Hash`, `Library.Crypto.Keys`, `Library.Crypto.Channel`, `Library.Crypto.Primitives`.
   - `UI`: `Library.UI.Native` (windows, controls, `App`, `.Tray`, `.WebView`), `Library.UI.Canvas`, `Library.UI.Fonts`.
   - `GPU` (`Library.GPU` with first-party `btrc-gpu` and `@gpu` compute/vertex/pixel shaders; `wgpu-native` is retired), `ML` (`Library.ML`: tensors, activations, attention, GGUF/Safetensors, BLAS/GPU compute), `Media` (`Audio`, `Image`, `Realtime`, `Transport`), `Hardware` (`Bluetooth`, `HID`, `USB`), `Interop` (`Callback`, `DBus`, `COM`, `Java`), and `Library.Testing`.
-- Removed from the stdlib: `Library.Steam` is the `Steam` package of `schiffy91/steam-cli` (a flake input plus a `[dependencies]` path, imported as `import Steam.SteamShortcuts;`), `Library.Result` is gone (section 6), and `Library.Crypto.Sodium` is replaced by `Library.Crypto.Keys` and `Library.Crypto.Channel`.
+- Removed from the stdlib: `Library.Steam` is the `Steam` package of `schiffy-gaming/steam-cli` (a flake input plus a `[dependencies]` path, imported as `import Steam.SteamShortcuts;`), `Library.Result` is gone (section 6), and `Library.Crypto.Sodium` is replaced by `Library.Crypto.Keys` and `Library.Crypto.Channel`.
 
 ## 5. Idiomatic expressions, types, and collections
 

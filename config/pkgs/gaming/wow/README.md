@@ -259,7 +259,7 @@ represented in the raid grid rather than a duplicate tank stack.
 The geometry envelopes and profile-switch logic have automated checks; final
 font/art sizing and secure-frame behavior still require an in-game review, which
 the frames have not had since FlareUI 7.0
-([issue 7](https://github.com/schiffy91/nixos/issues/7)).
+([issue 7](https://github.com/schiffy-os/nixos/issues/7)).
 
 The display profiles share Friz Quadrata: body text 13, headings 15, and
 secondary values 11–12. Minimap fonts compensate for its native 90% scale.

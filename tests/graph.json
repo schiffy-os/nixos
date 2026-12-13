@@ -941,7 +941,7 @@
     },
     {
       "after": [],
-      "id": "drive-module",
+      "id": "btrdrive-module",
       "spec": "drive/module/test.json"
     },
     {
@@ -1113,7 +1113,7 @@
     "networking-roaming",
     "networking-wifi-scan",
     "immutability-feature-disable",
-    "drive-module",
+    "btrdrive-module",
     "gaming-runtime",
     "recovery-touch-keyboard"
   ],

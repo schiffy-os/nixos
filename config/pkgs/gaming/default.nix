@@ -2,14 +2,14 @@
   imports = [
     ./assettocorsa
     ./battlenet
-    ./btrsmith
+    ./btrguitar
     ./chiaki.nix
     ./deckpad
     ./game-run
     ./moonlight.nix
     ./proton
     ./rocksmith
-    ./semu
+    ./btremu
     ./simracing
     ./steam
     ./sunshine

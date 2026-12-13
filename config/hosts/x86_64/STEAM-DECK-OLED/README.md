@@ -9,7 +9,7 @@ holds package selections, Sunshine and emulator settings.
 Decky Loader runs from Jovian; install plugins from its store. The non-Steam
 shortcuts in `settings.apps.gaming.steam.shortcuts` are written to every Steam profile
 at boot, before Steam starts. The shared Steam module supplies complete artwork
-for enabled Battle.net, Semu, Chrome, Moonlight and chiaki-ng shortcuts. Entries
+for enabled Battle.net, BTREmu, Chrome, Moonlight and chiaki-ng shortcuts. Entries
 can specify `{ exe = "..."; icon = "..."; artwork = /path/to/images; }`; artwork
 changes preserve existing shortcut IDs, tags, controller settings and play history.
 Other shortcuts and custom artwork are left alone. While the desktop's Steam is
@@ -23,7 +23,7 @@ The **Deck Pad** shortcut (and a tray checkbox in Plasma) offers the
 Deck's controls to another machine as a Steam Controller, over the network
 and, when enabled, the USB-C cable and Bluetooth; hold **⋯** for two seconds
 to take them back. Started on a Deck that trusts no host yet, it lets a new
-one in for two minutes. See [Deck Pad](https://github.com/schiffy91/deckpad).
+one in for two minutes. See [Deck Pad](https://github.com/schiffy-gaming/deckpad).
 
 Both physical hosts enable `settings.apps.utils.desktop.enable` for the shared desktop
 packages and services under `config/pkgs`: Cider, mpv, the development CLIs, zsh,
@@ -44,13 +44,13 @@ when streaming stops. KRFB is installed with that feature.
 The SD card holds the entire emulation library, including emulator settings and
 mod links; the emulator programs live in the Nix store on the internal SSD. The
 card is the encrypted volume `sdcard` of `settings.disk.storage` (`card.nix`),
-mounted at `/sd`, and the Drive client keeps the library on it.
-Semu creates relative mod links and ownership records so moving the card to a
+mounted at `/sd`, and BTRDrive keeps the library on it.
+BTREmu creates relative mod links and ownership records so moving the card to a
 different mount point keeps them usable. After importing older state with broken
-links, close affected emulators and run `semu mods repair --target steam-deck`.
+links, close affected emulators and run `btremu mods repair --target steam-deck`.
 This reconnects only broken links for entries present in the configured mods
 library, leaves working foreign links and real files alone, and records old link
-targets in each emulator's `semu-mod-repairs.tsv`.
+targets in each emulator's `btremu-mod-repairs.tsv`.
 
 The disk layout is the shared one: LUKS over btrfs, immutability, the recovery
 partition and a swapfile large enough to hibernate. The disk is unlocked only
@@ -117,7 +117,7 @@ under `/var/lib/nixos/secureboot-backups/STEAM-DECK-OLED`. A USB drive prepared
 as `DECKRESCUE`, with the signed recovery UKI at `EFI/BOOT/BOOTX64.EFI`, has
 booted the Deck, unlocked the disk and mounted the installed system under
 `/mnt`. Physical firmware key removal has not been exercised
-([issue 16](https://github.com/schiffy91/nixos/issues/16)).
+([issue 16](https://github.com/schiffy-os/nixos/issues/16)).
 
 The non-SDC (BOE) panel skips Valve's SDC-only mura calibration; `galileo-mura`
 is patched so that deliberate skip exits cleanly instead of leaving
@@ -130,7 +130,7 @@ is ready. Without that handoff, login can clear the keyboard's first drawing.
 The `recovery-touch-keyboard` graph test checks the boot screenshot and enters
 mixed-case text, spaces and Enter through a virtual touchscreen into the real
 console. The physical Deck's display and touch alignment still need verification
-([issue 16](https://github.com/schiffy91/nixos/issues/16)).
+([issue 16](https://github.com/schiffy-os/nixos/issues/16)).
 
 `nixosctl secure-boot disable` now uses the current private platform key to
 authenticate PK-only removal, retaining KEK/db and signed boot/recovery images.
@@ -210,7 +210,7 @@ unchanged and Wi-Fi back. `systemctl suspend` queues sleep asynchronously, so a
 test that sets an RTC alarm waits for the kernel suspend-success counter to
 advance and the suspend service to finish before cancelling it. Both ALSA sound
 cards remained present; audible playback and extended gameplay after resume
-were not tested ([issue 16](https://github.com/schiffy91/nixos/issues/16)).
+were not tested ([issue 16](https://github.com/schiffy-os/nixos/issues/16)).
 
 The Deck selects `settings.sleep.suspendMode = "deep"`. The pinned Valve
 kernel [explicitly rejects s2idle on Jupiter/Galileo](https://github.com/Jovian-Experiments/linux/blob/7.2.10-valve1/kernel/power/suspend.c),
@@ -330,4 +330,4 @@ still require testing on the physical panel.
 The VM tests cover the LUKS, swapfile, hibernate and immutability path, but on
 the architecture of whichever machine ran the graph — `immutability-hibernate`
 declares no `arch` — not on Deck hardware. What still needs the device is in
-[issue 16](https://github.com/schiffy91/nixos/issues/16).
+[issue 16](https://github.com/schiffy-os/nixos/issues/16).

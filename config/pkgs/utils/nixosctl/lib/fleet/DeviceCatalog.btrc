@@ -78,7 +78,7 @@ class DeviceCatalog {
     }
 
     class string defaultPath() {
-        return Environment.get("CI_LOCAL_DEVICES", "/etc/ci-local/devices.toml");
+        return Environment.get("BTRCI_DEVICES", "/etc/btrci/devices.toml");
     }
 
     class Vector<string> readStringArray(TOMLTable table, string key) {

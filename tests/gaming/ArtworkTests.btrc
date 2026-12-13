@@ -13,7 +13,7 @@ class ArtworkTests {
     }
 
     class void check(string root) {
-        Check.equal(FileSystem.listDir(root).sorted().join(","), "battlenet,chiaki,chrome,deckpad,moonlight,semu", "artwork applications");
+        Check.equal(FileSystem.listDir(root).sorted().join(","), "battlenet,btremu,chiaki,chrome,deckpad,moonlight", "artwork applications");
         for app in FileSystem.listDir(root) {
             var directory = PathTools.join(root, app);
             for name in ["p", "landscape", "_hero"] {

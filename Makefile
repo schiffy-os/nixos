@@ -133,7 +133,7 @@ dirs: | tests/testkit
 tests/testkit: flake.lock
 	ln -sfn "$$(nix eval --raw --no-warn-dirty --inputs-from . 'btrc#lib.testkit')" $@
 
-# The steam tools read and write Steam's shortcut file through the Steam package of schiffy91/steam-cli. Their
+# The steam tools read and write Steam's shortcut file through the Steam package of schiffy-gaming/steam-cli. Their
 # manifest names it beside their sources: a Nix build places it there, and here it is linked there from the
 # steam-cli this repository's lock names.
 STEAM_PACKAGE := config/pkgs/gaming/steam/steam-cli

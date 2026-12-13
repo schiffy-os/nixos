@@ -6,15 +6,15 @@
     gaming.chiaki.enable = true;
     gaming.deckpad = { enable = true; role = "controller"; usb = true; };  # this Deck's controls as a Steam Controller for FRACTAL-NORTH; usb needs the BIOS port in DRD mode
     utils.desktop.enable = true;
-    utils.vpn.enable = true;
+    utils.btrvpn.enable = true;
     utils.nixosctl.caffeine.enable = false;
-    gaming.steam.protonSge.enable = true;
+    gaming.steam.proton.enable = true;
     gaming.sunshine = {
       capture = "auto";  # KWin virtual display in Plasma; KMS in Gaming Mode
     };
     gaming.battlenet.enable = true;
     gaming.rocksmith.enable = false;
     gaming.assettocorsa.enable = false;
-    gaming.semu.target = "steam-deck";
+    gaming.btremu.target = "steam-deck";
   };
 }

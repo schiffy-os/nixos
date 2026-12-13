@@ -231,7 +231,7 @@ class Installer {
         if (rev.isEmpty() || rev == "master") {
             rev = "main";
         }
-        var flake = ShellWords.quote(f"github:schiffy91/btrc/{rev}#btrc-vscode");
+        var flake = ShellWords.quote(f"github:btr-apps/btrc/{rev}#btrc-vscode");
         var build = self.shell.run(f"{self.config.nixCommand()} build --no-link --print-out-paths {flake}", stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
         var source = ShellWords.quote(f"{build.trimmed()}/share/vscode/extensions/btrc-dev.btrc");
         var directory = ShellWords.quote(self.debugExtensionsDir());

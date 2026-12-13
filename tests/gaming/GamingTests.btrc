@@ -53,7 +53,7 @@ class GamingTests {
         var declaration = f"{self.root}/declared.json";
         var desired = JSONValue.makeObject();
         var app = JSONValue.makeObject();
-        app.set("compatTool", JSONValue.makeString("proton-sge"));
+        app.set("compatTool", JSONValue.makeString("proton"));
         app.set("launchOptions", JSONValue.makeString("dpi exec -- assetto launch -- %command%"));
         desired.set("244210", app);
         for mode in ["disabled", "enabled", "default"] {
@@ -65,7 +65,7 @@ class GamingTests {
             var mapping = SteamVdf.at(SteamVdf.read(globalPath), ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"]);
             Expect.isTrue(mapping.get("0").get("name").asString() == "keep-default");
             Expect.isTrue(mapping.get("805550").get("name").asString() == "keep-acc");
-            Expect.isTrue(mapping.get("244210").get("name").asString() == "proton-sge");
+            Expect.isTrue(mapping.get("244210").get("name").asString() == "proton");
             for user in ["1", "2"] {
                 var path = f"{steam}/userdata/{user}/config/localconfig.vdf";
                 var document = SteamVdf.read(path).get("UserLocalConfigStore");
@@ -143,7 +143,7 @@ class GamingTests {
         var path = f"{steam}/userdata/1/config/shortcuts.vdf";
         ModTree.writeBytes(path, self.shortcutFile([foreign, stale, played]));
         var declaration = f"{self.root}/shortcuts.json";
-        ModTree.write(declaration, "{\"Moonlight\":\"/run/current-system/sw/bin/moonlight\",\"Chrome\":\"/run/current-system/sw/bin/google-chrome-stable\",\"Semu\":\"/run/current-system/sw/bin/semu-es-de\"}");
+        ModTree.write(declaration, "{\"Moonlight\":\"/run/current-system/sw/bin/moonlight\",\"Chrome\":\"/run/current-system/sw/bin/google-chrome-stable\",\"BTREmu\":\"/run/current-system/sw/bin/btremu-es-de\"}");
         var command = Command(f"{ShellWords.quote(self.tools)}/install-steam-shortcuts");
         command.flag("--steam-path", steam).flag("--shortcuts", declaration);
         UnixShell().run(command.render(), throwOnFailure=true);
@@ -152,7 +152,7 @@ class GamingTests {
         Expect.isTrue(entries.get(0).body() == foreign);
         Expect.isTrue(entries.get(1).body() == played);
         Expect.isTrue(entries.get(2).name == "Moonlight" && entries.get(2).runs("/run/current-system/sw/bin/moonlight"));
-        Expect.isTrue(entries.get(3).body() == SteamShortcut.create("Semu", "/run/current-system/sw/bin/semu-es-de").body());
+        Expect.isTrue(entries.get(3).body() == SteamShortcut.create("BTREmu", "/run/current-system/sw/bin/btremu-es-de").body());
         var before = ModTree.read(path);
         UnixShell().run(command.render(), throwOnFailure=true);
         Expect.isTrue(ModTree.read(path) == before);

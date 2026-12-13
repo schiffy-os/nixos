@@ -1,8 +1,8 @@
-# Declarative capability-based test fleet manifest for schiffy91/nixos.
-# Consumed by .github/ci/fleet.py (ci-local v2) in schiffy91/btrc.
+# Declarative capability-based test fleet manifest for schiffy-os/nixos.
+# Consumed by .github/ci/fleet.py (btrci v2) in btr-apps/btrc.
 
 schema = 2
-repo = "schiffy91/nixos"
+repo = "schiffy-os/nixos"
 
 [jobs.eval-checks]
 run = "nix flake check --no-build"

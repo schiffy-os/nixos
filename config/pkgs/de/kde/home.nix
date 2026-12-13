@@ -66,7 +66,7 @@ in {
       };
       kcminputrc = miceConfig;
       # A Baloo read stuck on the Drive mount cannot be frozen, so every suspend fails; indexing it would also ask for every file.
-      baloofilerc.General."exclude folders" = lib.mkIf settings.apps.utils.drive.enable { value = "$HOME/Drive/"; shellExpand = true; };
+      baloofilerc.General."exclude folders" = lib.mkIf settings.apps.utils.btrdrive.enable { value = "$HOME/Drive/"; shellExpand = true; };
     };
     ##### Start Menu #####
     panels = [

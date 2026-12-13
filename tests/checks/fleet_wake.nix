@@ -65,8 +65,8 @@ let
   catalogChecks = name: cfg:
     let hosts = cfg.settings.fleet.hosts;
     in
-      check (cfg.environment.etc ? "ci-local/devices.toml")
-        "${name}: /etc/ci-local/devices.toml must be generated"
+      check (cfg.environment.etc ? "btrci/devices.toml")
+        "${name}: /etc/btrci/devices.toml must be generated"
       ++ check (hosts ? FRACTAL-NORTH && hosts ? mbp21 && hosts ? STEAM-DECK-OLED && hosts ? hetzner-cax31)
         "${name}: fleet host catalog must declare FRACTAL-NORTH, mbp21, STEAM-DECK-OLED, and hetzner-cax31"
       ++ check (hosts.FRACTAL-NORTH.lanIp == "192.168.50.67" && hosts.FRACTAL-NORTH.wolMac == "08:bf:b8:b9:2d:88" && hosts.FRACTAL-NORTH.initrdSshPort == 2222 && hosts.FRACTAL-NORTH.sessionUnlock)
@@ -120,13 +120,13 @@ let
   nativeDevices =
     if pkgs.stdenv.hostPlatform.isDarwin then {
       expectedLocal = "mbp21";
-      source = mbp.config.environment.etc."ci-local/devices.toml".source;
+      source = mbp.config.environment.etc."btrci/devices.toml".source;
     } else if pkgs.stdenv.hostPlatform.system == "aarch64-linux" then {
       expectedLocal = "QEMU";
-      source = qemuArm.config.environment.etc."ci-local/devices.toml".source;
+      source = qemuArm.config.environment.etc."btrci/devices.toml".source;
     } else {
       expectedLocal = "FRACTAL-NORTH";
-      source = fractalStd.config.environment.etc."ci-local/devices.toml".source;
+      source = fractalStd.config.environment.etc."btrci/devices.toml".source;
     };
 in {
   name = "fleet-wake";

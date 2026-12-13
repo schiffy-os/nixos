@@ -17,7 +17,7 @@ each project is then tested and pushed in the usual way."""
 
 
 class Pins:
-    repository, required, roots = "schiffy91/btrc", ["CI", "Strict stdlib"], [Path("/etc/nixos"), *sorted(Path.home().glob("Projects/*"))]
+    repository, required, roots = "btr-apps/btrc", ["CI", "Strict stdlib"], [Path("/etc/nixos"), *sorted(Path.home().glob("Projects/*"))]
     skipped = {".vm", "build", "node_modules", ".git", "result"}
 
     @classmethod
