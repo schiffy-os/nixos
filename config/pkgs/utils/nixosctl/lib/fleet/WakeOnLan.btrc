@@ -1,5 +1,6 @@
 import Library.Core.Bytes;
 import Library.Core.Text.Strings;
+import Library.Net.Sockets;
 
 class WakeOnLan {
     class Bytes? parseMac(string mac) {
@@ -37,11 +38,24 @@ class WakeOnLan {
         return packet;
     }
 
+    @blocking(io)
     class bool send(string ipv4Address, int port, Bytes packet) {
         if (ipv4Address.isEmpty() || port <= 0 || port > 65535 || packet.isEmpty()) {
             return false;
         }
-        var sent = fleetWolSendHexPacket(ipv4Address, port, packet.toHex());
-        return sent == packet.length;
+        var target = IPv4Address.parse(ipv4Address);
+        if (target == null) { return false; }
+        try {
+            var socket = UDPSocket.open();
+            if (!socket.setBroadcast(true)) {
+                socket.close();
+                return false;
+            }
+            var sent = socket.sendTo(target, port, packet);
+            socket.close();
+            return sent == packet.length;
+        } catch (string _) {
+            return false;
+        }
     }
 }

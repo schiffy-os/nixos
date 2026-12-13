@@ -1,5 +1,5 @@
 # The VM lab: `vm`, `e2e` and `graph`, which `nixosctl` hands to this program. A checkout builds its own
-# beside build/nixosctl; this is the installed one, for a machine that runs the scenario graph.
+# beside build/bin/nixosctl; this is the installed one, for a machine that runs the scenario graph.
 { pkgs, lib, btrcpy }:
 pkgs.stdenv.mkDerivation {
   name = "nixosctl-lab";

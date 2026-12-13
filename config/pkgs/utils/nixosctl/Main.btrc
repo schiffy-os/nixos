@@ -185,7 +185,7 @@ class NixosCtl {
         Vector<string> command = [built ? beside : "nixosctl-lab"];
         for value in args.values { command.push(value); }
         if (!built && !UnixShell().run("command -v nixosctl-lab", logFailure=false).ok()) {
-            NixosLog.fatal(f"`nixosctl {args.command()}` is the VM lab's, which is not installed here: build it in the checkout (`btrc-build`, then build/nixosctl) or turn on settings.apps.utils.nixosctl.lab.enable");
+            NixosLog.fatal(f"`nixosctl {args.command()}` is the VM lab's, which is not installed here: build it in the checkout (`btrc-build`, then build/bin/nixosctl) or turn on settings.apps.utils.nixosctl.lab.enable");
         }
         Process.exec(command);
         return 1;

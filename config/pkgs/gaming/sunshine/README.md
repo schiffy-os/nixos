@@ -68,7 +68,7 @@ The graph runs the focused runtime contracts before the Sunshine VM regressions:
 
 ```sh
 btrc-build
-nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run sunshine-ssh-login sunshine-credentials'
+nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run sunshine-ssh-login sunshine-credentials'
 ```
 
 The SSH scenario uses an isolated fixture agent and generated test-only

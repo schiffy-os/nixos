@@ -124,7 +124,7 @@ keys safely.
 
 ```bash
 btrc-build
-nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run secure-boot-backup'
+nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run secure-boot-backup'
 ```
 
 The required node creates two disposable guests with separate encrypted virtual

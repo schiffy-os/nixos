@@ -1,1 +1,1 @@
-{"manifest-hash":"c6247f9602e65c791a982138836c1859869f2801004427c0be578d03294339c7","packages":[{"dependencies":{},"manifest-hash":"b891d6077766ef4b502888dd68e23f8ff4f185f599b22377a509eac6d39157e1","name":"nixos_wow","source":{"path":"."}}],"root":"nixos_wow","schema":3}
+{"manifest-hash":"bdc4be1b478015d3ca41de7b90510c7ee90988214c4176ce8176aa462b6d593a","packages":[{"dependencies":{},"manifest-hash":"7df62e107c54a424d002ea7b13a8d008b517dd5a13a777f5a06bd3b6729770db","name":"nixos_wow","source":{"path":"."}}],"root":"nixos_wow","schema":3}

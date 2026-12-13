@@ -72,7 +72,7 @@ On `mbp21`, `nix-update` and `nix-upgrade` wrap these commands against the flake
 ### Build, lint, and test
 
 ```bash
-nix develop                                    # pinned btrcpy, btrc-lsp, nixd and native libraries
+nix develop                                    # pinned btrc-build, btrcpy, btrc-lsp, nixd and native libraries
 btrc-build task testkit                        # link btrc's testkit at tests/testkit (once per lock)
 btrc-build task steam-package                  # link steam-cli's Steam package for the steam tools
 btrc-build                                     # compile nixosctl, the VM lab, the tray and boot-evidence

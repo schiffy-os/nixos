@@ -1,8 +1,8 @@
 { system ? builtins.currentSystem, compiler ? null }:
 let
-  lock = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes;
-  pkgs = import (builtins.fetchTree { inherit (lock.nixpkgs.locked) type owner repo rev narHash; }) { inherit system; };
-  btrcFlake = if compiler != null then compiler else builtins.getFlake (builtins.flakeRefToString (builtins.removeAttrs lock.btrc.locked [ "narHash" "lastModified" "lastModifiedDate" "revCount" "dirtyRev" "dirtyShortRev" ]));
+  flakeLock = import ../../config/lib/flake-lock.nix;
+  pkgs = import (flakeLock.fetch "nixpkgs") { inherit system; };
+  btrcFlake = if compiler != null then compiler else flakeLock.flake "btrc";
   programs = (btrcFlake.lib.buildPackageWith { inherit pkgs; inherit (btrcFlake.packages.${system}) btrcpy btrc-native-plan; }) {
     name = "ci-contract-tests";
     src = (import ../lib/test-source.nix { inherit pkgs; inputs.btrc = btrcFlake; }) {

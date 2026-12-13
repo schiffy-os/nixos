@@ -1,13 +1,10 @@
 { inputs ? null, system ? builtins.currentSystem }:
 let
-  locked = (builtins.fromJSON (builtins.readFile ../../../flake.lock)).nodes.nixpkgs.locked;
+  flakeLock = import ../../../config/lib/flake-lock.nix;
   pkgs = if inputs != null then import inputs.nixpkgs { inherit system; }
-    else import (builtins.fetchTree { inherit (locked) type owner repo rev narHash; }) { inherit system; };
+    else import (flakeLock.fetch "nixpkgs") { inherit system; };
   resolvedInputs = if inputs != null then inputs else {
-    btrc = let node = (builtins.fromJSON (builtins.readFile ../../../flake.lock)).nodes.btrc.locked;
-      in builtins.getFlake (builtins.flakeRefToString (builtins.removeAttrs node [
-        "narHash" "lastModified" "lastModifiedDate" "revCount" "dirtyRev" "dirtyShortRev"
-      ]));
+    btrc = flakeLock.flake "btrc";
   };
   evaluate = enabled: (import "${pkgs.path}/nixos/lib/eval-config.nix" {
     inherit system;

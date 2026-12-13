@@ -14,7 +14,7 @@ jobs:
   # What the owner's machines already passed for this exact commit (`btrci`, .github/ci/local.json): a status
   # `local/<platform>/<job>` posted by the repository's owner stands in for the same job here.
   local:
-    uses: btr-apps/btrci/.github/workflows/local-passes.yml@3f0173bf1b437c7cc18c58269e0d933dc4055059
+    uses: btr-apps/btrci/.github/workflows/local-passes.yml@304ea1ab1134494da391ceaa9e8981959cedb5e7
     permissions:
       statuses: read
 
@@ -31,10 +31,7 @@ jobs:
             extra-trusted-public-keys = ${{ vars.NIXOS_CACHE_PUBLIC_KEY }}
       - name: compiler and workspace errors
         if: ${{ !contains(fromJSON(needs.local.outputs.passed), 'local/linux-x86_64/lint') }}
-        run: |
-          ln -sfn "$(nix eval --raw --no-warn-dirty --inputs-from . 'btrc#lib.testkit')" tests/testkit
-          ln -sfn "$(nix eval --raw --no-warn-dirty '.#lib.steamPackage')" config/pkgs/gaming/steam/steam-cli
-          nix-shell .github/ci/tools.nix -A shell --run 'repo-tools lint'
+        run: nix develop -c sh -c 'btrc-build task testkit && btrc-build task steam-package && btrc-build task lint'
       - name: run every check
         if: ${{ !contains(fromJSON(needs.local.outputs.passed), 'local/linux-x86_64/checks') }}
         run: .github/ci/checks.sh

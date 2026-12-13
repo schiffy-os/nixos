@@ -18,3 +18,4 @@ symbols = ["testIgnoreAndBlockAlarm", "testWaitForSignal", "testAlarmSignal", "t
 name = "_POSIX_C_SOURCE"
 value = "200809L"
 modules = ["AlarmState"]
+os = ["linux"]

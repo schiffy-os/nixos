@@ -1,21 +1,34 @@
 #ifndef NIXOS_SECURE_BOOT_FILES_H
 #define NIXOS_SECURE_BOOT_FILES_H
-#ifndef _GNU_SOURCE
+#if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#if defined(__linux__)
 #include <linux/fs.h>
+#endif
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__)
 #include <sys/prctl.h>
 #include <sys/random.h>
+#endif
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+static inline void keyFilesZero(void *memory, size_t size) {
+#if defined(__linux__)
+    explicit_bzero(memory, size);
+#else
+    volatile unsigned char *bytes = (volatile unsigned char *)memory;
+    while (size-- > 0) *bytes++ = 0;
+#endif
+}
 
 typedef struct KeySignalGuardStorage {
     sigset_t previous;
@@ -61,7 +74,11 @@ static inline KeySignalGuardHandle keySignalGuardAcquire(void) {
 
 static inline bool keyFilesDisableDumps(void) {
     struct rlimit noCore = { 0, 0 };
+#if defined(__linux__)
     return setrlimit(RLIMIT_CORE, &noCore) == 0 && prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0;
+#else
+    return setrlimit(RLIMIT_CORE, &noCore) == 0;
+#endif
 }
 
 static inline bool keyFilesStdinIsTty(void) {
@@ -108,7 +125,7 @@ static inline void keyFilesCloseDescriptor(int descriptor) {
 
 static inline void keyBytesRelease(KeyBytesHandle handle) {
     if (!handle) return;
-    if (handle->bytes && handle->length > 0) explicit_bzero(handle->bytes, (size_t)handle->length);
+    if (handle->bytes && handle->length > 0) keyFilesZero(handle->bytes, (size_t)handle->length);
     free(handle->bytes);
     free(handle);
 }
@@ -153,7 +170,7 @@ static inline KeyBytesHandle keyFilesReadFd(int descriptor, int limit) {
         memcpy(result->bytes + result->length, chunk, (size_t)count);
         result->length += (int)count;
     }
-    explicit_bzero(chunk, sizeof(chunk));
+    keyFilesZero(chunk, sizeof(chunk));
     return result;
 }
 
@@ -205,7 +222,7 @@ static inline bool keyFilesWriteFdHex(int descriptor, const char *hex) {
         int high = keyFilesHexNibble(hex[index * 2]);
         int low = keyFilesHexNibble(hex[index * 2 + 1]);
         if (high < 0 || low < 0) {
-            explicit_bzero(decoded, byteLength);
+            keyFilesZero(decoded, byteLength);
             free(decoded);
             return false;
         }
@@ -216,13 +233,13 @@ static inline bool keyFilesWriteFdHex(int descriptor, const char *hex) {
         ssize_t count = write(descriptor, decoded + offset, byteLength - offset);
         if (count <= 0) {
             if (count < 0 && errno == EINTR) continue;
-            explicit_bzero(decoded, byteLength);
+            keyFilesZero(decoded, byteLength);
             free(decoded);
             return false;
         }
         offset += (size_t)count;
     }
-    explicit_bzero(decoded, byteLength);
+    keyFilesZero(decoded, byteLength);
     free(decoded);
     return true;
 }
@@ -241,7 +258,13 @@ static inline const char *keyTextValue(KeyTextHandle handle) {
 
 static inline KeyTextHandle keyFilesStagingName(void) {
     unsigned char randomBytes[16];
+#if defined(__linux__)
     if (getrandom(randomBytes, sizeof(randomBytes), 0) != (ssize_t)sizeof(randomBytes)) return NULL;
+#elif defined(__APPLE__)
+    arc4random_buf(randomBytes, sizeof(randomBytes));
+#else
+    return NULL;
+#endif
     KeyTextHandle handle = calloc(1, sizeof(*handle));
     if (!handle) return NULL;
     memcpy(handle->text, ".secure-boot-keys-", 18);
@@ -277,8 +300,19 @@ static inline int keyFilesWriteStagedMemberHex(int directory, const char *name, 
 }
 
 static inline bool keyFilesPublishStaged(int parent, int stage, const char *staged, const char *name) {
+#if defined(__linux__)
     return parent >= 0 && stage >= 0 && staged && name &&
         fsync(stage) == 0 && renameat2(parent, staged, parent, name, RENAME_NOREPLACE) == 0;
+#elif defined(__APPLE__)
+    return parent >= 0 && stage >= 0 && staged && name &&
+        fsync(stage) == 0 && renameatx_np(parent, staged, parent, name, RENAME_EXCL) == 0;
+#else
+    (void)parent;
+    (void)stage;
+    (void)staged;
+    (void)name;
+    return false;
+#endif
 }
 
 static inline bool keyFilesSyncDirectory(int descriptor) {

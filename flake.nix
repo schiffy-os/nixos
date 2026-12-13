@@ -9,8 +9,8 @@
     disko = { url = "github:nix-community/disko"; inputs.nixpkgs.follows = "nixpkgs"; };
     lanzaboote = { url = "github:nix-community/lanzaboote"; inputs.nixpkgs.follows = "nixpkgs"; };
     jovian = { url = "github:Jovian-Experiments/Jovian-NixOS"; inputs.nixpkgs.follows = "nixpkgs"; };
-    btrc = { url = "github:btr-apps/btrc"; inputs.nixpkgs.follows = "nixpkgs"; };
-    btrci = { url = "github:btr-apps/btrci"; inputs.nixpkgs.follows = "nixpkgs"; };
+    btrc = { url = "github:btr-apps/btrc"; };  # its own nixpkgs: cross-platform toolchain cached on Linux and Darwin
+    btrci = { url = "github:btr-apps/btrci"; inputs.btrc.follows = "btrc"; };
     steam-cli = { url = "github:schiffy-gaming/steam-cli"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };  # the Steam BTRC package the steam tools depend on
     deckpad = { url = "github:schiffy-gaming/deckpad"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };
     btrvpn = { url = "github:btr-apps/btrvpn"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };

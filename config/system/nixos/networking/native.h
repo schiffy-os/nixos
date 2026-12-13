@@ -20,7 +20,7 @@ static inline NetworkPrefixHandle networkPrefixParse(const char *address, int wi
     if (!inet_ntop(family, bytes, text, sizeof(text))) return NULL;
     NetworkPrefixHandle prefix = malloc(sizeof(*prefix));
     if (!prefix) return NULL;
-    snprintf(prefix->cidr, sizeof(prefix->cidr), "%s/%d", text, length);
+    snprintf(prefix->cidr, sizeof(prefix->cidr), "%s/%u", text, (unsigned char)length);
     return prefix;
 }
 static inline const char *networkPrefixText(NetworkPrefixHandle prefix) { return prefix->cidr; }

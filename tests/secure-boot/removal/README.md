@@ -28,7 +28,7 @@ The graph runs CLI argument checks and the key/verification unit contracts first
 
 ```sh
 btrc-build && btrc-build test unit
-nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run secure-boot-removal'
+nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run secure-boot-removal'
 ```
 
 This proves the CLI lifecycle against OVMF. It does not establish physical Deck

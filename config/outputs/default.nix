@@ -14,13 +14,16 @@ let
 in {
   lib.hosts = publicHosts;
   lib.systemWith = systems.systemWith;
-  lib.steamPackage = inputs.steam-cli.outPath;  # `btrc-build task steam-package` links it where the steam tools' manifest names it
+  lib.steamPackage = builtins.path { name = "steam-cli"; path = inputs.steam-cli; };  # `btrc-build task steam-package` links it where the steam tools' manifest names it
   inherit (systems) nixosConfigurations darwinConfigurations;
   inherit (diskOperations) diskoConfigurations;
   packages = import ./packages.nix { inherit inputs systems; installerPackages = installers.packages; };
   homeConfigurations = homes;
   devShells = lib.genAttrs [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system: {
-    default = import ./dev-shell.nix { pkgs = inputs.nixpkgs.legacyPackages.${system}; inherit (inputs) btrc; };
+    default = import ./dev-shell.nix {
+      pkgs = (if lib.hasSuffix "-darwin" system then inputs.nixpkgs-darwin else inputs.nixpkgs).legacyPackages.${system};
+      inherit (inputs) btrc;
+    };
   });
   checks = import ./checks.nix { inherit inputs lib hosts publicHosts systems diskOperations installers homes; };
 }

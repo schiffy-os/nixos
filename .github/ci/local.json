@@ -2,7 +2,7 @@
   "jobs": {
     "lint": {
       "platform": "linux-x86_64",
-      "run": "btrc-build task testkit && btrc-build task steam-package && btrc-build task lint",
+      "run": "nix develop -c sh -c 'btrc-build task testkit && btrc-build task steam-package && btrc-build task lint'",
       "light": true
     },
     "checks": {
@@ -12,7 +12,7 @@
     },
     "graph": {
       "platform": "linux-x86_64",
-      "run": "btrc-build && btrc-build task graph run-required"
+      "run": "nix develop -c sh -c 'btrc-build && btrc-build task graph run-required'"
     }
   }
 }

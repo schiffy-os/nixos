@@ -187,7 +187,7 @@ let
       && config.systemd.services ? btrdrive-door && config.systemd.services ? btrdrive-engine && config.systemd.services ? btrdrive-push
       && lib.hasInfix "--ignore '*.btremu-partial'" config.systemd.services.btrdrive-engine.serviceConfig.ExecStart
       && lib.hasInfix "--pin media/Games/Emulation" config.systemd.services.btrdrive-engine.serviceConfig.ExecStart
-      && lib.elem "/var/lib/drive" config.settings.disk.immutability.persist.paths)
+      && lib.elem "/var/lib/btrdrive" config.settings.disk.immutability.persist.paths)
       [ desktop.config handheld plain ])
       "BTREmu's library must be its Drive folder in place on every machine: no root of its own, kept downloaded by BTRDrive, with no second copy and no sync beside it."
     ++ check (desktop.config.settings.apps.utils.btrdrive.placements == {}

@@ -110,7 +110,7 @@ session before starting a Gaming lock.
 Build the CLI with `btrc-build`, then run the graph nodes:
 
 ```sh
-nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run sleep-gamescope-native-lock sleep-gamescope-native-lock-without-sunshine sleep-gaming-plasma'
+nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run sleep-gamescope-native-lock sleep-gamescope-native-lock-without-sunshine sleep-gaming-plasma'
 ```
 
 The [direct Gamescope fixtures](../../../../tests/sleep-lock/gamescope-native/README.md)

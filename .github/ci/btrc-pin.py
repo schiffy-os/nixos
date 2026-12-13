@@ -32,7 +32,9 @@ class Pins:
         for root in cls.roots:
             for path in sorted(root.glob("flake.lock")) + sorted(root.glob("*/flake.lock")) + sorted(root.glob("*/*/flake.lock")) + sorted(root.glob("*/*/*/flake.lock")):
                 if cls.skipped & set(path.relative_to(root).parts): continue
-                node = json.loads(path.read_text()).get("nodes", {}).get("btrc", {})
+                nodes = json.loads(path.read_text()).get("nodes", {})
+                ref = nodes.get("root", {}).get("inputs", {}).get("btrc", "btrc")
+                node = nodes.get(ref, {}) if isinstance(ref, str) else {}
                 locked = node.get("locked", {})
                 if f"{locked.get('owner')}/{locked.get('repo')}" == cls.repository: found.append((path, locked["rev"], "rev" in node.get("original", {})))
         return found

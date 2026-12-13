@@ -25,3 +25,4 @@ symbols = [
 name = "_POSIX_C_SOURCE"
 value = "200809L"
 modules = ["ProcessProbe"]
+os = ["linux"]

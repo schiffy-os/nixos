@@ -55,5 +55,5 @@ assert holds "the times and the test address reach the engine" (lib.hasInfix "--
 assert holds "the door mounts the admin's Drive" (lib.hasInfix "--mount ${home}/Drive" door);
 assert holds "the store's directory keeps the group users" (builtins.elem "d /var/lib/btrdrive/fixture 0700 fixture users -" profile.systemd.tmpfiles.rules);
 assert holds "the tray follows the setting" (profile.systemd.user.services.btrdrive-tray.wantedBy == [ "graphical-session.target" ]);
-assert holds "the client's state is persisted" (lib.all (path: builtins.elem path profile.settings.disk.immutability.persist.paths) [ "/var/lib/drive" "${home}/.config/drive" ]);
+assert holds "the client's state is persisted" (lib.all (path: builtins.elem path profile.settings.disk.immutability.persist.paths) [ "/var/lib/btrdrive" "${home}/.config/btrdrive" ]);
 pkgs.runCommand "btrdrive-module" { } "touch $out"

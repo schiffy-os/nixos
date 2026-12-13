@@ -1,11 +1,8 @@
 { system ? builtins.currentSystem }:
 let
-  locked = (builtins.fromJSON (builtins.readFile ../../../flake.lock)).nodes.nixpkgs.locked;
-  pkgs = import (builtins.fetchTree { inherit (locked) type owner repo rev narHash; }) { inherit system; };
-  inputs.btrc = let node = (builtins.fromJSON (builtins.readFile ../../../flake.lock)).nodes.btrc.locked;
-    in builtins.getFlake (builtins.flakeRefToString (builtins.removeAttrs node [
-      "narHash" "lastModified" "lastModifiedDate" "revCount" "dirtyRev" "dirtyShortRev"
-    ]));
+  flakeLock = import ../../../config/lib/flake-lock.nix;
+  pkgs = import (flakeLock.fetch "nixpkgs") { inherit system; };
+  inputs.btrc = flakeLock.flake "btrc";
   worker = import ../../../config/system/nixos/opportunistic-unlock/package.nix { inherit pkgs inputs; };
 in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
   name = "opportunistic-unlock";

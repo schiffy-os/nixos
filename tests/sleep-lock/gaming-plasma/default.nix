@@ -1,9 +1,6 @@
 { system ? builtins.currentSystem, inputs ? (builtins.getFlake "git+file://${toString ../../..}").inputs }:
 let
-  locked = (builtins.fromJSON (builtins.readFile ../../../flake.lock)).nodes.nixpkgs.locked;
-  pkgs = import (builtins.fetchTree {
-    inherit (locked) type owner repo rev narHash;
-  }) { inherit system; };
+  pkgs = import ((import ../../../config/lib/flake-lock.nix).fetch "nixpkgs") { inherit system; };
 in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
   node.pkgsReadOnly = false;
   name = "sleep-gaming-plasma";

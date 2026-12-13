@@ -1,14 +1,11 @@
 { system ? builtins.currentSystem }:
 let
-  lock = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes.nixpkgs.locked;
-  source = builtins.fetchTree { inherit (lock) type owner repo rev narHash; };
+  flakeLock = import ../../config/lib/flake-lock.nix;
+  source = flakeLock.fetch "nixpkgs";
   lib = import (source + "/lib");
   evaluate = networking: (import (source + "/nixos/lib/eval-config.nix") {
     inherit system;
-    specialArgs.inputs.btrc = let btrc = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes.btrc.locked;
-      in builtins.getFlake (builtins.flakeRefToString (builtins.removeAttrs btrc [
-        "narHash" "lastModified" "lastModifiedDate" "revCount" "dirtyRev" "dirtyShortRev"
-      ]));
+    specialArgs.inputs.btrc = flakeLock.flake "btrc";
     modules = [ ../../config/settings.nix ../../config/system/nixos/networking.nix {
       settings.networking = networking;
       networking.hostName = "networking-check";

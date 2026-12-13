@@ -133,9 +133,13 @@ class WakeOutcome {
 
 interface IWakeTransport {
     bool tcpReachable(string address, int port, int timeoutMs);
+    @blocking(io)
     bool sendWol(string address, int port, Bytes packet);
+    @blocking(io)
     bool runPowerHook(Vector<string> command, string endpoint);
+    @blocking(io)
     bool unlockSession(string adminUser, string address, int sshPort);
+    @blocking(threadWait)
     void sleepMillis(int milliseconds);
 }
 
@@ -158,10 +162,12 @@ class SystemWakeTransport implements IWakeTransport {
         }
     }
 
+    @blocking(io)
     public bool sendWol(string address, int port, Bytes packet) {
         return WakeOnLan.send(address, port, packet);
     }
 
+    @blocking(io)
     public bool runPowerHook(Vector<string> command, string endpoint) {
         if (command.isEmpty()) { return false; }
         Vector<string> arguments = [];
@@ -176,6 +182,7 @@ class SystemWakeTransport implements IWakeTransport {
             stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM).ok();
     }
 
+    @blocking(io)
     public bool unlockSession(string adminUser, string address, int sshPort) {
         Vector<string> arguments = [
             "-A",
@@ -189,6 +196,7 @@ class SystemWakeTransport implements IWakeTransport {
             stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM).ok();
     }
 
+    @blocking(threadWait)
     public void sleepMillis(int milliseconds) {
         if (milliseconds > 0) {
             Timer.sleepMillis(milliseconds);

@@ -3,7 +3,7 @@
 Run through the graph:
 
 ```sh
-nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run immutability-feature-disable'
+nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run immutability-feature-disable'
 ```
 
 The `persistence-ownership` flake check covers module merging and enable gates.

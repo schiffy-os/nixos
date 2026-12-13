@@ -32,7 +32,7 @@ let
   includes = expected: config: lib.all (path: lib.elem path (paths config)) expected;
   excludes = expected: config: lib.all (path: !(lib.elem path (paths config))) expected;
   core = [ "/etc/nixos" "/etc/machine-id" hostPath ];
-  drivePath = "${home}/.config/drive";
+  drivePath = "${home}/.config/btrdrive";
   chromePath = "${home}/.config/google-chrome";
   sunshinePath = "${home}/.config/sunshine";
   mullvadPaths = [ "/etc/mullvad-vpn/" "${home}/.config/Mullvad VPN" ];
@@ -78,7 +78,7 @@ let
       && excludes enabled.settings.users.agent.persist.paths noAgent)
       "Agent enablement must control the agent's persistence contribution."
     ++ check (includes [
-      "${customHome}/Downloads" "${customHome}/.config/drive"
+      "${customHome}/Downloads" "${customHome}/.config/btrdrive"
       "${customHome}/.config/sunshine" "${customHome}/.config/google-chrome"
       "${customHome}/.config/Mullvad VPN" "${customHome}/.local/share/applications"
     ] relocated && !(lib.any (lib.hasPrefix "${home}/") (paths relocated)))

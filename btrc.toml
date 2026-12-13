@@ -62,11 +62,11 @@ depends_on = ["nixosctl", "nixosctl-lab"]
 
 [task.testkit]
 description = "Link btrc's testkit at tests/testkit from the btrc that flake.lock names"
-cmd = ["sh", "-c", "ln -sfn \"$(nix eval --raw --no-warn-dirty --inputs-from . 'btrc#lib.testkit')\" tests/testkit"]
+cmd = ["sh", "-c", "p=$(nix eval --raw --no-eval-cache --no-warn-dirty --inputs-from . 'btrc#lib.testkit') && nix-store --add-root \"$PWD/tests/testkit\" --indirect -r \"$p\" >/dev/null"]
 
 [task.steam-package]
 description = "Link steam-cli's Steam package where the steam tools' manifest names it"
-cmd = ["sh", "-c", "ln -sfn \"$(nix eval --raw --no-warn-dirty '.#lib.steamPackage')\" config/pkgs/gaming/steam/steam-cli"]
+cmd = ["sh", "-c", "p=$(nix eval --raw --no-eval-cache --no-warn-dirty '.#lib.steamPackage') && nix-store --add-root \"$PWD/config/pkgs/gaming/steam/steam-cli\" --indirect -r \"$p\" >/dev/null"]
 
 [task.shell-tests]
 description = "Shell tool and checks-script suites"
@@ -86,7 +86,7 @@ cmd = ["nix-build", "tests/gaming", "--no-out-link"]
 
 [task.graph]
 description = "A VM test graph command (default: run the default set), e.g. `run-required`, `run-set deck`, `status`, `gc`"
-cmd = ["sh", "-c", "nix-shell tests/shell.nix --run \"NIXOS_CONFIG_ROOT=$PWD build/nixosctl graph tests/graph.json ${*:-run}\"", "graph"]
+cmd = ["sh", "-c", "nix-shell tests/shell.nix --run \"NIXOS_CONFIG_ROOT=$PWD build/bin/nixosctl graph tests/graph.json ${*:-run}\"", "graph"]
 
 [task.hdr-screencast]
 description = "KWin HDR capture; needs a real GPU"

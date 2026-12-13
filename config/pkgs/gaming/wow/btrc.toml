@@ -16,3 +16,4 @@ read-only-borrows = ["addonFileMove.source", "addonFileMove.target", "addonFileR
 name = "_POSIX_C_SOURCE"
 value = "200809L"
 modules = ["Files"]
+os = ["linux"]

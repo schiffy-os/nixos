@@ -1,1 +1,1 @@
-{"manifest-hash":"3c553738ab3cc4f54345525e60b5a2a2a9004daa3b8fd46495a0f2fdb6fa0d8f","packages":[{"dependencies":{},"manifest-hash":"24f13c5fdd303537669adb1a30276df6fa97ef2409f9de31bfa8d93f2a90e400","name":"nixosctl","source":{"path":"."}}],"root":"nixosctl","schema":3}
+{"manifest-hash":"9b8689ef533cbf93e8eb3d1c6e07cdf1499746c20ab015e109746f9cc2d101a5","packages":[{"dependencies":{},"manifest-hash":"637d0743ffa51821cec0096ca34bea80087f93c41a54bed85bb14047225676c9","name":"nixosctl","source":{"path":"."}}],"root":"nixosctl","schema":3}

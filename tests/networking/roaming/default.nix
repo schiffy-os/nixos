@@ -1,11 +1,8 @@
 { system ? builtins.currentSystem }:
 let
-  locked = (builtins.fromJSON (builtins.readFile ../../../flake.lock)).nodes.nixpkgs.locked;
-  pkgs = import (builtins.fetchTree { inherit (locked) type owner repo rev narHash; }) { inherit system; };
-  btrc = (builtins.fromJSON (builtins.readFile ../../../flake.lock)).nodes.btrc.locked;
-  btrcFlake = builtins.getFlake (builtins.flakeRefToString (builtins.removeAttrs btrc [
-    "narHash" "lastModified" "lastModifiedDate" "revCount" "dirtyRev" "dirtyShortRev"
-  ]));
+  flakeLock = import ../../../config/lib/flake-lock.nix;
+  pkgs = import (flakeLock.fetch "nixpkgs") { inherit system; };
+  btrcFlake = flakeLock.flake "btrc";
   inputs.btrc = btrcFlake;
   listener = (inputs.btrc.lib.buildPackage pkgs) {
     name = "network-test-listener";

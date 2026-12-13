@@ -45,7 +45,7 @@ The small systemd success hook remains in upstream systemd's C source.
 
 ```sh
 btrc-build
-nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run opportunistic-unlock'
+nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run opportunistic-unlock'
 ```
 
 The `opportunistic-unlock-policy` flake check covers handoff ownership, device identity/ranges, locked

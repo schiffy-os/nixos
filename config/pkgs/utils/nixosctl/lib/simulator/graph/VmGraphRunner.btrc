@@ -77,7 +77,7 @@ class VmGraphRunner {
             + " ! -name '._*'"
             + " \\( -name '*.btrc' -o -name '*.nix' -o -name '*.json' -o -name '*.toml' -o -name '*.yaml' -o -name '*.yml' -o -name '*.tsv' -o -name '*.c' -o -name '*.h'"
             + " -o -name '*.cpp' -o -name '*.cc' -o -name '*.cxx' -o -name '*.hpp' -o -name '*.hh' -o -name '*.hxx'"
-            + " -o -name '*.js' -o -name '*.sh' -o -name '*.rs' -o -name '*.py' -o -name '*.patch' -o -name 'Makefile' -o -name 'flake.lock' \\)"
+            + " -o -name '*.js' -o -name '*.sh' -o -name '*.rs' -o -name '*.py' -o -name '*.patch' -o -name 'btrc.lock' -o -name 'flake.lock' \\)"
             + " -print0 | LC_ALL=C sort -z | xargs -0 sh -c '" + self.sha256ArgumentsCommand() + "' sh | "
             + "sh -c '" + self.sha256InputCommand() + "' | awk '{print $1}'";
         var command = f"bash -o pipefail -c {ShellWords.quote(hashPipeline)}";
@@ -85,7 +85,7 @@ class VmGraphRunner {
         if (!result.ok() || result.trimmed().isEmpty()) {
             NixosLog.fatal("Failed to compute workspace source hash for " + root);
         }
-        var toolPath = PathTools.join(root, "build/nixosctl");
+        var toolPath = PathTools.join(root, "build/bin/nixosctl");
         var toolHash = "missing";
         if (FileSystem.exists(toolPath)) {
             var toolPipeline = self.sha256FileCommand(toolPath);

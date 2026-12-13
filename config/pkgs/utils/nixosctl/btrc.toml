@@ -50,15 +50,18 @@ owner = "account"
 name = "_GNU_SOURCE"
 value = "1"
 modules = ["lib.RootSecretFile", "lib.PasswordHashFile", "lib.PasswordManager"]
+os = ["linux"]
 
 [[native.defines]]
 name = "_POSIX_C_SOURCE"
 value = "200809L"
 modules = ["lib.accounts.UserAccount", "lib.RootSecretFile", "lib.PasswordHashFile", "lib.PasswordManager"]
+os = ["linux"]
 
 [[native.libraries]]
 name = "crypt"
 modules = ["lib.PasswordManager"]
+os = ["linux"]
 
 [[native.bindings]]
 module = "lib.PasswordManager"
@@ -93,11 +96,3 @@ release = "accountHashRelease"
 [native.bindings.copied-results.accountHashValue]
 kind = "string"
 owner = "account"
-
-[[native.bindings]]
-module = "lib.fleet.WakeOnLan"
-header = "lib/fleet/wol.h"
-language = "c"
-standard = "c11"
-symbols = ["fleetWolSendHexPacket"]
-read-only-borrows = ["fleetWolSendHexPacket.ipv4Address", "fleetWolSendHexPacket.hexPayload"]

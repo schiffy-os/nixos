@@ -2,10 +2,7 @@
 assert builtins.elem layout [ "us" "de" "fr" ];
 assert builtins.elem scale [ 1 2 ];
 let
-  locked = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes.nixpkgs.locked;
-  pkgs = import (builtins.fetchTree {
-    inherit (locked) type owner repo rev narHash;
-  }) { inherit system; };
+  pkgs = import ((import ../../config/lib/flake-lock.nix).fetch "nixpkgs") { inherit system; };
   input = pkgs.runCommandCC "plymouth-test-input" { } ''
     mkdir -p $out/bin
     $CC -Wall -Wextra -Werror ${./input.c} -o $out/bin/test-input

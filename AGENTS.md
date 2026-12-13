@@ -5,9 +5,9 @@ VM-DEVELOPER and the QEMU test guests), plus `nixosctl`, its VM lab and its tray
 
 ## Build, run, test
 
-- `nix develop` gives the pinned btrcpy, btrc-lsp, nixd and native libraries.
+- `nix develop` gives the pinned btrc-build, btrcpy, btrc-lsp, nixd and native libraries.
 - Once per lock: `btrc-build task testkit` and `btrc-build task steam-package`.
-- `btrc-build` builds nixosctl, nixosctl-lab, nixosctl-tray and boot-evidence into `build/`.
+- `btrc-build` builds nixosctl, nixosctl-lab, nixosctl-tray and boot-evidence into `build/bin/`.
 - `btrc-build test unit`, `btrc-build test harness`, `btrc-build task lint`, `btrc-build task checks`,
   `btrc-build task gaming`.
 - VM scenarios run only through the graph: `btrc-build task graph run <node ...>`. Never hand-run

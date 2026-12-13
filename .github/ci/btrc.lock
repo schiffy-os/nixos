@@ -1,1 +1,1 @@
-{"manifest-hash":"de05e9fd57526262bd3fa862b11dac3bd0f19d4ca34d0d7133c9527bc718bb25","packages":[{"dependencies":{},"manifest-hash":"8a6eb2465fa1e0efaa9673ff77e11c1357479388c3f17487730cd5521e7c0195","name":"nixos_ci","source":{"path":"."}}],"root":"nixos_ci","schema":3}
+{"manifest-hash":"f1873059d8a808b92228ef159409a8f7f33571144ddad5c3860d2394245a05b6","packages":[{"dependencies":{},"manifest-hash":"7b82bb1ed3faa401ccf88ff951bdd135680816a56f1b622b10370925ea7d70be","name":"nixos_ci","source":{"path":"."}}],"root":"nixos_ci","schema":3}

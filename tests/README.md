@@ -97,7 +97,7 @@ Run scenarios through the graph so parents and source hashes are checked:
 
 ```sh
 btrc-build && btrc-build test unit
-nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run secure-boot-cli recovery-secure-boot secure-boot-lanzaboote'
+nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run secure-boot-cli recovery-secure-boot secure-boot-lanzaboote'
 btrc-build task graph
 btrc-build task gaming
 ```
@@ -129,7 +129,7 @@ keyboard to unlock. Its absolute USB tablet input verifies the graphical keys;
 it does not emulate the Steam Deck's I2C digitizer or AMD GPU. Run it with:
 
 ```sh
-nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run initrd-touch-unlock'
+nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run initrd-touch-unlock'
 ```
 
 A scenario that answers the guest's console itself waits with `wait-serial`: it looks only at what the

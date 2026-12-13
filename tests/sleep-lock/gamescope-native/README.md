@@ -11,7 +11,7 @@ Run from the repository as an ordinary user:
 ```sh
 btrc-build
 env -u SSH_AUTH_SOCK nix-shell tests/shell.nix --run \
-  'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run sleep-gamescope-native-control'
+  'NIXOS_CONFIG_ROOT=$PWD ./build/bin/nixosctl graph tests/graph.json run sleep-gamescope-native-control'
 ```
 
 The five nodes are the graph set `deck`: `btrc-build task graph run-set deck` runs them all on a host with one AMD GPU,

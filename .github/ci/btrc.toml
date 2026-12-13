@@ -26,3 +26,4 @@ lifetime = "static"
 name = "_POSIX_C_SOURCE"
 value = "200809L"
 modules = ["Main", "lib.Publisher"]
+os = ["linux"]

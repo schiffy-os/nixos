@@ -1,11 +1,8 @@
 { system ? builtins.currentSystem }:
 let
-  locked = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes.nixpkgs.locked;
-  pkgs = import (builtins.fetchTree { inherit (locked) type owner repo rev narHash; }) { inherit system; };
-  compiler = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes.btrc.locked;
-  inputs.btrc = builtins.getFlake (builtins.flakeRefToString (builtins.removeAttrs compiler [
-    "narHash" "lastModified" "lastModifiedDate" "revCount" "dirtyRev" "dirtyShortRev"
-  ]));
+  flakeLock = import ../../config/lib/flake-lock.nix;
+  pkgs = import (flakeLock.fetch "nixpkgs") { inherit system; };
+  inputs.btrc = flakeLock.flake "btrc";
   sleep = import ../../config/system/nixos/sleep/packages.nix { inherit pkgs inputs; };
   # Keep this inventory explicit: repo-tools checks it against repository sources.
   coveredSources = [
@@ -23,7 +20,6 @@ let
     "config/pkgs/utils/nixosctl/secure-boot-keys/files.h"
     "config/pkgs/utils/nixosctl/lib/accounts/native.h"
     "config/pkgs/utils/nixosctl/lib/credentials.h"
-    "config/pkgs/utils/nixosctl/lib/fleet/wol.h"
     "config/pkgs/utils/nixosctl/lib/password-hash.h"
     "config/pkgs/gaming/sunshine/credentials/src/native.h"
     "config/pkgs/gaming/sunshine/ssh-login/native.h"
@@ -58,7 +54,6 @@ let
       ${../../config/pkgs/utils/nixosctl/secure-boot-keys/files.h} \
       ${../../config/pkgs/utils/nixosctl/lib/accounts/native.h} \
       ${../../config/pkgs/utils/nixosctl/lib/credentials.h} \
-      ${../../config/pkgs/utils/nixosctl/lib/fleet/wol.h} \
       ${../../config/pkgs/utils/nixosctl/lib/password-hash.h} \
       ${../../config/system/nixos/sleep/helpers/posix.h} \
       ${../../config/system/nixos/sleep/helpers/pam.h} \

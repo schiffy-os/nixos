@@ -10,11 +10,11 @@ exit 91
 STUB
 chmod +x "$root/bin/nix"
 export PATH="$root/bin:$PATH" VERIFY_ROOT="$root" NIXOS_CONFIG_ROOT="$root/config" NIXOSCTL_ASSUME_ROOT_FOR_TESTS=true
-./build/nixosctl --help > "$root/help"
+./build/bin/nixosctl --help > "$root/help"
 for action in prepare enable disable status; do grep -F "$action" "$root/help" >/dev/null; done
 for arguments in 'secure-boot unexpected' 'secure-boot enable --microsoft' 'secure-boot disable --microsoft' 'secure-boot prepare --unexpected'; do
   read -r -a words <<< "$arguments"
-  if ./build/nixosctl "${words[@]}" > "$root/result" 2>&1; then
+  if ./build/bin/nixosctl "${words[@]}" > "$root/result" 2>&1; then
     cat "$root/result"
     echo "CLI incorrectly accepted $arguments" >&2
     exit 1

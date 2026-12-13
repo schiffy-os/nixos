@@ -16,7 +16,7 @@ started=$SECONDS
 while (( SECONDS - started < deadline_seconds )); do
   printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s"}}\n' "$shot" \
     | timeout 10 socat - "UNIX-CONNECT:$qmp" > /dev/null 2>&1
-  if [ -s "$shot" ] && verdict=$(./build/boot-evidence "${@/#@/$shot}" 2>&1); then
+  if [ -s "$shot" ] && verdict=$(./build/bin/boot-evidence "${@/#@/$shot}" 2>&1); then
     now=$(head -c 64 "$shot" | sed -n 2p)  # a PPM's second line is its width and height
     if [ "$now" = "$size" ]; then same=$((same + 1)); else size=$now; same=1; fi
     if (( same >= settled )); then
