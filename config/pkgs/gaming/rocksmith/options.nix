@@ -8,7 +8,5 @@ in {
     settings.apps.gaming.rocksmith.sampleSize = mkSetting int 64;
     settings.apps.gaming.rocksmith.sampleRate = mkSetting int 48000;
     settings.apps.gaming.rocksmith.songsPath = mkSetting str "${adminHome}/Games/Rocksmith/dlc";  # the game's dlc folder is a link to this one
-    settings.apps.gaming.rocksmith.slopsmith.configPath = mkSetting str "${adminHome}/Games/Rocksmith/slopsmith/config";
-    settings.apps.gaming.rocksmith.slopsmith.port = mkSetting port 8000;
   };
 }

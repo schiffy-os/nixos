@@ -11,7 +11,6 @@ let
       fileset = pkgs.lib.fileset.unions [
         ../../../config/pkgs/gaming/sunshine/credentials/src
         ../../../config/pkgs/gaming/sunshine/virtual-display
-        ../../../config/pkgs/gaming/slopsmith/src
         ./. ];
     };
     programs = {
@@ -21,7 +20,6 @@ let
       command-fixture = "tests/gaming/runtime/CommandFixture.btrc";
       credentials = "config/pkgs/gaming/sunshine/credentials/src/Main.btrc";
       virtual-display = "config/pkgs/gaming/sunshine/virtual-display/Main.btrc";
-      slopsmith-runtime = "config/pkgs/gaming/slopsmith/src/Main.btrc";
     };
     buildInputs = [ pkgs.openssl ];
   };

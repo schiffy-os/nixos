@@ -7,7 +7,6 @@ int main(Vector<string> arguments) {
     var args = CLIArgs.from(arguments);
     var name = PathTools.basename(args.program);
     var root = Environment.get("FIXTURE_ROOT", "");
-    var marker = PathTools.join(root, "up");
     if (name == "krfb-virtualmonitor") {
         FixtureSignals.installStop();
         Check.that(FileSystem.writeText(PathTools.join(root, "monitor"), ""), "mark virtual monitor ready");
@@ -23,12 +22,5 @@ int main(Vector<string> arguments) {
         }
         print(inventory.stringify());
     }
-    if (name == "podman-compose" && args.values.contains("up")) {
-        Check.that(FileSystem.writeText(marker, ""), "start compose fixture");
-        var output = File("/dev/stdout", "w"); output.writeLine("service log"); output.flush();
-        while (FileSystem.exists(marker)) { Timer.sleepMillis(50); }
-    }
-    if (name == "podman-compose" && args.values.contains("down")) { FileSystem.removeRecursive(marker); }
-    if (name == "curl" && !FileSystem.exists(marker)) { return 7; }
     return 0;
 }

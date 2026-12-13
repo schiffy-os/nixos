@@ -27,7 +27,6 @@ let
     "config/pkgs/utils/nixosctl/lib/password-hash.h"
     "config/pkgs/gaming/sunshine/credentials/src/native.h"
     "config/pkgs/gaming/sunshine/ssh-login/native.h"
-    "config/pkgs/gaming/slopsmith/src/signals.h"
     "config/pkgs/gaming/assettocorsa/src/compression.h"
     "config/pkgs/gaming/battlenet/tests/battlenet-capture-window.c"
     "config/pkgs/gaming/sunshine/hdr-screencast-test/probe.c"
@@ -67,7 +66,6 @@ let
       ${../config/system/nixos/recovery/signals.h} \
       ${../config/pkgs/gaming/sunshine/credentials/src/native.h} \
       ${../config/pkgs/gaming/sunshine/ssh-login/native.h} \
-      ${../config/pkgs/gaming/slopsmith/src/signals.h} \
       ${../config/pkgs/gaming/assettocorsa/src/compression.h} \
       ${../tests/ci/process-probe.h} \
       ${../tests/gaming/affinity/cpu-set.h} \

@@ -4,7 +4,6 @@ import testkit.TestDirectory;
 import testkit.CredentialDigest;
 import testkit.CommandLog;
 import testkit.ParallelCommands;
-import ./Signals.btrc;
 
 class RuntimeTests {
     private string tools;
@@ -139,33 +138,8 @@ class RuntimeTests {
         } finally { self.run(self.tool("virtual-display"), [directory.path("config.json"), "stop"], environment=environment); }
         print("Virtual monitor lifecycle, client HDR and physical-output restoration passed");
     }
-    public void slopsmith() {
-        var directory = TestDirectory("runtime-slopsmith");
-        var environment = self.environment(directory, ["podman", "podman-compose", "curl", "xdg-open"]);
-        var dlc = directory.path("DLC: \"quoted\""); Check.that(FileSystem.mkdirp(dlc) == 0, "DLC fixture");
-        var config = JSONValue.makeObject(); config.set("rocksmithDlc", JSONValue.makeString(dlc)); config.set("configDir", JSONValue.makeString(directory.path("config"))); config.set("source", JSONValue.makeString(directory.path())); config.set("port", JSONValue.makeInt(8000)); directory.json("config.json", config);
-        for number in [15, 1, 2] {
-            directory.write("calls", "");
-            var session = OwnedProcess(self.tool("slopsmith-runtime"), [directory.path("config.json"), "session"], directory.path("session.log"), environment=environment);
-            try {
-                self.waitFor(directory.path("calls"), contains="\"xdg-open\"");
-                var compose = Path.readJSON(directory.path("slopsmith/docker-compose.yml"));
-                Check.equal(compose.get("services").get("web").get("volumes").at(0).get("source").asString(), dlc, "quoted DLC path");
-                self.run(self.tool("slopsmith-runtime"), [directory.path("config.json"), "session"], environment=environment);
-                FixtureSignals.send(session.pid(), number);
-                Check.that(session.wait(MonotonicClock.deadlineAfter(15000)) == (number == 2 ? 130 : 143), "signal exit status");
-                Check.that(!FileSystem.exists(directory.path("up")) && !FileSystem.exists(directory.path("slopsmith/slopsmith.pid")), "session cleanup");
-                var commands = CommandLog.read(directory.path("calls"));
-                var ups = 0;
-                for command in CommandLog.named(commands, "podman-compose") { if (command.stringify().contains("\"up\"")) { ups++; } }
-                Check.that(ups == 1 && CommandLog.named(commands, "xdg-open").length == 2, "single session and duplicate browser launch");
-                Check.that(Path.readAll(directory.path("slopsmith/slopsmith.log")).contains("service log"), "service log preserved");
-            } finally { session.close(); FileSystem.removeRecursive(directory.path("up")); }
-        }
-        print("Slopsmith single-session locking, readiness, logs and signal cleanup passed");
-    }
 }
 int main(Vector<string> words) {
     var args = CLIArgs.from(words); var tests = RuntimeTests(args.require(0, "tools"), args.require(1, "SSH login"));
-    tests.credentials(); tests.login(); tests.display(); tests.slopsmith(); return 0;
+    tests.credentials(); tests.login(); tests.display(); return 0;
 }

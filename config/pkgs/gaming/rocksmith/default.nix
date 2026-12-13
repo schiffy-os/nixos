@@ -6,7 +6,6 @@ let
   home = "/home/${user}";
   sampleSize = config.settings.apps.gaming.rocksmith.sampleSize;
   songsPath = config.settings.apps.gaming.rocksmith.songsPath;
-  slopsmithConfigPath = config.settings.apps.gaming.rocksmith.slopsmith.configPath;
   rsAsioIni = pkgs.writeText "RS_ASIO.ini" ''
     [Config]
     EnableWasapiOutputs=0
@@ -66,20 +65,11 @@ let
   dlcPath = "${gamePath}/dlc";
   protonPath = "${protonSge.path}/files";
   prefixPath = "${steamAppsPath}/compatdata/221680/pfx";
-  slopsmith = pkgs.callPackage ../slopsmith/package.nix {
-    inherit inputs;
-    rocksmithDlc = songsPath;  # the folder itself: a link leads nowhere inside its container
-    configDir = slopsmithConfigPath;
-    port = config.settings.apps.gaming.rocksmith.slopsmith.port;
-  };
 in lib.mkIf enabled {
   settings.apps.gaming.steam.protonSge.extraFiles = ./assets;  # wineasio32.dll and wineasio32.dll.so
-  virtualisation.podman.enable = true;
-  environment.systemPackages = [ slopsmith ];
 
   system.activationScripts.rocksmith = lib.stringAfter [ "userFolder" "protonSgeCompatTool" ] ''
     export PATH="${pkgs.coreutils}/bin:${pkgs.findutils}/bin:${pkgs.gnused}/bin:${pkgs.gnugrep}/bin:${pkgs.util-linux}/bin:$PATH"
-    user_folder "${slopsmithConfigPath}"
     if [ -d "$(dirname "${songsPath}")" ]; then user_folder "${songsPath}"; fi  # never on a volume that is away
 
     if [ -d "${gamePath}" ]; then

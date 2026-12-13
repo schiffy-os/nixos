@@ -5,7 +5,6 @@ exports = ["Signals", "TLS"]
 
 [dependencies]
 testkit = { path = "../../testkit" }
-slopsmith = { path = "../../../config/pkgs/gaming/slopsmith/src" }
 sunshine_credentials = { path = "../../../config/pkgs/gaming/sunshine/credentials/src" }
 
 [[native.bindings]]
