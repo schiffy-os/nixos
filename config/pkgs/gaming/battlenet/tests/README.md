@@ -2,7 +2,7 @@
 
 This directory owns Battle.net test and repro workflows. The application module
 lives in `config/pkgs/gaming/battlenet/default.nix`; the Proton compat-tool source and
-packaging live in `schiffy-gaming/proton`, checked out at `~/Projects/proton`.
+packaging live in `schiffy-gaming/proton`, checked out at `~/Projects/schiffy-gaming/proton`.
 
 The KDE desktop entry and every script here launch the same command:
 

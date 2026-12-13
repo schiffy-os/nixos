@@ -1,20 +1,20 @@
 ---
 name: btrc
-description: Write, review, and refactor idiomatic BTRC code, btrc.toml package manifests, native C11 header bindings, and BTRC standard library modules. Use before touching any .btrc file, btrc.toml manifest, native .c/.h shim, config/lib/btrc.nix build definition, or upstream ~/Projects/btrc compiler and stdlib code.
+description: Write, review, and refactor idiomatic BTRC code, btrc.toml package manifests, native C11 header bindings, and BTRC standard library modules. Use before touching any .btrc file, btrc.toml manifest, native .c/.h shim, config/lib/btrc.nix build definition, or upstream ~/Projects/btr-apps/btrc compiler and stdlib code.
 metadata:
   short-description: Idiomatic BTRC standards, stdlib-first escalation, and native binding contracts
 ---
 
 # BTRC
 
-BTRC is an owned language and standard library (`~/Projects/btrc`), used across the nixos repo (`~/Projects/nixos`) for system daemons, desktop tools, installers, gaming utilities, and VM test harnesses. Domain and test `.btrc` files must read as clean, high-signal BTRC, with all C pointers, structs, and library lifecycles isolated behind `btrc.toml` declarative bindings or upstream `Library.*` modules.
+BTRC is an owned language and standard library (`~/Projects/btr-apps/btrc`), used across the nixos repo (`~/Projects/schiffy-os/nixos`) for system daemons, desktop tools, installers, gaming utilities, and VM test harnesses. Domain and test `.btrc` files must read as clean, high-signal BTRC, with all C pointers, structs, and library lifecycles isolated behind `btrc.toml` declarative bindings or upstream `Library.*` modules.
 
 ## 1. Pick the right layer first (stdlib before local shims)
 
 When a `.btrc` call site feels awkward or tempts you to drop into C or `/bin/sh`, check these layers in order:
 
 1. Use existing `Library.*` modules first. Check the Core prelude (`Vector.sortBy`, `Bytes` with `toHex`, `fromHex`, `zeros` and endian helpers, `Strings`, `JSONValue`, `DateTime`, `Timer` and `MonotonicClock`), `Library.System.FileSystem`, `Library.System.Process`, `Library.System.Platform`, `Library.System.CLI`, `Library.System.Terminal` (`Console`, `PTYProcess`), `Library.Testing`, `Library.Crypto.Hash` (`SHA256`, `CRC32`), `Library.Crypto.Keys` (`SigningKey`, `TrustedKeys`), `Library.Crypto.Channel` (`SecureChannel`), `Library.Core.Bytes.Base64`, `Library.Net.Sockets` (`TCPStream`, `TCPListener`, `PollSet`), `Library.Net.HTTP`, `Library.Core.Data.TOML`, and `Library.Core.Text.Glob` / `Regex` before writing helpers or spawning `sha256sum`, `base64`, `uname`, `stat`, `mktemp`, or `sleep`: `ChildProcess.findExecutable` searches `PATH` as a child would, `FileSystem.inspect` reports a path's kind, size, device and inode, and `TemporaryDirectory.reserveDir` / `reserveDirIn` create private temporary directories. Section 4 lists the whole layout.
-2. Promote general primitives to `~/Projects/btrc/src/stdlib`. General-purpose OS, filesystem, process, CLI, byte-encoding, socket, polling, and test-assertion APIs belong in `src/stdlib`, followed by a flake input update in the nixos repo. Do not copy `PipeProcess`, `BackgroundProcess`, atomic-write helpers, or test assertion libraries across packages.
+2. Promote general primitives to `~/Projects/btr-apps/btrc/src/stdlib`. General-purpose OS, filesystem, process, CLI, byte-encoding, socket, polling, and test-assertion APIs belong in `src/stdlib`, followed by a flake input update in the nixos repo. Do not copy `PipeProcess`, `BackgroundProcess`, atomic-write helpers, or test assertion libraries across packages.
 3. Use a package-local `btrc.toml` + `.h` binding only when wrapping a domain-specific third-party C library (`libcryptsetup`, `libdrm`, `pam`, `glib`, `libcrypto`, `libvncclient`) or a subsystem-specific kernel `ioctl` that does not belong in `src/stdlib`.
 4. Use a standalone `.c` executable only when a helper must run in a child process without the BTRC runtime (for example an external ABI test oracle or a standalone Wayland/PipeWire probe).
 
@@ -29,7 +29,7 @@ Application, library, and test `.btrc` files must contain zero raw C:
 - No raw POSIX or libc calls (`open`, `openat`, `close`, `read`, `write`, `fork`, `pipe`, `poll`, `waitpid`, `execvp`, `unlink`, `rename`, `stat`, `lstat`, `chmod`, `umask`, `getuid`, `geteuid`, `setenv`, `fflush`, `signal`, `sigprocmask`, `alarm`, `usleep`).
 - No `#include <assert.h>` or C `assert(...)` in tests.
 
-Inside `~/Projects/btrc/src/stdlib`, prefer `[[native.bindings]]` in the package that owns the capability (`GPU`, `Crypto/Hash`, `UI/Native` style), bound to that package's per-OS provider module. Keep raw pointers `private` inside the lowest-level runtime/provider leaf when unavoidable, and never leak raw pointers, file descriptors, or C `snake_case` struct fields in exported stdlib APIs.
+Inside `~/Projects/btr-apps/btrc/src/stdlib`, prefer `[[native.bindings]]` in the package that owns the capability (`GPU`, `Crypto/Hash`, `UI/Native` style), bound to that package's per-OS provider module. Keep raw pointers `private` inside the lowest-level runtime/provider leaf when unavoidable, and never leak raw pointers, file descriptors, or C `snake_case` struct fields in exported stdlib APIs.
 
 ## 3. Package manifests and native boundaries
 

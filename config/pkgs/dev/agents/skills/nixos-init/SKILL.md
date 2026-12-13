@@ -1,11 +1,11 @@
 ---
 name: nixos-init
-description: Load full context for the nixos repo (~/Projects/nixos on the Mac, /etc/nixos on Linux hosts). Use before answering questions about this repo or changing system, disk, boot, recovery, BTRC, or simulator behavior.
+description: Load full context for the nixos repo (~/Projects/schiffy-os/nixos on the Mac, /etc/nixos on Linux hosts). Use before answering questions about this repo or changing system, disk, boot, recovery, BTRC, or simulator behavior.
 ---
 
 # nixos-init
 
-- On Linux hosts /etc/nixos is the deployed copy of this repository; edit the checkout in ~/Projects/nixos.
+- On Linux hosts /etc/nixos is the deployed copy of this repository; edit the checkout in ~/Projects/schiffy-os/nixos.
 - Read flake.nix, config/settings.nix, config/system, config/hosts, config/pkgs, and tests before changing behavior.
 - Prefer existing module boundaries and settings patterns over new abstractions.
 - For BTRC, use stdlib helpers, f-strings, structured parsers, and direct shell helpers where they make code simpler.

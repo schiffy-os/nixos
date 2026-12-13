@@ -1,6 +1,6 @@
 { config, inputs, pkgs, lib, ... }:
 let
-  repoPath = "~/Projects/nixos";
+  repoPath = "~/Projects/schiffy-os/nixos";
   hostName = "mbp21";
   flake = "${repoPath}#${hostName}";
 in {
