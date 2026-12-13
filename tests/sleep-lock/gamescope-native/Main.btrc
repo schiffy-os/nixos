@@ -1,13 +1,14 @@
 import Library.System.CLI;
+
 import ./Scenario.btrc;
 int main(Vector<string> args) {
-    try {
-        var lab = Lab(CLIArgs.from(args).require(0, "VM descriptor")); var scenario = GamescopeScenario(lab);
-        try {
-            scenario.start(); var mode = lab.settings().get("mode").asString();
-            if (mode == "lock") { scenario.lock(lab.settings().get("realSuspend").asBool()); }
-            else if (mode == "suspend") { scenario.suspendControl(); }
-        } finally { scenario.diagnostics(); }
-        lab.close(); print("PASS: real native Gamescope framebuffer and input"); return 0;
-    } catch (string error) { print(error); return 1; }
+	try {
+		var lab = Lab(CLIArgs.from(args).require(0, "VM descriptor")); var scenario = GamescopeScenario(lab);
+		try {
+			scenario.start(); var mode = lab.settings().get("mode").asString();
+			if (mode == "lock") { scenario.lock(lab.settings().get("realSuspend").asBool()); }
+			else if (mode == "suspend") { scenario.suspendControl(); }
+		} finally { scenario.diagnostics(); }
+		lab.close(); print("PASS: real native Gamescope framebuffer and input"); return 0;
+	} catch (string error) { print(error); return 1; }
 }

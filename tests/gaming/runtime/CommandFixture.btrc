@@ -1,26 +1,27 @@
 import Library.System.CLI;
 import Library.System.Platform;
+
 import testkit.CommandLog;
 import ./Signals.btrc;
 
 int main(Vector<string> arguments) {
-    var args = CLIArgs.from(arguments);
-    var name = PathTools.basename(args.program);
-    var root = Environment.get("FIXTURE_ROOT", "");
-    if (name == "krfb-virtualmonitor") {
-        FixtureSignals.installStop();
-        Check.that(FileSystem.writeText(PathTools.join(root, "monitor"), ""), "mark virtual monitor ready");
-        while (!FixtureSignals.stopped()) { Timer.sleepMillis(50); }
-        Check.that(FileSystem.removeRecursive(PathTools.join(root, "monitor")) == 0, "remove virtual monitor marker"); return 0;
-    }
-    var command = [name]; for argument in args.values { command.push(argument); }
-    CommandLog.append(PathTools.join(root, "calls"), command);
-    if (name == "kscreen-doctor" && args.values.contains("--json")) {
-        var inventory = Path.readJSON(PathTools.join(root, "inventory.json"));
-        if (FileSystem.exists(PathTools.join(root, "monitor"))) {
-            inventory.get("outputs").push(JSONValue.parse("{\"name\":\"Virtual-Sunshine\",\"connected\":true}"));
-        }
-        print(inventory.stringify());
-    }
-    return 0;
+	var args = CLIArgs.from(arguments);
+	var name = PathTools.basename(args.program);
+	var root = Environment.get("FIXTURE_ROOT", "");
+	if (name == "krfb-virtualmonitor") {
+		FixtureSignals.installStop();
+		Check.that(FileSystem.writeText(PathTools.join(root, "monitor"), ""), "mark virtual monitor ready");
+		while (!FixtureSignals.stopped()) { Timer.sleepMillis(50); }
+		Check.that(FileSystem.removeRecursive(PathTools.join(root, "monitor")) == 0, "remove virtual monitor marker"); return 0;
+	}
+	var command = [name]; for argument in args.values { command.push(argument); }
+	CommandLog.append(PathTools.join(root, "calls"), command);
+	if (name == "kscreen-doctor" && args.values.contains("--json")) {
+		var inventory = Path.readJSON(PathTools.join(root, "inventory.json"));
+		if (FileSystem.exists(PathTools.join(root, "monitor"))) {
+			inventory.get("outputs").push(JSONValue.parse("{\"name\":\"Virtual-Sunshine\",\"connected\":true}"));
+		}
+		print(inventory.stringify());
+	}
+	return 0;
 }

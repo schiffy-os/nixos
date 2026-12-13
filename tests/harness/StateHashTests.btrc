@@ -1,28 +1,25 @@
 import Library.Testing;
+
 import ../../config/pkgs/utils/nixosctl/lib/simulator/spec/VmSpecParser.btrc;
 
 string materialFor(string stateMaterial) {
-    var spec = VmSpecParser.parse("{\"name\":\"node\",\"stateMaterial\":\"" + stateMaterial + "\",\"args\":{"
-        + "\"memory\":\"8G\",\"immutabilityMode\":\"reset\","
-        + "\"sourceHash\":\"abc123\",\"stateHash\":\"deadbeef\",\"stateHashShort\":\"dead\","
-        + "\"graphName\":\"g\",\"nodeId\":\"n\",\"workspaceRoot\":\"/w\",\"adminShell\":\"/bin/sh\""
-        + "},\"operations\":[{\"op\":\"host\",\"command\":\"true\"}]}");
-    return spec.argsMaterial();
+	var spec = VmSpecParser.parse("{\"name\":\"node\",\"stateMaterial\":\"" + stateMaterial + "\",\"args\":{" + "\"memory\":\"8G\",\"immutabilityMode\":\"reset\"," + "\"sourceHash\":\"abc123\",\"stateHash\":\"deadbeef\",\"stateHashShort\":\"dead\"," + "\"graphName\":\"g\",\"nodeId\":\"n\",\"workspaceRoot\":\"/w\",\"adminShell\":\"/bin/sh\"" + "},\"operations\":[{\"op\":\"host\",\"command\":\"true\"}]}");
+	return spec.argsMaterial();
 }
 
 int main() {
-    /* plumbing, derived hashes and *Shell keys never describe what a node produces */
-    Expect.strEq(materialFor("node:v2"), "immutabilityMode=reset\nmemory=8G");
+	/* plumbing, derived hashes and *Shell keys never describe what a node produces */
+	Expect.strEq(materialFor("node:v2"), "immutabilityMode=reset\nmemory=8G");
 
-    /* sourceHash only folds in when the node's own material opts into it */
-    Expect.strEq(materialFor("node:{{sourceHash}}"), "immutabilityMode=reset\nmemory=8G\nsourceHash=abc123");
+	/* sourceHash only folds in when the node's own material opts into it */
+	Expect.strEq(materialFor("node:{{sourceHash}}"), "immutabilityMode=reset\nmemory=8G\nsourceHash=abc123");
 
-    var optedOut = VmSpecParser.parse("{\"name\":\"n\",\"stateMaterial\":\"n:{{memory}}\",\"operations\":[{\"op\":\"host\",\"command\":\"true\"}]}");
-    Expect.isTrue(optedOut.declaresArg("memory") && !optedOut.declaresArg("sourceHash"));
+	var optedOut = VmSpecParser.parse("{\"name\":\"n\",\"stateMaterial\":\"n:{{memory}}\",\"operations\":[{\"op\":\"host\",\"command\":\"true\"}]}");
+	Expect.isTrue(optedOut.declaresArg("memory") && !optedOut.declaresArg("sourceHash"));
 
-    var optedIn = VmSpecParser.parse("{\"name\":\"n\",\"stateMaterial\":\"n:source={{sourceHash}}\",\"operations\":[{\"op\":\"host\",\"command\":\"true\"}]}");
-    Expect.isTrue(optedIn.declaresArg("sourceHash"));
+	var optedIn = VmSpecParser.parse("{\"name\":\"n\",\"stateMaterial\":\"n:source={{sourceHash}}\",\"operations\":[{\"op\":\"host\",\"command\":\"true\"}]}");
+	Expect.isTrue(optedIn.declaresArg("sourceHash"));
 
-    print("PASS: state hash material excludes plumbing and folds sourceHash only when declared");
-    return 0;
+	print("PASS: state hash material excludes plumbing and folds sourceHash only when declared");
+	return 0;
 }

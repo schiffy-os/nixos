@@ -2,14 +2,14 @@ import Library.System.CLI;
 import Library.Net.HTTP;
 
 int main(Vector<string> args) {
-    var server = HTTPServer(Strings.toInt(CLIArgs.from(args).require(0, "Supply port")));
-    server.bindAny = true;
-    if (!server.start()) { return 1; }
-    while (true) {
-        var connection = server.acceptConn();
-        if (connection < 0) { continue; }
-        try { server.readRequest(connection); server.respond(connection, HTTPResponse.text("ready\n")); }
-        finally { server.closeConn(connection); }
-    }
-    return 0;
+	var server = HTTPServer(Strings.toInt(CLIArgs.from(args).require(0, "Supply port")));
+	server.bindAny = true;
+	if (!server.start()) { return 1; }
+	while (true) {
+		var connection = server.acceptConn();
+		if (connection < 0) { continue; }
+		try { server.readRequest(connection); server.respond(connection, HTTPResponse.text("ready\n")); }
+		finally { server.closeConn(connection); }
+	}
+	return 0;
 }

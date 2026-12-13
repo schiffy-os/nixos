@@ -1,6 +1,7 @@
 import Library.System.CLI;
+
 import ./Scenario.btrc;
 int main(Vector<string> args) {
-    try { var lab = Lab(CLIArgs.from(args).require(0, "VM descriptor")); PlymouthScenario(lab).run(); lab.close(); return 0; }
-    catch (string error) { print(error); return 1; }
+	try { var lab = Lab(CLIArgs.from(args).require(0, "VM descriptor")); PlymouthScenario(lab).run(); lab.close(); return 0; }
+	catch (string error) { print(error); return 1; }
 }

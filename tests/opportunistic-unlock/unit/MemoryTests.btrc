@@ -1,70 +1,75 @@
 import Library.System.Terminal.Console;
 import Library.Testing;
+
 import unlock.Worker;
 
 class MemoryFixture {
-    class void fill(LockedSecret secret, int value) { secret.fill(value); }
-    class void expect(LockedSecret secret, int value) { Expect.isTrue(secret.allEqual(value)); }
-    class long lockedKiB() {
-        for line in Strings.split(Path.readAll("/proc/self/status"), "\n") {
-            if (!line.startsWith("VmLck:")) { continue; }
-            for field in Strings.split(line.replace("\t", " "), " ") {
-                if (field.isDigit()) { return field.toLong(); }
-            }
-        }
-        throw "Missing locked-memory accounting";
-    }
-    class void failWithSecret(LockedSecret secret) {
-        try { throw "fixture failure"; }
-        finally { secret.erase(); }
-    }
-    class void expectExceptionWipe(LockedSecret secret) {
-        var failed = false;
-        try { MemoryFixture.failWithSecret(secret); }
-        catch (string error) { failed = true; }
-        Expect.isTrue(failed);
-        MemoryFixture.expect(secret, 0);
-    }
+	class void fill(LockedSecret secret, int value) { secret.fill(value); }
+
+	class void expect(LockedSecret secret, int value) { Expect.isTrue(secret.allEqual(value)); }
+
+	class long lockedKiB() {
+		for line in Strings.split(Path.readAll("/proc/self/status"), "\n") {
+			if (!line.startsWith("VmLck:")) { continue; }
+			for field in Strings.split(line.replace("\t", " "), " ") {
+				if (field.isDigit()) { return field.toLong(); }
+			}
+		}
+		throw "Missing locked-memory accounting";
+	}
+
+	class void failWithSecret(LockedSecret secret) {
+		try { throw "fixture failure"; }
+		finally { secret.erase(); }
+	}
+
+	class void expectExceptionWipe(LockedSecret secret) {
+		var failed = false;
+		try { MemoryFixture.failWithSecret(secret); }
+		catch (string error) { failed = true; }
+		Expect.isTrue(failed);
+		MemoryFixture.expect(secret, 0);
+	}
 }
 
 int main() {
-    Expect.isTrue(ProcessLimits.singleThreaded());
-    Expect.isTrue(ProcessLimits.protectSecrets());
-    var passphrase = BootPassphrase();
-    passphrase.length = 16;
-    MemoryFixture.fill(passphrase.secret, 0x5a);
-    Expect.isTrue(MemoryFixture.lockedKiB() >= 4);
-    var metadata = VolumeInventory.names("/proc/self/fd");
-    Expect.isFalse(metadata.isEmpty());
-    var child = ProcessLimits.forkChild();
-    Expect.isTrue(child >= 0);
-    if (child == 0) {
-        Expect.intEq(MemoryFixture.lockedKiB(), 0);
-        Expect.isTrue(passphrase.secret.lockAfterFork());
-        Expect.isTrue(MemoryFixture.lockedKiB() >= 4);
-        // Exercise actual managed allocation, iteration and filesystem access
-        // after fork; no parent-owned descriptors or runtime threads survive it.
-        var names = VolumeInventory.names("/proc/self/fd");
-        for name in names { Expect.isFalse(f"/proc/self/fd/{name}".isEmpty()); }
-        Expect.intEq(names.length, metadata.length);
-        var key = LockedSecret(64);
-        MemoryFixture.fill(key, 0xa5);
-        passphrase.secret.erase();
-        MemoryFixture.expect(passphrase.secret, 0);
-        MemoryFixture.expect(key, 0xa5);
-        key.close();
-        passphrase.close();
-        Expect.intEq(MemoryFixture.lockedKiB(), 0);
-        ProcessLimits.exitChild(0);
-    }
-    Expect.isTrue(ProcessLimits.waitChild(child));
-    MemoryFixture.expect(passphrase.secret, 0x5a);
-    Expect.intEq(passphrase.length, 16);
-    MemoryFixture.expectExceptionWipe(passphrase.secret);
-    passphrase.close();
-    passphrase.close();
-    Expect.isFalse(passphrase.secret.opened());
-    Expect.intEq(MemoryFixture.lockedKiB(), 0);
-    Console.log("PASS: locked ownership, exception wipe, independent key lifetime, managed metadata after fork and child relocking");
-    return 0;
+	Expect.isTrue(ProcessLimits.singleThreaded());
+	Expect.isTrue(ProcessLimits.protectSecrets());
+	var passphrase = BootPassphrase();
+	passphrase.length = 16;
+	MemoryFixture.fill(passphrase.secret, 0x5a);
+	Expect.isTrue(MemoryFixture.lockedKiB() >= 4);
+	var metadata = VolumeInventory.names("/proc/self/fd");
+	Expect.isFalse(metadata.isEmpty());
+	var child = ProcessLimits.forkChild();
+	Expect.isTrue(child >= 0);
+	if (child == 0) {
+		Expect.intEq(MemoryFixture.lockedKiB(), 0);
+		Expect.isTrue(passphrase.secret.lockAfterFork());
+		Expect.isTrue(MemoryFixture.lockedKiB() >= 4);
+		// Exercise actual managed allocation, iteration and filesystem access
+		// after fork; no parent-owned descriptors or runtime threads survive it.
+		var names = VolumeInventory.names("/proc/self/fd");
+		for name in names { Expect.isFalse(f"/proc/self/fd/{name}".isEmpty()); }
+		Expect.intEq(names.length, metadata.length);
+		var key = LockedSecret(64);
+		MemoryFixture.fill(key, 0xa5);
+		passphrase.secret.erase();
+		MemoryFixture.expect(passphrase.secret, 0);
+		MemoryFixture.expect(key, 0xa5);
+		key.close();
+		passphrase.close();
+		Expect.intEq(MemoryFixture.lockedKiB(), 0);
+		ProcessLimits.exitChild(0);
+	}
+	Expect.isTrue(ProcessLimits.waitChild(child));
+	MemoryFixture.expect(passphrase.secret, 0x5a);
+	Expect.intEq(passphrase.length, 16);
+	MemoryFixture.expectExceptionWipe(passphrase.secret);
+	passphrase.close();
+	passphrase.close();
+	Expect.isFalse(passphrase.secret.opened());
+	Expect.intEq(MemoryFixture.lockedKiB(), 0);
+	Console.log("PASS: locked ownership, exception wipe, independent key lifetime, managed metadata after fork and child relocking");
+	return 0;
 }

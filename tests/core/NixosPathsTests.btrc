@@ -1,17 +1,16 @@
 import Library.Testing;
+
 import ../../config/pkgs/utils/nixosctl/lib/core/NixosPaths.btrc;
 
-void expectJoin(string root, string path, string expected) {
-    Expect.strEq(NixosPaths.join(root, path), expected);
-}
+void expectJoin(string root, string path, string expected) { Expect.strEq(NixosPaths.join(root, path), expected); }
 
 int main() {
-    expectJoin("/mnt", "/etc/nixos", "/mnt/etc/nixos");
-    expectJoin("/mnt", "/nix/tmp", "/mnt/nix/tmp");
-    expectJoin("/mnt", "/", "/mnt");
-    expectJoin("/mnt", "etc/nixos", "/mnt/etc/nixos");
-    expectJoin("", "/etc/nixos", "/etc/nixos");
+	expectJoin("/mnt", "/etc/nixos", "/mnt/etc/nixos");
+	expectJoin("/mnt", "/nix/tmp", "/mnt/nix/tmp");
+	expectJoin("/mnt", "/", "/mnt");
+	expectJoin("/mnt", "etc/nixos", "/mnt/etc/nixos");
+	expectJoin("", "/etc/nixos", "/etc/nixos");
 
-    print("PASS: nixos paths join under an install root");
-    return 0;
+	print("PASS: nixos paths join under an install root");
+	return 0;
 }

@@ -1,28 +1,29 @@
 import Library.System.CLI;
 import Library.System.Platform;
+
 import testkit.CommandLog;
 
 int main(Vector<string> words) {
-    try {
-        var args = CLIArgs.from(words);
-        CommandLog.append(Environment.get("COMMAND_LOG", ""), args.values);
-        var command = args.command();
-        var action = args.length > 1 ? args.get(1) : "";
-        if (command == "eval" && action == "--json") {
-            print("{\"cache\":{\"name\":\"test-1\",\"publicKey\":\"test-1:public\"},\"systems\":[{\"system\":\"x86_64-linux\",\"attrs\":[\"one\"]}],\"local\":[\"one\",\"two\"]}");
-        } else if (command == "eval" && action == "--raw") { print("x86_64-linux"); }
-        else if (command == "key" && action == "generate-secret") { print("test-1:secret"); }
-        else if (command == "key" && action == "convert-secret-to-public") {
-            Check.equal(File("/dev/stdin", "r").read(), "test-1:secret\n", "signing key stdin");
-            print("test-1:public");
-        } else if (command == "build") {
-            if (Environment.has("FAIL_BUILD")) { return 7; }
-            print("/nix/store/fake-output");
-        } else if (command == "store" && action == "sign") {
-            Check.that(args.length == 6 && args.get(2) == "--key-file" && args.get(4) == "--recursive" && args.get(5) == "/nix/store/fake-output", "sign arguments");
-        } else if (command == "copy") {
-            Check.that(args.length == 4 && action == "--to" && args.get(2).endsWith("?compression=zstd") && args.get(3) == "/nix/store/fake-output", "copy arguments");
-        } else { throw "Unexpected Nix fixture command"; }
-        return 0;
-    } catch (string error) { print(error); return 1; }
+	try {
+		var args = CLIArgs.from(words);
+		CommandLog.append(Environment.get("COMMAND_LOG", ""), args.values);
+		var command = args.command();
+		var action = args.length > 1 ? args.get(1) : "";
+		if (command == "eval" && action == "--json") {
+			print("{\"cache\":{\"name\":\"test-1\",\"publicKey\":\"test-1:public\"},\"systems\":[{\"system\":\"x86_64-linux\",\"attrs\":[\"one\"]}],\"local\":[\"one\",\"two\"]}");
+		} else if (command == "eval" && action == "--raw") { print("x86_64-linux"); }
+		else if (command == "key" && action == "generate-secret") { print("test-1:secret"); }
+		else if (command == "key" && action == "convert-secret-to-public") {
+			Check.equal(File("/dev/stdin", "r").read(), "test-1:secret\n", "signing key stdin");
+			print("test-1:public");
+		} else if (command == "build") {
+			if (Environment.has("FAIL_BUILD")) { return 7; }
+			print("/nix/store/fake-output");
+		} else if (command == "store" && action == "sign") {
+			Check.that(args.length == 6 && args.get(2) == "--key-file" && args.get(4) == "--recursive" && args.get(5) == "/nix/store/fake-output", "sign arguments");
+		} else if (command == "copy") {
+			Check.that(args.length == 4 && action == "--to" && args.get(2).endsWith("?compression=zstd") && args.get(3) == "/nix/store/fake-output", "copy arguments");
+		} else { throw "Unexpected Nix fixture command"; }
+		return 0;
+	} catch (string error) { print(error); return 1; }
 }

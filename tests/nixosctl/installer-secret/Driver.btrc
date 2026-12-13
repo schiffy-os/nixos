@@ -1,25 +1,26 @@
 import Library.System.CLI;
 import Library.System.Terminal;
+
 import ../../../config/pkgs/utils/nixosctl/lib/SecretsManager.btrc;
 import ../../../config/pkgs/utils/nixosctl/lib/core/NixosLog.btrc;
 
 int main(Vector<string> arguments) {
-    try {
-        var args = CLIArgs.from(arguments);
-        var config = NixosConfig("/var/lib/installer-test/config");
-        config.cache.put(f"{config.flakeRef()}:config.settings.secrets.path:raw-string", "/var/lib/installer-test/legacy");
-        config.cache.put(f"{config.flakeRef()}:config.settings.users.admin.hashedPasswordFile:raw-string", args.get(1));
-        var manager = SecretsManager(config);
-        try {
-            manager.createIfMissing(args.get(0));
-            Terminal.prompt("prepared: ");
-            if (args.get(2) == "fail") { throw "Injected failure after preparation"; }
-        } finally {
-            manager.releaseInstallerPassword();
-        }
-        return 0;
-    } catch (string error) {
-        NixosLog.error(error);
-        return 1;
-    }
+	try {
+		var args = CLIArgs.from(arguments);
+		var config = NixosConfig("/var/lib/installer-test/config");
+		config.cache.put(f"{config.flakeRef()}:config.settings.secrets.path:raw-string", "/var/lib/installer-test/legacy");
+		config.cache.put(f"{config.flakeRef()}:config.settings.users.admin.hashedPasswordFile:raw-string", args.get(1));
+		var manager = SecretsManager(config);
+		try {
+			manager.createIfMissing(args.get(0));
+			Terminal.prompt("prepared: ");
+			if (args.get(2) == "fail") { throw "Injected failure after preparation"; }
+		} finally {
+			manager.releaseInstallerPassword();
+		}
+		return 0;
+	} catch (string error) {
+		NixosLog.error(error);
+		return 1;
+	}
 }

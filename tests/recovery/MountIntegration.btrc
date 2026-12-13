@@ -1,88 +1,86 @@
 import Library.System.CLI;
 import Library.System.Platform;
 import Library.System.FileSystem;
+
 import testkit.CommandLog;
 import testkit.TestDirectory;
 
 class MountIntegration {
-    private TestDirectory fixture;
-    private string driver;
+	private TestDirectory fixture;
+	private string driver;
 
-    public MountIntegration(string driver, string command) {
-        self.fixture = TestDirectory("recovery-mount");
-        self.driver = driver;
-        Check.that(FileSystem.mkdirp(self.fixture.path("bin")) == 0, "create fixture commands");
-        for name in ["findmnt", "mount", "cryptsetup", "btrfs"] {
-            Check.that(FileSystem.symlink(command, self.fixture.path(f"bin/{name}")) == 0, "install fixture command");
-        }
-        self.fixture.write("boot", "");
-        var plan = JSONValue.parse("{\"encrypted\":true,\"rootPartition\":\"/fixture/partition\",\"rootName\":\"fixture\",\"volumes\":[{\"mountPoint\":\"/\",\"name\":\"@root\",\"options\":\"compress=zstd\"},{\"mountPoint\":\"/home\",\"name\":\"@home\",\"options\":\"\"}],\"persist\":[{\"path\":\"/var/lib\",\"subvolume\":\"persist/var\"},{\"path\":\"/var/lib/nested\",\"subvolume\":\"persist/nested\"},{\"path\":\"/missing\",\"subvolume\":\"persist/absent\"}]}");
-        plan.set("rootDevice", JSONValue.makeString(self.fixture.path("device")));
-        plan.set("bootPartition", JSONValue.makeString(self.fixture.path("boot")));
-        plan.set("recoveryPartition", JSONValue.makeString(self.fixture.path("absent")));
-        self.fixture.json("plan.json", plan);
-        var state = JSONValue.parse("{\"mounts\":{},\"commands\":[]}");
-        state.set("root", JSONValue.makeString(self.fixture.path("device")));
-        state.set("available", CommandLog.arguments([self.fixture.path("top/persist/var"), self.fixture.path("top/persist/nested")]));
-        self.fixture.json("state.json", state);
-    }
+	public MountIntegration(string driver, string command) {
+		self.fixture = TestDirectory("recovery-mount");
+		self.driver = driver;
+		Check.that(FileSystem.mkdirp(self.fixture.path("bin")) == 0, "create fixture commands");
+		for name in ["findmnt", "mount", "cryptsetup", "btrfs"] {
+			Check.that(FileSystem.symlink(command, self.fixture.path(f"bin/{name}")) == 0, "install fixture command");
+		}
+		self.fixture.write("boot", "");
+		var plan = JSONValue.parse("{\"encrypted\":true,\"rootPartition\":\"/fixture/partition\",\"rootName\":\"fixture\",\"volumes\":[{\"mountPoint\":\"/\",\"name\":\"@root\",\"options\":\"compress=zstd\"},{\"mountPoint\":\"/home\",\"name\":\"@home\",\"options\":\"\"}],\"persist\":[{\"path\":\"/var/lib\",\"subvolume\":\"persist/var\"},{\"path\":\"/var/lib/nested\",\"subvolume\":\"persist/nested\"},{\"path\":\"/missing\",\"subvolume\":\"persist/absent\"}]}");
+		plan.set("rootDevice", JSONValue.makeString(self.fixture.path("device")));
+		plan.set("bootPartition", JSONValue.makeString(self.fixture.path("boot")));
+		plan.set("recoveryPartition", JSONValue.makeString(self.fixture.path("absent")));
+		self.fixture.json("plan.json", plan);
+		var state = JSONValue.parse("{\"mounts\":{},\"commands\":[]}");
+		state.set("root", JSONValue.makeString(self.fixture.path("device")));
+		state.set("available", CommandLog.arguments([self.fixture.path("top/persist/var"), self.fixture.path("top/persist/nested")]));
+		self.fixture.json("state.json", state);
+	}
 
-    private ExecResult run() {
-        return ChildProcess.run(self.driver, [self.fixture.path("plan.json"), self.fixture.path("target"), self.fixture.path("top")],
-            environment=[f"PATH={self.fixture.path("bin")}:{Environment.get("PATH", "")}", f"MOUNT_FIXTURE_STATE={self.fixture.path("state.json")}"], timeoutMilliseconds=15000);
-    }
+	private ExecResult run() { return ChildProcess.run(self.driver, [self.fixture.path("plan.json"), self.fixture.path("target"), self.fixture.path("top")], environment=[f"PATH={self.fixture.path("bin")}:{Environment.get("PATH", "")}", f"MOUNT_FIXTURE_STATE={self.fixture.path("state.json")}"], timeoutMilliseconds=15000); }
 
-    private JSONValue state() { return Path.readJSON(self.fixture.path("state.json")); }
+	private JSONValue state() { return Path.readJSON(self.fixture.path("state.json")); }
 
-    private void resetCommands(JSONValue state) {
-        state.set("commands", JSONValue.makeArray());
-        self.fixture.json("state.json", state);
-    }
+	private void resetCommands(JSONValue state) {
+		state.set("commands", JSONValue.makeArray());
+		self.fixture.json("state.json", state);
+	}
 
-    public void check() {
-        Check.exited(self.run());
-        var state = self.state();
-        var mounts = CommandLog.named(state.get("commands").elements(), "mount");
-        var expected = ["target", "target/home", "top", "target/var/lib", "target/boot"];
-        Check.that(mounts.length == expected.length, "mount count excludes nested and absent persistence");
-        for (int i = 0; i < mounts.length; i++) {
-            var mount = mounts.get(i);
-            Check.equal(mount.at(mount.length - 1).asString(), self.fixture.path(expected.get(i)), "mount order");
-        }
-        Check.that(CommandLog.named(state.get("commands").elements(), "cryptsetup").length == 1, "unlock once");
-        Check.equal(Check.exited(ChildProcess.run("stat", ["-c", "%a", self.fixture.path("target/tmp")])).trimmed(), "1777", "temporary directory mode");
-        self.resetCommands(state);
-        Check.exited(self.run());
-        state = self.state();
-        Check.that(CommandLog.named(state.get("commands").elements(), "mount").isEmpty() && CommandLog.named(state.get("commands").elements(), "cryptsetup").isEmpty(), "idempotent recovery");
-        for field in ["source", "fstype", "options"] {
-            // Parse a fresh observation for each adversary so mutations cannot
-            // contaminate the baseline through JSONValue's shared objects.
-            var changed = JSONValue.parse(state.stringify());
-            changed.get("mounts").get(self.fixture.path("target")).set(field, JSONValue.makeString(field == "source" ? self.fixture.path("boot") : field == "fstype" ? "ext4" : "subvol=@other"));
-            self.resetCommands(changed);
-            var result = self.run();
-            Check.that(result.code != 0 && result.stderr().contains("mounted differently"), "reject conflicting mount");
-            Check.that(CommandLog.named(self.state().get("commands").elements(), "mount").isEmpty(), "conflict has no mount effects");
-        }
-        var remaining = JSONValue.makeObject();
-        for target in state.get("mounts").keys() {
-            if (target != self.fixture.path("target/boot")) { remaining.set(target, state.get("mounts").get(target)); }
-        }
-        state.set("mounts", remaining);
-        self.resetCommands(state);
-        Check.that(FileSystem.removeRecursive(self.fixture.path("boot")) == 0, "remove required fixture device");
-        var result = self.run();
-        Check.that(result.code != 0 && result.stderr().contains("missing device"), "require boot device");
-        self.fixture.close();
-    }
+	public void check() {
+		Check.exited(self.run());
+		var state = self.state();
+		var mounts = CommandLog.named(state.get("commands").elements(), "mount");
+		var expected = ["target", "target/home", "top", "target/var/lib", "target/boot"];
+		Check.that(mounts.length == expected.length, "mount count excludes nested and absent persistence");
+		for (int i = 0; i < mounts.length; i++) {
+			var mount = mounts.get(i);
+			Check.equal(mount.at(mount.length - 1).asString(), self.fixture.path(expected.get(i)), "mount order");
+		}
+		Check.that(CommandLog.named(state.get("commands").elements(), "cryptsetup").length == 1, "unlock once");
+		Check.equal(Check.exited(ChildProcess.run("stat", ["-c", "%a", self.fixture.path("target/tmp")])).trimmed(), "1777", "temporary directory mode");
+		self.resetCommands(state);
+		Check.exited(self.run());
+		state = self.state();
+		Check.that(CommandLog.named(state.get("commands").elements(), "mount").isEmpty() && CommandLog.named(state.get("commands").elements(), "cryptsetup").isEmpty(), "idempotent recovery");
+		for field in ["source", "fstype", "options"] {
+			// Parse a fresh observation for each adversary so mutations cannot
+			// contaminate the baseline through JSONValue's shared objects.
+			var changed = JSONValue.parse(state.stringify());
+			changed.get("mounts").get(self.fixture.path("target")).set(field, JSONValue.makeString(field == "source" ? self.fixture.path("boot") : field == "fstype" ? "ext4" : "subvol=@other"));
+			self.resetCommands(changed);
+			var result = self.run();
+			Check.that(result.code != 0 && result.stderr().contains("mounted differently"), "reject conflicting mount");
+			Check.that(CommandLog.named(self.state().get("commands").elements(), "mount").isEmpty(), "conflict has no mount effects");
+		}
+		var remaining = JSONValue.makeObject();
+		for target in state.get("mounts").keys() {
+			if (target != self.fixture.path("target/boot")) { remaining.set(target, state.get("mounts").get(target)); }
+		}
+		state.set("mounts", remaining);
+		self.resetCommands(state);
+		Check.that(FileSystem.removeRecursive(self.fixture.path("boot")) == 0, "remove required fixture device");
+		var result = self.run();
+		Check.that(result.code != 0 && result.stderr().contains("missing device"), "require boot device");
+		self.fixture.close();
+	}
 }
 
 int main(Vector<string> words) {
-    try {
-        var args = CLIArgs.from(words);
-        MountIntegration(args.require(0, "Supply recovery driver"), args.require(1, "Supply command fixture")).check();
-        print("PASS: encrypted recovery, mount order, idempotence, persistence, conflicts and required devices");
-        return 0;
-    } catch (string error) { print(error); return 1; }
+	try {
+		var args = CLIArgs.from(words);
+		MountIntegration(args.require(0, "Supply recovery driver"), args.require(1, "Supply command fixture")).check();
+		print("PASS: encrypted recovery, mount order, idempotence, persistence, conflicts and required devices");
+		return 0;
+	} catch (string error) { print(error); return 1; }
 }

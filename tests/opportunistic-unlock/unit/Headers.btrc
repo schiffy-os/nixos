@@ -1,19 +1,20 @@
 import Library.System.CLI;
+
 import unlock.LuksVolume;
 
 int main(Vector<string> args) {
-    var arguments = CLIArgs.from(args);
-    if (arguments.length != 2) { return 2; }
-    var unlocked = false;
-    try {
-        var volume = LuksVolume(arguments.get(0));
-        var passphrase = BootPassphrase();
-        try {
-            passphrase.loadFixture("fixture-password");
-            var key = volume.verifiedKey(passphrase);
-            unlocked = key.capacity > 0;
-            key.close();
-        } finally { passphrase.close(); volume.close(); }
-    } catch (string error) {}
-    return unlocked == (arguments.get(1) == "1") ? 0 : 1;
+	var arguments = CLIArgs.from(args);
+	if (arguments.length != 2) { return 2; }
+	var unlocked = false;
+	try {
+		var volume = LuksVolume(arguments.get(0));
+		var passphrase = BootPassphrase();
+		try {
+			passphrase.loadFixture("fixture-password");
+			var key = volume.verifiedKey(passphrase);
+			unlocked = key.capacity > 0;
+			key.close();
+		} finally { passphrase.close(); volume.close(); }
+	} catch (string error) {}
+	return unlocked == (arguments.get(1) == "1") ? 0 : 1;
 }

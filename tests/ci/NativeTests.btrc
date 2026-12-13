@@ -1,31 +1,32 @@
 import Library.System.CLI;
+
 import ../../.github/ci/lib/Lsp.btrc;
 
 int main(Vector<string> arguments) {
-    var args = CLIArgs.from(arguments);
-    var server = args.require(0, "native test requires SERVER FILE");
-    var path = PathTools.absolute(args.require(1, "native test requires SERVER FILE"));
-    var source = Path.readAll(path);
-    var session = LspSession(server, "btrc", Platform.currentDirectory(), "native-server.log");
-    var valid = session.diagnostics(path, "btrc", source);
-    if (valid.length != 0) { throw "Valid typed native call was rejected: " + valid.stringify(); }
-    session.finish();
-    // A fresh session cannot confuse didClose's clearing notification with
-    // diagnostics for a reopened buffer at the same URI.
-    var invalidSession = LspSession(server, "btrc", Platform.currentDirectory(), "native-invalid-server.log");
-    var invalid = invalidSession.diagnostics(path, "btrc", source.replace("inspect_name(\"example\")", "inspect_name(42)"));
-    bool diagnosed = false;
-    for diagnostic in invalid.elements() { if (diagnostic.get("severity").asInt() == 1 && diagnostic.get("message").asString().contains("inspect_name")) { diagnosed = true; } }
-    invalidSession.finish();
-    if (!diagnosed) { throw "Invalid native call was hidden by the language server: " + invalid.stringify(); }
-    var forgedSession = LspSession(server, "btrc", Platform.currentDirectory(), "native-forged-server.log");
-    var forged = forgedSession.diagnostics(path, "btrc", "class Bytes { public Bytes() {} class Bytes fromRaw(char* data, int length) { return Bytes(); } public int length() { return 0; } }\n" + source);
-    bool refused = false;
-    for diagnostic in forged.elements() {
-        if (diagnostic.get("severity").asInt() == 1 && diagnostic.get("message").asString().contains("authenticated import Library.Bytes")) { refused = true; }
-    }
-    forgedSession.finish();
-    if (!refused) { throw "Language server accepted a forged native byte-copy destination: " + forged.stringify(); }
-    print("PASS: native return/borrow metadata, authenticated byte copies and invalid-call diagnostics");
-    return 0;
+	var args = CLIArgs.from(arguments);
+	var server = args.require(0, "native test requires SERVER FILE");
+	var path = PathTools.absolute(args.require(1, "native test requires SERVER FILE"));
+	var source = Path.readAll(path);
+	var session = LspSession(server, "btrc", Platform.currentDirectory(), "native-server.log");
+	var valid = session.diagnostics(path, "btrc", source);
+	if (valid.length != 0) { throw "Valid typed native call was rejected: " + valid.stringify(); }
+	session.finish();
+	// A fresh session cannot confuse didClose's clearing notification with
+	// diagnostics for a reopened buffer at the same URI.
+	var invalidSession = LspSession(server, "btrc", Platform.currentDirectory(), "native-invalid-server.log");
+	var invalid = invalidSession.diagnostics(path, "btrc", source.replace("inspect_name(\"example\")", "inspect_name(42)"));
+	bool diagnosed = false;
+	for diagnostic in invalid.elements() { if (diagnostic.get("severity").asInt() == 1 && diagnostic.get("message").asString().contains("inspect_name")) { diagnosed = true; } }
+	invalidSession.finish();
+	if (!diagnosed) { throw "Invalid native call was hidden by the language server: " + invalid.stringify(); }
+	var forgedSession = LspSession(server, "btrc", Platform.currentDirectory(), "native-forged-server.log");
+	var forged = forgedSession.diagnostics(path, "btrc", "class Bytes { public Bytes() {} class Bytes fromRaw(char* data, int length) { return Bytes(); } public int length() { return 0; } }\n" + source);
+	bool refused = false;
+	for diagnostic in forged.elements() {
+		if (diagnostic.get("severity").asInt() == 1 && diagnostic.get("message").asString().contains("authenticated import Library.Bytes")) { refused = true; }
+	}
+	forgedSession.finish();
+	if (!refused) { throw "Language server accepted a forged native byte-copy destination: " + forged.stringify(); }
+	print("PASS: native return/borrow metadata, authenticated byte copies and invalid-call diagnostics");
+	return 0;
 }
