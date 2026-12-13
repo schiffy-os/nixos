@@ -7,10 +7,10 @@ let
     name = "ci-contract-tests";
     src = (import ../lib/test-source.nix { inherit pkgs; inputs.btrc = btrcFlake; }) {
       root = ../..;
-      fileset = pkgs.lib.fileset.unions [ ../../ci/Main.btrc ../../ci/lib ../../ci/native.h ../../ci/btrc.toml ../../ci/btrc.lock ./ToolsTests.btrc ./PipeTests.btrc ./NativeTests.btrc ./PublishTests.btrc ./PublishFixture.btrc ./ShutdownTests.btrc ./ShutdownServer.btrc ./ProcessProbe.btrc ./process-probe.h ./btrc.toml ./btrc.lock ];
+      fileset = pkgs.lib.fileset.unions [ ../../.github/ci/Main.btrc ../../.github/ci/lib ../../.github/ci/native.h ../../.github/ci/btrc.toml ../../.github/ci/btrc.lock ./ToolsTests.btrc ./PipeTests.btrc ./NativeTests.btrc ./PublishTests.btrc ./PublishFixture.btrc ./ShutdownTests.btrc ./ShutdownServer.btrc ./ProcessProbe.btrc ./process-probe.h ./btrc.toml ./btrc.lock ];
     };
     programs = {
-      repo-tools = "ci/Main.btrc";
+      repo-tools = ".github/ci/Main.btrc";
       frames-test = "tests/ci/ToolsTests.btrc";
       pipes-test = "tests/ci/PipeTests.btrc";
       native-test = "tests/ci/NativeTests.btrc";

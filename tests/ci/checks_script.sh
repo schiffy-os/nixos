@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# ci/checks.sh against a pretend nix: an unreadable or empty check list fails, every check is built
+# .github/ci/checks.sh against a pretend nix: an unreadable or empty check list fails, every check is built
 # in one invocation, and a failing check is named.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-script=${CHECKS_SCRIPT:-$root/ci/checks.sh}
+script=${CHECKS_SCRIPT:-$root/.github/ci/checks.sh}
 temporary=$(mktemp -d)
 trap 'rm -rf "$temporary"' EXIT
 
-mkdir -p "$temporary/bin" "$temporary/repo/ci"
-cp "$script" "$temporary/repo/ci/checks.sh"
+mkdir -p "$temporary/bin" "$temporary/repo/.github/ci"
+cp "$script" "$temporary/repo/.github/ci/checks.sh"
 cat > "$temporary/bin/nix" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_NIX_LOG"
@@ -31,7 +31,7 @@ run() {  # run <list> <broken check>: the script's exit status, with its output 
     : > "$temporary/log"
     status=0
     PATH="$temporary/bin:$PATH" FAKE_NIX_LOG="$temporary/log" FAKE_NIX_LIST="$1" FAKE_NIX_BROKEN="$2" \
-        bash "$temporary/repo/ci/checks.sh" > "$temporary/output" 2>&1 || status=$?
+        bash "$temporary/repo/.github/ci/checks.sh" > "$temporary/output" 2>&1 || status=$?
 }
 
 run fail none
@@ -52,4 +52,4 @@ run $'alpha\nbeta\ngamma' beta
 [[ $status -ne 0 ]] || { echo "a failing check passed"; exit 1; }
 grep -qx 'failed: beta' "$temporary/output" || { echo "the failing check was not named"; cat "$temporary/output"; exit 1; }
 
-echo "PASS: ci/checks.sh fails without a list, builds once, and names what failed"
+echo "PASS: .github/ci/checks.sh fails without a list, builds once, and names what failed"

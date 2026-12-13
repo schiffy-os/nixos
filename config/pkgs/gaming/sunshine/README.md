@@ -67,7 +67,7 @@ private key or automatically probes your agent.
 The graph runs the focused runtime contracts before the Sunshine VM regressions:
 
 ```sh
-make build
+btrc-build
 nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run sunshine-ssh-login sunshine-credentials'
 ```
 

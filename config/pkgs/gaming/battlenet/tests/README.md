@@ -14,11 +14,11 @@ That wrapper is defined by `config/pkgs/gaming/battlenet/default.nix`.
 
 ## Quick Loop
 
-Use the Makefile so build, install, configure, run, and log collection stay
+Run the cycle script so build, install, configure, run, and log collection stay
 repeatable:
 
 ```bash
-./bin/battlenet-make cycle BUILD_MODE=changed
+./bin/battlenet-cycle changed
 ```
 
 The cycle:
@@ -32,21 +32,19 @@ The cycle:
 4. Runs `battlenet`.
 5. Prints narrowed logs and SNI metadata.
 
-Use `cycle-no-run` to stop after build/install/configure.
-
 ## Diagnostics
 
 Default diagnostics are log and D-Bus based. Full-desktop screenshots are not
 available from these scripts.
 
-Useful targets:
+Useful commands:
 
 ```bash
-./bin/battlenet-make status
-./bin/battlenet-make logs LOG_LINES=80
-./bin/battlenet-make sni
-./bin/battlenet-make context-menu
-./bin/battlenet-make cleanup
+./bin/battlenet-debug status
+./bin/battlenet-debug logs 80
+./bin/battlenet-debug sni
+./bin/battlenet-debug context-menu
+proton-dev cleanup
 ```
 
 `capture-window` and `frames-window` exist only for Battle.net window captures

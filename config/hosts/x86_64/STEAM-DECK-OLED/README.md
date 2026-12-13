@@ -64,8 +64,8 @@ system closure, disko's own format and mount scripts and every flake input
 source, so the Deck needs no network and builds nothing:
 
 ```sh
-make iso HOST=STEAM-DECK-OLED
-make iso-write DEVICE=/dev/sdX HOST=STEAM-DECK-OLED   # ~10 GB, so a 16 GB stick
+HOST=STEAM-DECK-OLED btrc-build task iso
+sudo dd if="$(ls build/iso/iso/*.iso)" of=/dev/sdX bs=4M status=progress oflag=sync   # ~10 GB, so a 16 GB stick
 ```
 
 Hold Volume Down and press Power for the boot menu and pick the USB drive. The

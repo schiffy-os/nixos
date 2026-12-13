@@ -94,7 +94,7 @@ class NixosRebuilder {
     }
 
     public void checkBeforeSwitch() {
-        var checks = PathTools.join(self.config.paths.root, "ci/checks.sh");
+        var checks = PathTools.join(self.config.paths.root, ".github/ci/checks.sh");
         if (!FileSystem.exists(checks)) { return; }
         var result = self.shell.run(ShellWords.quote(checks), stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
         if (!result.ok()) { NixosLog.fatal("the checks fail with the new pins; nothing was switched"); }

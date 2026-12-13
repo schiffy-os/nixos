@@ -107,7 +107,7 @@ session before starting a Gaming lock.
 
 ## Regression tests
 
-Build the CLI with `make build`, then run the graph nodes:
+Build the CLI with `btrc-build`, then run the graph nodes:
 
 ```sh
 nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run sleep-gamescope-native-lock sleep-gamescope-native-lock-without-sunshine sleep-gaming-plasma'

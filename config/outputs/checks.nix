@@ -101,7 +101,7 @@ in lib.genAttrs hosts.systems (system:
   in lib.listToAttrs (diskChecks ++ hostChecks ++ [ installerCheck (mkHostLayoutCheck { inherit pkgs; }) (mkSshTrustCheck { inherit pkgs; }) (mkFleetWakeCheck { inherit pkgs; })
     {  # the tool is tested in its own repository; here its test holds this repository's job table against its workflow
       name = "btrci";
-      value = import "${inputs.btrci}/tests/btrci.nix" { inherit pkgs; table = ../../ci/local.json; workflow = ../../.github/workflows/checks.yml; jobs = [ "lint" "checks" ]; };
+      value = import "${inputs.btrci}/tests/btrci.nix" { inherit pkgs; table = ../../.github/ci/local.json; workflow = ../../.github/workflows/checks.yml; jobs = [ "lint" "checks" ]; };
     }
     (mkEvaluationCheck { inherit pkgs; name = "app-settings"; expectations = expectations ../../tests/checks/app_settings.json; assertions = deckAssertions ++ storeAssertions ++ labAssertions pkgs; })
     (mkEvaluationCheck { inherit pkgs; name = "qemu-hosts"; expectations = qemuHostExpectations; }) ]) // unitChecks system)

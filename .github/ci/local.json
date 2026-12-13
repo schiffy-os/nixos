@@ -2,17 +2,17 @@
   "jobs": {
     "lint": {
       "platform": "linux-x86_64",
-      "run": "make lint",
+      "run": "btrc-build task testkit && btrc-build task steam-package && btrc-build task lint",
       "light": true
     },
     "checks": {
       "platform": "linux-x86_64",
-      "run": "ci/checks.sh",
+      "run": ".github/ci/checks.sh",
       "light": true
     },
     "graph": {
       "platform": "linux-x86_64",
-      "run": "make graph-required"
+      "run": "btrc-build && btrc-build task graph run-required"
     }
   }
 }

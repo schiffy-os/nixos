@@ -326,7 +326,7 @@ automatically when absent, and the primary monitor is not disabled.
 ## Verification and sources
 
 ```sh
-make -C tests gaming
+btrc-build task gaming
 nix build --no-link .#nixosConfigurations.FRACTAL-NORTH-Standard-Boot.config.system.build.assetto .#nixosConfigurations.FRACTAL-NORTH-Standard-Boot.config.system.build.assetto-setup
 ```
 

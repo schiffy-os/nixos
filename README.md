@@ -2,6 +2,8 @@
 
 Declarative NixOS and macOS (`nix-darwin`) fleet configuration managed by `nixosctl`, a native CLI and system tray written in [BTRC](https://github.com/btr-apps/btrc), backed by a declarative QEMU VM test graph.
 
+Source: https://github.com/schiffy-os/nixos
+
 ## What is inside
 
 - **Immutable Linux hosts with signed boot chains**: Btrfs root and home reset at boot via [`schiffy-os/immutability`](https://github.com/schiffy-os/immutability), Lanzaboote Secure Boot with self-owned PK/KEK/db keys, a built-in signed recovery UKI, TPM2 LUKS unlock, and 1Password SSH-agent `sudo`.
@@ -17,7 +19,7 @@ Declarative NixOS and macOS (`nix-darwin`) fleet configuration managed by `nixos
 | `FRACTAL-NORTH` | `x86_64-linux` | Main workstation (KDE Plasma 6 Wayland, NVIDIA, Sunshine, low-latency PipeWire) | [`BIOS.md`](config/hosts/x86_64/FRACTAL-NORTH/BIOS.md) |
 | `STEAM-DECK-OLED` | `x86_64-linux` | Steam Deck OLED on Jovian-NixOS (built remotely on `FRACTAL-NORTH`) | [`README.md`](config/hosts/x86_64/STEAM-DECK-OLED/README.md), [`BIOS.md`](config/hosts/x86_64/STEAM-DECK-OLED/BIOS.md) |
 | `mbp21` | `aarch64-darwin` | Apple Silicon MacBook Pro (`nix-darwin` + Home Manager) | [`README.md`](config/hosts/aarch64/mbp21/README.md) |
-| `VM-DEVELOPER` | `aarch64-linux` | ARM64 KDE Wayland dev VM for SVM (VirtIO VirGL/Venus GPU) | [`README.md`](config/hosts/aarch64/VM-DEVELOPER/README.md) |
+| `VM-DEVELOPER` | `aarch64-linux` | ARM64 KDE Wayland dev VM for BTRVM (VirtIO VirGL/Venus GPU) | [`README.md`](config/hosts/aarch64/VM-DEVELOPER/README.md) |
 | `QEMU` | `x86_64-linux`, `aarch64-linux` | Declarative evaluation and VM test guests | [`x86_64`](config/hosts/x86_64/QEMU/README.md), [`aarch64`](config/hosts/aarch64/QEMU/README.md) |
 
 Each Linux host exposes three targets:
@@ -38,7 +40,7 @@ Each Linux host exposes three targets:
 | [`schiffy-gaming/proton`](https://github.com/schiffy-gaming/proton) | Patched GE-Proton build for Steam/Rocksmith/Battle.net | `config/pkgs/gaming/proton/` |
 | [`btr-apps/btremu`](https://github.com/btr-apps/btremu) | Multi-system emulator launcher and renderer | `config/pkgs/gaming/btremu/` |
 | [`schiffy-gaming/steam-cli`](https://github.com/schiffy-gaming/steam-cli) | Steam shortcut library used by gaming tools and BTREmu | `config/pkgs/gaming/steam/` |
-| [`btr-apps/btrci`](https://github.com/btr-apps/btrci) | Signed local CI passes consumed by GitHub Actions | `ci/local.json` |
+| [`btr-apps/btrci`](https://github.com/btr-apps/btrci) | Signed local CI passes consumed by GitHub Actions | `.github/ci/local.json` |
 
 ## Common commands
 
@@ -70,14 +72,16 @@ On `mbp21`, `nix-update` and `nix-upgrade` wrap these commands against the flake
 ### Build, lint, and test
 
 ```bash
-make build                                     # compile nixosctl, the VM lab, and the tray
-make lint                                      # Nix/BTRC compilers + LSPs, ShellCheck, manifests, flake eval
-make unit                                      # native BTRC unit suites
-ci/checks.sh                                   # build all flake checks for the current system
+nix develop                                    # pinned btrcpy, btrc-lsp, nixd and native libraries
+btrc-build task testkit                        # link btrc's testkit at tests/testkit (once per lock)
+btrc-build task steam-package                  # link steam-cli's Steam package for the steam tools
+btrc-build                                     # compile nixosctl, the VM lab, the tray and boot-evidence
+btrc-build test                                # native BTRC unit and harness suites
+btrc-build task lint                           # Nix/BTRC compilers + LSPs, ShellCheck, manifests, flake eval
+btrc-build task checks                         # build all flake checks for the current system
+btrc-build task graph                          # run the VM test graph's default set (or name nodes)
 nix flake check --all-systems --no-build       # evaluate all Linux and Darwin outputs
-make -C tests graph-status                     # inspect VM E2E graph state
-make -C tests graph-full                       # run the declarative QEMU VM test graph
-btrci run && btrci push                  # record local passes and push
+btrci run && btrci push                        # record local passes and push
 ```
 
 ## Layout
@@ -89,7 +93,7 @@ config/outputs/         Host registry, NixOS/Darwin/Home/disko/installer outputs
 config/system/          Shared NixOS and nix-darwin modules and option catalogs
 config/pkgs/            Dev, desktop (Plasma 6), gaming, utility modules, and nixosctl BTRC source
 tests/                  Declarative VM test graph, scenario specs, and unit tests
-ci/                     Binary cache target list, check runners, and btrci job table
+.github/ci/             Binary cache target list, check runners, lint tools, and btrci job table
 ```
 
 ## Further reading

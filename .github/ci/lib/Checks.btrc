@@ -446,17 +446,17 @@ class Checks {
         self.phase("BTRC language server");
         self.lspTogether("btrc-lsp", "btrc", self.workers() / 2);
         if (full) {
-            self.phase("native programs and unit suites (make)");
-            self.run("Native programs and unit suites", "make", ["build", "unit"]);
+            self.phase("native programs and unit suites (btrc-build)");
+            self.run("Native programs and unit suites", "btrc-build", ["test", "unit"]);
             self.phase("contract and native derivations (nix-build)");
-            // The unit suites that are flake checks are built by ci/checks.sh, not here.
-            self.run("CI contracts, sleep helpers, gaming suites and native compilation", "nix-build", ["tests/ci", "tests/sleep-lock/helpers", "tests/gaming", "ci/native.nix", "--no-out-link"]);
-            var coverage = ChildProcess.run("nix", ["eval", "--json", "--impure", "--expr", "(import ./ci/native.nix {}).coveredSources"], cwd=self.repository.root);
+            // The unit suites that are flake checks are built by .github/ci/checks.sh, not here.
+            self.run("CI contracts, sleep helpers, gaming suites and native compilation", "nix-build", ["tests/ci", "tests/sleep-lock/helpers", "tests/gaming", ".github/ci/native.nix", "--no-out-link"]);
+            var coverage = ChildProcess.run("nix", ["eval", "--json", "--impure", "--expr", "(import ./.github/ci/native.nix {}).coveredSources"], cwd=self.repository.root);
             var covered = JSONValue.parse(coverage.stdout());
             Vector<string> actual = self.repository.suffix(".c"); for path in self.repository.suffix(".h") { actual.push(path); }
             Vector<string> declared = []; for entry in covered.elements() { declared.push(entry.asString()); }
-            if (!coverage.ok() || !covered.isArray() || actual.sorted().join("\n") != declared.sorted().join("\n")) { self.failures.push("Native source coverage"); print("Native C/header inventory does not match ci/native.nix"); }
-            var outputs = ChildProcess.run("nix", ["eval", "--json", "--impure", "--expr", "import ./ci/outputs.nix (builtins.getFlake (\"git+file://\" + toString ./. + \"?shallow=1\"))"], cwd=self.repository.root);  // the git fetcher: a path copy trips on a socket under .git
+            if (!coverage.ok() || !covered.isArray() || actual.sorted().join("\n") != declared.sorted().join("\n")) { self.failures.push("Native source coverage"); print("Native C/header inventory does not match .github/ci/native.nix"); }
+            var outputs = ChildProcess.run("nix", ["eval", "--json", "--impure", "--expr", "import ./.github/ci/outputs.nix (builtins.getFlake (\"git+file://\" + toString ./. + \"?shallow=1\"))"], cwd=self.repository.root);  // the git fetcher: a path copy trips on a socket under .git
             var attributes = JSONValue.parse(outputs.stdout());
             if (!outputs.ok() || !attributes.isArray()) { self.failures.push("Flake outputs"); print("Cannot list flake outputs:\n" + outputs.stderr()); }
             else {  // one evaluator each bounds memory, four at a time

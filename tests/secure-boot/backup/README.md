@@ -123,7 +123,7 @@ keys safely.
 ## VM regression gate
 
 ```bash
-make build
+btrc-build
 nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run secure-boot-backup'
 ```
 

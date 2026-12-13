@@ -47,7 +47,6 @@ class Repository {
     }
     public Vector<string> shellScripts() {
         var result = self.suffix(".sh");
-        if (self.files.contains(".envrc")) { result.push(".envrc"); }
         for path in self.files {
             if (PathTools.basename(path).contains(".")) { continue; }
             var text = Path.readAll(PathTools.join(self.root, path));

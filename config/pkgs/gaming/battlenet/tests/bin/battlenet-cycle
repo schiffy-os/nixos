@@ -53,4 +53,4 @@ pid=$!
 echo "Battle.net pid: $pid"
 sleep "${DELAY:-20}"
 "$app_dir/bin/battlenet-debug" diagnose "${LOG_LINES:-120}"
-echo "Battle.net left running; clean up with: $app_dir/bin/battlenet-make cleanup"
+echo "Battle.net left running; clean up with: proton-dev cleanup"

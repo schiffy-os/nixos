@@ -27,7 +27,7 @@ The checks cover:
 The graph runs CLI argument checks and the key/verification unit contracts first:
 
 ```sh
-make build unit
+btrc-build && btrc-build test unit
 nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run secure-boot-removal'
 ```
 

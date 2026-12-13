@@ -1,9 +1,109 @@
 manifest-version = 1
 
-# The tests import btrc's testkit (Check, Lab, ...) as a package. It is not in this repository: `make`
-# links it at tests/testkit from the btrc input, and a Nix build places it there.
+# The tests import btrc's testkit (Check, Lab, ...) as a package. It is not in this repository:
+# `btrc-build task testkit` links it at tests/testkit from the btrc input, and a Nix build places it there.
 [package]
 name = "testkit_consumer"
 
 [dependencies]
 testkit = { path = "tests/testkit" }
+
+[defaults]
+strict_imports = true
+
+[bin.nixosctl]
+entry = "config/pkgs/utils/nixosctl/Main.btrc"
+
+# The VM lab (vm, e2e, graph): nixosctl hands those commands to the lab beside it.
+[bin.nixosctl-lab]
+entry = "config/pkgs/utils/nixosctl/lib/simulator/Main.btrc"
+
+[bin.nixosctl-tray]
+entry = "config/pkgs/utils/nixosctl/ui/Main.btrc"
+
+[bin.boot-evidence]
+entry = "tests/hosts-boot/Main.btrc"
+
+# In-process suites, no VM. Closed stdin: prompts must not spin.
+[tests.unit]
+globs = [
+  "tests/core/NixosPathsTests.btrc",
+  "tests/core/NixosConfigTests.btrc",
+  "tests/core/PasswordChangeTests.btrc",
+  "tests/core/RebuildPlanTests.btrc",
+  "tests/core/PendingChangesTests.btrc",
+  "tests/core/InteractiveTests.btrc",
+  "tests/core/PowerTests.btrc",
+  "tests/core/WakeTests.btrc",
+  "tests/secure-boot/VerificationTests.btrc",
+  "tests/secure-boot/ArchiveTests.btrc",
+  "tests/harness/SpecTests.btrc",
+  "tests/harness/StateHashTests.btrc",
+  "tests/harness/KeyCodeTests.btrc",
+  "tests/installer/OfflineInstallTests.btrc",
+  "tests/ci/ToolsTests.btrc",
+  "tests/ci/PipeTests.btrc",
+  "tests/recovery/MountTests.btrc",
+  "tests/gaming/wow/LockTests.btrc",
+  "tests/networking/RulesTests.btrc",
+  "tests/hosts-boot/EvidenceTests.btrc",
+]
+
+# The graph runner over fixture graphs, and the host picker, each driving the real binary.
+[tests.harness]
+globs = [
+  "tests/harness/runner/Main.btrc",
+  "tests/harness/disabled/Main.btrc",
+  "tests/harness/source-hash/Main.btrc",
+  "tests/harness/timeout/Main.btrc",
+  "tests/host-picker/Main.btrc",
+]
+depends_on = ["nixosctl", "nixosctl-lab"]
+
+[task.testkit]
+description = "Link btrc's testkit at tests/testkit from the btrc that flake.lock names"
+cmd = ["sh", "-c", "ln -sfn \"$(nix eval --raw --no-warn-dirty --inputs-from . 'btrc#lib.testkit')\" tests/testkit"]
+
+[task.steam-package]
+description = "Link steam-cli's Steam package where the steam tools' manifest names it"
+cmd = ["sh", "-c", "ln -sfn \"$(nix eval --raw --no-warn-dirty '.#lib.steamPackage')\" config/pkgs/gaming/steam/steam-cli"]
+
+[task.shell-tests]
+description = "Shell tool and checks-script suites"
+cmd = ["sh", "-c", "bash tests/core/shell_tools.sh && bash tests/ci/checks_script.sh"]
+
+[task.lint]
+description = "Repository compilers, linters and workspace diagnostics"
+cmd = ["nix-shell", ".github/ci/tools.nix", "-A", "shell", "--run", "repo-tools lint"]
+
+[task.checks]
+description = "Build every flake check of this system and name the ones that fail"
+cmd = [".github/ci/checks.sh"]
+
+[task.gaming]
+description = "Gaming suites (proton, assetto, runtime)"
+cmd = ["nix-build", "tests/gaming", "--no-out-link"]
+
+[task.graph]
+description = "A VM test graph command (default: run the default set), e.g. `run-required`, `run-set deck`, `status`, `gc`"
+cmd = ["sh", "-c", "nix-shell tests/shell.nix --run \"NIXOS_CONFIG_ROOT=$PWD build/nixosctl graph tests/graph.json ${*:-run}\"", "graph"]
+
+[task.hdr-screencast]
+description = "KWin HDR capture; needs a real GPU"
+cmd = ["config/pkgs/gaming/sunshine/hdr-screencast-test/hdr-screencast-test"]
+
+[task.iso]
+description = "Build the installer ISO for this system into build/iso (HOST=name for a host's installer)"
+cmd = ["sh", "-c", "nix build --no-warn-dirty \".#packages.$(nix eval --raw --impure --expr builtins.currentSystem).installer${HOST:+-$HOST}\" -o build/iso && ls build/iso/iso/*.iso"]
+
+[task.cache]
+description = "Build this host's .github/ci/targets.nix attrs, sign them, and add them to ~/.cache/nix-cache"
+cmd = ["sh", "-c", "nix-build .github/ci/tools.nix -A package --out-link build/repo-tools && build/repo-tools/bin/repo-tools publish --dir \"$HOME/.cache/nix-cache\""]
+
+[task.cache-all]
+description = "The same for everything a host activates (every installer in `local`)"
+cmd = ["sh", "-c", "nix-build .github/ci/tools.nix -A package --out-link build/repo-tools && build/repo-tools/bin/repo-tools publish --all --dir \"$HOME/.cache/nix-cache\""]
+
+[task.cache-serve]
+description = "Serve ~/.cache/nix-cache over HTTP on port 8080 for the other machines"
+cmd = ["nix-shell", ".github/ci/tools.nix", "-A", "shell", "--run", "darkhttpd \"$HOME/.cache/nix-cache\" --port 8080"]

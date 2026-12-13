@@ -1,5 +1,5 @@
 import Library.System.CLI;
-import ../../ci/lib/Lsp.btrc;
+import ../../.github/ci/lib/Lsp.btrc;
 
 int main(Vector<string> arguments) {
     var args = CLIArgs.from(arguments);

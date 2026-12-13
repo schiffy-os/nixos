@@ -35,9 +35,6 @@ pkgs.mkShell {
     export PROTON_ROOT="${protonRoot}"
     export PATH="${battlenetRoot}/bin:$PATH"
 
-    alias battlenet-make='make -C ${battlenetRoot}'
-    alias proton-make='make -C ${protonRoot}'
-
     if [ "''${BATTLENET_QUIET_SHELL:-}" = 1 ]; then
       return
     fi
@@ -46,7 +43,7 @@ pkgs.mkShell {
 Battle.net test shell
   tests:   ${battlenetRoot}
   proton:  ${protonRoot}
-  loop:    battlenet-make cycle BUILD_MODE=changed
+  loop:    battlenet-cycle changed
 EOF
   '';
 }

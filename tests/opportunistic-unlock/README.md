@@ -44,7 +44,7 @@ The small systemd success hook remains in upstream systemd's C source.
 ## Regression gates
 
 ```sh
-make build
+btrc-build
 nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run opportunistic-unlock'
 ```
 

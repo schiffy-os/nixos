@@ -32,36 +32,36 @@ changing how nodes are run, use `--arg force=true`.
 
 The graph runner holds `.vm/graph.lock` for a run, so a second run or a collection in the same
 workspace is refused. `graph status` ends each line with how long the node's last pass took.
-`make graph-gc` deletes the work directories under `.vm/e2e` that no node's current state names,
-after printing them; `GC_ARGS=--dry-run` only prints. A directory another state's disk is a delta of
+`btrc-build task graph gc` deletes the work directories under `.vm/e2e` that no node's current state names,
+after printing them; `gc --dry-run` only prints. A directory another state's disk is a delta of
 is kept. A spec step written `! command` is refused by the parser when nothing uses its status: write
 `if command; then exit 1; fi`. Every node that runs must end in `record-state`.
 
 Start with focused configuration checks and native suites before VM scenarios:
 
 ```sh
-make lint
+btrc-build task lint
 nix build --no-link .#checks.x86_64-linux.host-layout .#checks.x86_64-linux.package-groups
-make unit
-make gaming
+btrc-build test unit
+btrc-build task gaming
 ```
 
-`make lint` uses the pinned tools in `ci/tools.nix`. It checks every owned Nix
+`btrc-build task lint` uses the pinned tools in `.github/ci/tools.nix`. It checks every owned Nix
 and BTRC source with the language parser/compiler and the actual language servers,
 then runs ShellCheck, JavaScript/Lua parsing, workflow
 and manifest checks, native builds/unit suites, and flake evaluation. Each file's
 compiler runs as its own child, half the processors at a time; the BTRC language
 server's files are dealt out to several servers; and the flake outputs are
-evaluated four at a time, all but this system's checks, which `ci/checks.sh`
+evaluated four at a time, all but this system's checks, which `.github/ci/checks.sh`
 builds. It ends with the time each phase took. The native
 C check includes Linux helpers, kernel modules and Windows fixtures; its source
 inventory must match the repository. Vendored Proton sources and generated build
 outputs are outside this inventory. Error diagnostics fail the command; advisory
 warnings remain visible in `build/lint/`.
 
-Editor settings live in `.vscode/` and use the pinned BTRC and Nix language
-servers. The Nix server has a narrow upstream fix for flake builtins, with a
-regression test that still rejects misspelled builtins.
+`nix develop` provides the pinned BTRC and Nix language servers. The Nix server
+has a narrow upstream fix for flake builtins, with a regression test that still
+rejects misspelled builtins.
 The pinned BTRC compiler and language server authenticate stdlib origins natively.
 Editor protocol tests accept the real `Library.Core.Bytes` and reject a
 user-defined substitute.
@@ -75,7 +75,7 @@ use the same implementation. Native Gamescope tests capture QEMU's actual EGL
 framebuffer through a typed libvncclient resource, then use BTRC image operations
 and Tesseract for observations. Artifacts retain raw PPM images and guest logs.
 
-`testkit/` is btrc's `testkit` package, linked there by `make` from the locked
+`testkit/` is btrc's `testkit` package, linked there by `btrc-build task testkit` from the locked
 compiler and not in git. It contains checked process results, temporary fixtures, owned children,
 PTY sessions, HTTPS observations and independent credential digest checks.
 Executable command fixtures are compiled BTRC programs. Native headers expose
@@ -96,17 +96,17 @@ nix build .#checks.x86_64-linux.app-hierarchy .#checks.x86_64-linux.package-grou
 Run scenarios through the graph so parents and source hashes are checked:
 
 ```sh
-make build unit
+btrc-build && btrc-build test unit
 nix-shell tests/shell.nix --run 'NIXOS_CONFIG_ROOT=$PWD ./build/nixosctl graph tests/graph.json run secure-boot-cli recovery-secure-boot secure-boot-lanzaboote'
-make -C tests graph-full
-make -C tests gaming
+btrc-build task graph
+btrc-build task gaming
 ```
 
-`make unit` builds and runs native suites including install-root path joining
+`btrc-build test unit` builds and runs native suites including install-root path joining
 (`core/NixosPathsTests.btrc`), strict `sbctl`/`bootctl` parsing
 (`secure-boot/VerificationTests.btrc`), and the scenario parser
 (`harness/SpecTests.btrc`).
-`make gaming` (also included in `make check` and `make test`) runs the gaming
+`btrc-build task gaming` runs the gaming
 package check using the flake's pinned inputs. It builds the real executables
 and tests their composed launch path, mod deployment, Steam configuration,
 Wine DPI and CM settings. Its entry point is `tests/gaming/default.nix`; `tests/gaming/tools.nix` exercises
@@ -156,23 +156,23 @@ only for a place that still runs it.
 | `app-settings` (graph, 44 `nix eval` steps and one shell loop) | flake check `app-settings` | It only evaluates the configuration; one evaluation answers every expectation |
 | `qemu-host-x86_64`, `qemu-host-aarch64` | flake check `qemu-hosts`, both architectures | Evaluation needs no builder of the other architecture |
 | `opportunistic-unlock-policy`, `secure-boot-key-contracts`, `sleep-lock-state`, `networking-policy`, `recovery-mount-contracts`, `recovery-artifacts` | flake checks of the same names | Each is one derivation; lint built them a second time |
-| `host-timeout`, `source-hash`, `graph-disabled`, `graph-runner`, `host-picker` | `make harness` | They test the runner and the picker through their own binaries; a runner is not well tested by a run of itself |
-| `spec-toml`, `spec-yaml` | `formats` case of the runner test (`make harness`) | The same two specs, run over a fixture graph |
+| `host-timeout`, `source-hash`, `graph-disabled`, `graph-runner`, `host-picker` | `btrc-build test harness` | They test the runner and the picker through their own binaries; a runner is not well tested by a run of itself |
+| `spec-toml`, `spec-yaml` | `formats` case of the runner test (`btrc-build test harness`) | The same two specs, run over a fixture graph |
 | `quick` | removed | It printed a word through the runner; every case of the runner test does more |
 | `stateful-host` | removed | It proved that a state is recorded and reused; the runner test's duration and collection cases prove the same over fixtures |
 | `deckpad` in the gaming check farm (`tests/gaming/deckpad`) | check `unit-deckpad` of `schiffy-gaming/deckpad`, which the farm here still builds from the input | Deck Pad moved to its own repository; the same suite, keyed on its own derivation |
 | `tests/gaming/deckpad/kernel.nix` (run by hand) | check `vm-links` of `schiffy-gaming/deckpad` | Every link against a real kernel; it was never wired in here, and is a check there |
-| `initrd-touch-unlock-displays` (required) | graph set `alone`, run by `make graph-required` after the required set | It still runs for every commit that changes it, but with nothing beside it: under load a display it plugs in comes up late and Plymouth draws on the firmware framebuffer, and each fix moved the failure to another step |
+| `initrd-touch-unlock-displays` (required) | graph set `alone`, run after the required set | It still runs for every commit that changes it, but with nothing beside it: under load a display it plugs in comes up late and Plymouth draws on the firmware framebuffer, and each fix moved the failure to another step |
 | `storage` (required) | graph set `alone` | Its card is an emulated SD card. Beside other nodes it failed in two runs out of two after passing in seven: once waiting ninety seconds for the card to mount, once with `mkfs` outlasting a command's ninety seconds |
 | `drive-planner`, `drive-remote` | checks `unit-planner`, `unit-remote` of `btr-apps/btrdrive` | The client moved to its own repository; its tests are that flake's checks, keyed on their own derivations |
-| `drive-store`, `drive-door`, `drive-readers`, `drive-writes`, `drive-convergence`, `drive-pinning`, `drive-placement`, `drive-crashes`, `drive-held`, `drive-held-placed`, `drive-refusals`, `drive-dialog`, `drive-tray`, `drive-mutations` | checks `vm-<name>` of `btr-apps/btrdrive` (`ci/checks.sh vm` there) | The same scenarios against the same fake Drive; they need KVM, so they run on the owner's machine and are recorded with `btrci` |
+| `drive-store`, `drive-door`, `drive-readers`, `drive-writes`, `drive-convergence`, `drive-pinning`, `drive-placement`, `drive-crashes`, `drive-held`, `drive-held-placed`, `drive-refusals`, `drive-dialog`, `drive-tray`, `drive-mutations` | checks `vm-<name>` of `btr-apps/btrdrive` (`.github/ci/checks.sh vm` there) | The same scenarios against the same fake Drive; they need KVM, so they run on the owner's machine and are recorded with `btrci` |
 | `drive-convergence-seeds`, graph set `nightly` | `nix build .#nightly.x86_64-linux.convergence-seeds` in `btr-apps/btrdrive` | It was the only member of the set, which is gone with it |
 | `btrdrive-module` (a VM that booted the units) | `vm-module` of `btr-apps/btrdrive` boots the units; `btrdrive-module` here is the adapter's test | What is left here is the adapter: the node asserts that a host's settings reach the units and that the client's state is persisted |
 | `config/lib/btrc.nix`, `tests/vm`, eight files of `tests/lib` | `btrc.lib.buildPackage`, `btrc.lib.vmTest` and the `testkit` package in btrc | One copy, used by every repository that builds or tests BTRC programs; `tests/lib/vm-test.nix` and `test-source.nix` lay a build out as the checkout is |
 | `install-reset-x86_64` | `install-reset`, now in the required set | On this architecture the two were the same install; the twin's disk was never booted |
 | `installer-download-x86_64`, `installer-ssh-x86_64` | `installer-download`, `installer-ssh` | A node with no architecture in its name runs on the host's own, so on this desktop each pair was one download and one boot done twice |
 | `recovery-boot-x86_64`, `recovery-secure-boot-x86_64` | `recovery-boot`, `recovery-secure-boot`, after `installer-ssh` | The same scenarios on the host's architecture; their parent was the removed twin |
-| `installer-ssh-aarch64`, `install-reset-aarch64`, `recovery-boot-aarch64`, `recovery-secure-boot-aarch64`, `secure-boot-aarch64` | graph set `aarch64` (`make -C tests graph-aarch64`) | A run on x86_64 skipped them while listing them as required; the set says where they run |
+| `installer-ssh-aarch64`, `install-reset-aarch64`, `recovery-boot-aarch64`, `recovery-secure-boot-aarch64`, `secure-boot-aarch64` | graph set `aarch64` (`btrc-build task graph run-set aarch64`) | A run on x86_64 skipped them while listing them as required; the set says where they run |
 | `installer-setup`, `installer-up-iso` | removed | Every install node makes the same key and disk and boots the same image through `installer-ssh` |
 | `tpm2-probe` | removed | It looked for a TPM device in a booted installer; `tpm2-enroll` enrols with one and `tpm2-unlock` boots by it |
 | `initrd-touch-unlock-rotated` | removed | `initrd-touch-unlock-german` runs with the same rotation, plus a layout and the light theme |
@@ -182,7 +182,7 @@ only for a place that still runs it.
 | `drive-convergence` over three seeds | one seed per commit, now `vm-convergence` of `btr-apps/btrdrive`; that repository's `nightly` output runs three | Each seed is 120 random operations by two clients; one proves convergence per commit |
 | `immutability-materialize` on `install-reset` | `immutability-materialize` on `install-reset-clean` (new, required) | Hosts reset from an empty root now; materialize with `--refresh-clean` is what a `CLEAN` base alone can do, so it is the node that keeps proving `clean`. The refusal on `empty` is asserted in `nixosctl-diff` |
 | (new) | `nixosctl-tray`, required | A Plasma session with the tray: its status lines and the icon's attention state are read over the session bus; nothing is clicked |
-| unit suites `immutability_paths` and `ownership` (`make unit`) | `schiffy-os/immutability`, check `unit-tool` | They test the tool's path encoding and ownership rules and moved with it; its `vm-reset-clean` and `vm-reset-empty` checks reset a btrfs root for both bases. The install, host, recovery and hibernate nodes stay here as tests of the adapter |
+| unit suites `immutability_paths` and `ownership` (`btrc-build test unit`) | `schiffy-os/immutability`, check `unit-tool` | They test the tool's path encoding and ownership rules and moved with it; its `vm-reset-clean` and `vm-reset-empty` checks reset a btrfs root for both bases. The install, host, recovery and hibernate nodes stay here as tests of the adapter |
 
 Not merged, though the review proposed it: the installs into one chain per host, and `install-reset`'s
 children into fewer nodes. With nodes running together a chain is slower than its parts side by side, and

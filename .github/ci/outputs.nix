@@ -1,4 +1,4 @@
-# What lint evaluates. This system's checks are left out: ci/checks.sh builds them, which evaluates them.
+# What lint evaluates. This system's checks are left out: .github/ci/checks.sh builds them, which evaluates them.
 flake:
 let
   derivations = output: builtins.concatLists (builtins.attrValues (builtins.mapAttrs (system: attrs:

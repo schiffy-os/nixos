@@ -57,14 +57,14 @@ class CachePublisher {
             } else if (value.startsWith("--")) { throw f"Unknown publish option: {value}"; }
             else { requested.push(value); }
         }
-        var targets = JSONValue.parse(self.command(["eval", "--json", "--file", PathTools.join(self.root, "ci/targets.nix")]));
+        var targets = JSONValue.parse(self.command(["eval", "--json", "--file", PathTools.join(self.root, ".github/ci/targets.nix")]));
         if (!targets.isObject()) { throw "Invalid cache target configuration"; }
         var system = self.command(["eval", "--raw", "--impure", "--expr", "builtins.currentSystem"]);
         var publicKey = self.key(CachePublisher.expand(keyPath), targets.get("cache").get("name").asString());
         var declared = targets.get("cache").get("publicKey").asString();
-        if (!declared.isEmpty() && declared != publicKey) { Console.error(f"publish: this key is {publicKey} but ci/targets.nix declares {declared}"); }
+        if (!declared.isEmpty() && declared != publicKey) { Console.error(f"publish: this key is {publicKey} but .github/ci/targets.nix declares {declared}"); }
         var wanted = requested.isEmpty() ? CachePublisher.attributes(targets, system, all) : requested;
-        if (wanted.isEmpty()) { throw f"ci/targets.nix names nothing for {system}"; }
+        if (wanted.isEmpty()) { throw f".github/ci/targets.nix names nothing for {system}"; }
         directory = CachePublisher.expand(directory); FileSystem.mkdirp(directory);
         for attr in wanted {
             Console.error(f"publish: {system}#{attr}");
@@ -78,7 +78,7 @@ class CachePublisher {
         int served = 0; for name in FileSystem.listDir(directory) { if (name.endsWith(".narinfo")) { served++; } }
         var host = ciHostname();
         if (host == null) { throw "Cannot read local hostname"; }
-        print(f"publish: {directory} holds {served} paths. Serve it with make cache-serve.");
+        print(f"publish: {directory} holds {served} paths. Serve it with btrc-build task cache-serve.");
         print(f"  settings.nix.substituters = [ \"http://{host}.local:8080\" ];");
         print(f"  settings.nix.trustedPublicKeys = [ \"{publicKey}\" ];");
         return 0;

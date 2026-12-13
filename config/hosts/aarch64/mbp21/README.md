@@ -47,7 +47,7 @@ Native applications retain their current installers and updaters.
 
 Separate Darwin package inputs preserve the existing Mac pins. `nix-upgrade`
 updates `nixpkgs-darwin`, `home-manager-darwin` and `nix-darwin`. Linux inputs
-and the shared BTRC pin are unchanged; project tools remain in `shell.nix`.
+and the shared BTRC pin are unchanged; project tools remain in the flake's dev shell (`nix develop`).
 
 ## Permissions
 

@@ -4,7 +4,7 @@ name = "nixos_ci_tests"
 exports = ["ProcessProbe"]
 [dependencies]
 testkit = { path = "../testkit" }
-ci = { path = "../../ci" }
+ci = { path = "../../.github/ci" }
 
 [[native.bindings]]
 module = "ProcessProbe"

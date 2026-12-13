@@ -1,5 +1,5 @@
-# What CI and `make cache` build, and where the cache lives. Adding a system or an
-# attribute here is the whole change: the Makefile targets and both workflows read it.
+# What CI and `btrc-build task cache` build, and where the cache lives. Adding a system or an
+# attribute here is the whole change: the cache tasks and both workflows read it.
 {
   cache = {
     name = "nixos-cache-1";  # the signing key's name; its secret never leaves the machine that signs
@@ -11,7 +11,7 @@
   # is about 1.9 GB, which fits a hosted runner. The host installers do not: they embed
   # that host's whole closure and every flake input source, and measured 13 GB and 11 GB
   # against a runner's ~14 GB of free disk, so they are in `local` only and reach the
-  # other machines through `make cache`.
+  # other machines through `btrc-build task cache`.
   systems = [
     {
       system = "x86_64-linux";
