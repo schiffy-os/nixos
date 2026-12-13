@@ -49,19 +49,19 @@ Separate Darwin package inputs preserve the existing Mac pins. `nix-upgrade`
 updates `nixpkgs-darwin`, `home-manager-darwin` and `nix-darwin`. Linux inputs
 and the shared BTRC pin are unchanged; project tools remain in the flake's dev shell (`nix develop`).
 
-## Permissions
+## Permissions and background items
 
-`settings.macos.permissions` in `default.nix` records reviewable intent:
+`settings.macos.permissions.apps` in `default.nix` lists the apps allowed each Privacy & Security grant.
+On every switch, any grant in `enforceServices` that the list does not name is reset with `tccutil`.
+macOS cannot grant consent from configuration, so a listed app still asks once in System Settings.
+`tccutil` also cannot reset an app that is no longer installed or a bare executable path: the switch
+prints those as "remove in System Settings".
 
-```sh
-nix eval .#darwinConfigurations.mbp21.config.settings.macos.permissions --json
-```
-
-This does not grant or verify macOS consent. Claude Desktop and Codex retain
-full access, and Chrome Remote Desktop is retained. Their screen/control grants
-were verified in System Settings on October 18, 2026. Standalone Claude Code
-Full Disk Access was approved but still needs macOS authentication and verification
-([issue 15](https://github.com/schiffy-os/nixos/issues/15)).
+`settings.macos.background.allow` lists the launch agents and daemons allowed to stay. Anything else in
+`/Library/LaunchDaemons`, `/Library/LaunchAgents` or `~/Library/LaunchAgents` is booted out and moved to
+`/Library/Application Support/nix-darwin/quarantine`, at switch time and whenever an installer writes
+to one of those folders again. To keep something, add its label and switch; to restore it, move its
+plist back.
 
 ## Recovery
 

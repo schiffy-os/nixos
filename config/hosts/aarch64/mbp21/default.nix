@@ -43,10 +43,11 @@ in {
     "STEAM-DECK-OLED.local"
     "192.168.50.52"
   ]; # sudo there signs with the forwarded agent
-  # Permission intent is reviewed/applied through System Settings.
+  # Grants are given once in System Settings; activation resets any grant in enforceServices not listed here.
   settings.macos.permissions = {
     schemaVersion = 1;
-    enforcement = "system-settings";
+    enforcement = "prune";
+    enforceServices = [ "SystemPolicyAllFiles" "Accessibility" "PostEvent" "ScreenCapture" "AudioCapture" "RemoteDesktop" "ListenEvent" "DeveloperTool" ];
     apps = {
       codex = {
         name = "Codex (displayed as ChatGPT)";
@@ -114,11 +115,44 @@ in {
           "localNetwork"
         ];
       };
+      antigravity = { name = "Antigravity"; bundleId = "com.google.antigravity"; allow = [ "deviceControlAndDataAccess" "screenAndSystemAudioRecording" ]; };
+      vscode = { name = "Visual Studio Code"; bundleId = "com.microsoft.VSCode"; allow = [ "deviceControlAndDataAccess" "screenAndSystemAudioRecording" ]; };
+      perplexity = { name = "Perplexity"; bundleId = "ai.perplexity.macv3"; allow = [ "fullDiskAccess" "deviceControlAndDataAccess" "screenAndSystemAudioRecording" ]; };
+      lmstudio = { name = "LM Studio"; bundleId = "ai.elementlabs.lmstudio"; allow = [ "deviceControlAndDataAccess" ]; };
+      alfred = { name = "Alfred"; bundleId = "com.runningwithcrayons.Alfred"; allow = [ "fullDiskAccess" "deviceControlAndDataAccess" ]; };
+      rectangle = { name = "Rectangle"; bundleId = "com.knollsoft.Rectangle"; allow = [ "deviceControlAndDataAccess" ]; };
+      kdeConnect = { name = "KDE Connect"; bundleId = "org.kde.kdeconnect"; allow = [ "deviceControlAndDataAccess" ]; };
+      vmwareFusion = { name = "VMware Fusion"; bundleId = "com.vmware.fusion"; allow = [ "deviceControlAndDataAccess" ]; };
+      logiOptions = { name = "Logi Options+"; bundleId = "com.logi.cp-dev-mgr"; allow = [ "deviceControlAndDataAccess" "inputMonitoring" ]; };
+      chrome = { name = "Google Chrome"; bundleId = "com.google.Chrome"; allow = [ "screenAndSystemAudioRecording" ]; };
+      whatsapp = { name = "WhatsApp"; bundleId = "net.whatsapp.WhatsApp"; allow = [ "screenAndSystemAudioRecording" ]; };
     };
     review = [
       "Preserve Terminal FDA for CLI administration; audit it independently."
       "Review obsolete test-binary microphone grants and DaisyDisk Calendar access."
       "Resolve duplicate Local Network and generic background-task identities."
+    ];
+  };
+  # Every other launch agent or daemon is booted out and quarantined, Adobe's included.
+  settings.macos.background = {
+    enforce = true;
+    allow = [
+      "com.bjango.istatmenus.agent"
+      "com.bjango.istatmenus.status"
+      "com.bjango.istatmenus.daemon"
+      "com.bjango.istatmenus.installer"
+      "com.bjango.istatmenus.installerhelper"
+      "com.google.GoogleUpdater.wake"
+      "com.google.GoogleUpdater.wake.system"
+      "com.logi.cp-dev-mgr" # Logi Options+ agent (com.logi.optionsplus.plist)
+      "com.logi.optionsplus.updater"
+      "com.logitech.LogiRightSight.Agent"
+      "org.chromium.chromoting"
+      "org.chromium.chromoting.broker"
+      "net.mullvad.daemon"
+      "com.github.containers.podman.helper-${config.settings.users.admin.username}"
+      "com.apogeedigital.apogeeglue"
+      "com.apogeedigital.apogeemessenger"
     ];
   };
 }

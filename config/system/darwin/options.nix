@@ -15,6 +15,8 @@ in {
     settings.macos.screenLock.delay = mkSetting int 0;
     settings.macos.updates.automaticallyInstall = mkSetting bool true;
     settings.macos.power.wakeOnLan = mkSetting bool false; # AC-power wake for network access (pmset -c womp 1)
-    settings.macos.permissions = mkSetting attrs {};
+    settings.macos.permissions = mkSetting attrs {}; # enforcement = "prune" resets undeclared grants in enforceServices
+    settings.macos.background.enforce = mkSetting bool false; # quarantine launch items not in allow
+    settings.macos.background.allow = mkSetting (listOf str) [];
   };
 }

@@ -7,297 +7,393 @@
         ]
       },
       "locked": {
-        "lastModified": 1796833221,
-        "narHash": "sha256-FiPaU3qlFNQYTpRFOLIXIQv3A1diuABl+02tIgkgasM=",
-        "owner": "schiffy91",
+        "lastModified": 1797126035,
+        "narHash": "sha256-8r9dJSh1hDe4VPjsK3OK2gPxt1wgxtGg9sNzdfr5JTo=",
+        "owner": "btr-apps",
         "repo": "btrc",
-        "rev": "5fd5b1e603fbd66e51b09fd7d3f8ecbabda6c509",
+        "rev": "f517359563ea7ed57148b5086093c59056fe3a9b",
         "type": "github"
       },
       "original": {
-        "owner": "schiffy91",
+        "owner": "btr-apps",
         "repo": "btrc",
         "type": "github"
       }
     },
-    "ci-local": {
+    "btrci": {
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796832730,
-        "narHash": "sha256-2I9PpdHFbt92yUcClQRLOcwgcOFgRiHBF2gAeOkMQoA=",
-        "owner": "schiffy91",
-        "repo": "ci-local",
-        "rev": "1e15b48407d5c7632da0ca09f3eef5265900e107",
+        "lastModified": 1797126029,
+        "narHash": "sha256-PSh3Hb67fLvU6mUOOQDLYtoviPzsOLtkUM8Mw1uR/G0=",
+        "owner": "btr-apps",
+        "repo": "btrci",
+        "rev": "51a8a3f5e27a6a0d05bb8da0b1db2f9f67172168",
         "type": "github"
       },
       "original": {
-        "owner": "schiffy91",
-        "repo": "ci-local",
+        "owner": "btr-apps",
+        "repo": "btrci",
+        "type": "github"
+      }
+    },
+    "btrdrive": {
+      "inputs": {
+        "btrc": [
+          "btrc"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797125860,
+        "narHash": "sha256-iraDAlwU0zy5WbLQ+QwPk6OtnTmm4E2T0BL/h+oD3NA=",
+        "owner": "btr-apps",
+        "repo": "btrdrive",
+        "rev": "92ffc3a63c975d82394b5e2d61a3c94c06b37eef",
+        "type": "github"
+      },
+      "original": {
+        "owner": "btr-apps",
+        "repo": "btrdrive",
+        "type": "github"
+      }
+    },
+    "btremu": {
+      "inputs": {
+        "btrc": [
+          "btrc"
+        ],
+        "core-azahar": "core-azahar",
+        "core-citra": "core-citra",
+        "core-desmume": "core-desmume",
+        "core-flycast": "core-flycast",
+        "core-gambatte": "core-gambatte",
+        "core-genesis_plus_gx": "core-genesis_plus_gx",
+        "core-mednafen_psx": "core-mednafen_psx",
+        "core-melonds": "core-melonds",
+        "core-mesen": "core-mesen",
+        "core-mgba": "core-mgba",
+        "core-mupen64plus_next": "core-mupen64plus_next",
+        "core-ppsspp": "core-ppsspp",
+        "core-snes9x": "core-snes9x",
+        "emulator-azahar": "emulator-azahar",
+        "emulator-cemu": "emulator-cemu",
+        "emulator-dolphin": "emulator-dolphin",
+        "emulator-flycast": "emulator-flycast",
+        "emulator-melonds": "emulator-melonds",
+        "emulator-pcsx2": "emulator-pcsx2",
+        "emulator-ppsspp": "emulator-ppsspp",
+        "emulator-ryujinx": "emulator-ryujinx",
+        "esde": "esde",
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "renderer": "renderer",
+        "retroarch": "retroarch",
+        "steam-cli": [
+          "steam-cli"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797126181,
+        "narHash": "sha256-+Hqb5XgUcQxb+GS+ws0X6idwPdI42Hgs4UKQvQ8jk78=",
+        "owner": "btr-apps",
+        "repo": "btremu",
+        "rev": "5f913ce6dcdb6348a9b95d29865b067dfa5db11d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "btr-apps",
+        "repo": "btremu",
+        "type": "github"
+      }
+    },
+    "btrvpn": {
+      "inputs": {
+        "btrc": [
+          "btrc"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797125944,
+        "narHash": "sha256-iKPfNt3c4U+q8xKExTZBQJoB7eqxJDAss5NHWUpOQOI=",
+        "owner": "btr-apps",
+        "repo": "btrvpn",
+        "rev": "b7dd281eb95f760827068f4e19974c0844bad31a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "btr-apps",
+        "repo": "btrvpn",
         "type": "github"
       }
     },
     "core-azahar": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/azahar",
+        "path": "./resources/emulators/retroarch/cores/azahar",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/azahar",
+        "path": "./resources/emulators/retroarch/cores/azahar",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-citra": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_2"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/citra",
+        "path": "./resources/emulators/retroarch/cores/citra",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/citra",
+        "path": "./resources/emulators/retroarch/cores/citra",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-desmume": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_3"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/desmume",
+        "path": "./resources/emulators/retroarch/cores/desmume",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/desmume",
+        "path": "./resources/emulators/retroarch/cores/desmume",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-flycast": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_4"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/flycast",
+        "path": "./resources/emulators/retroarch/cores/flycast",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/flycast",
+        "path": "./resources/emulators/retroarch/cores/flycast",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-gambatte": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_5"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/gambatte",
+        "path": "./resources/emulators/retroarch/cores/gambatte",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/gambatte",
+        "path": "./resources/emulators/retroarch/cores/gambatte",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-genesis_plus_gx": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_6"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/genesis_plus_gx",
+        "path": "./resources/emulators/retroarch/cores/genesis_plus_gx",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/genesis_plus_gx",
+        "path": "./resources/emulators/retroarch/cores/genesis_plus_gx",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-mednafen_psx": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_7"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/mednafen_psx",
+        "path": "./resources/emulators/retroarch/cores/mednafen_psx",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/mednafen_psx",
+        "path": "./resources/emulators/retroarch/cores/mednafen_psx",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-melonds": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_8"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/melonds",
+        "path": "./resources/emulators/retroarch/cores/melonds",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/melonds",
+        "path": "./resources/emulators/retroarch/cores/melonds",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-mesen": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_9"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/mesen",
+        "path": "./resources/emulators/retroarch/cores/mesen",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/mesen",
+        "path": "./resources/emulators/retroarch/cores/mesen",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-mgba": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_10"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/mgba",
+        "path": "./resources/emulators/retroarch/cores/mgba",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/mgba",
+        "path": "./resources/emulators/retroarch/cores/mgba",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-mupen64plus_next": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_11"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/mupen64plus_next",
+        "path": "./resources/emulators/retroarch/cores/mupen64plus_next",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/mupen64plus_next",
+        "path": "./resources/emulators/retroarch/cores/mupen64plus_next",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-ppsspp": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_12"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/ppsspp",
+        "path": "./resources/emulators/retroarch/cores/ppsspp",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/ppsspp",
+        "path": "./resources/emulators/retroarch/cores/ppsspp",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "core-snes9x": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_13"
       },
       "locked": {
-        "path": "./config/emulators/retroarch/cores/snes9x",
+        "path": "./resources/emulators/retroarch/cores/snes9x",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch/cores/snes9x",
+        "path": "./resources/emulators/retroarch/cores/snes9x",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "crane": {
@@ -325,15 +421,15 @@
         ]
       },
       "locked": {
-        "lastModified": 1796832728,
-        "narHash": "sha256-sbTF3EDoLvyk74bZ86BsLXaWBKQhT0yBXmxpG2f3A/w=",
-        "owner": "schiffy91",
+        "lastModified": 1797125688,
+        "narHash": "sha256-nmVPnamQCRxlQnIb3F427rHza5OJG5zunecQEtErHzI=",
+        "owner": "schiffy-gaming",
         "repo": "deckpad",
-        "rev": "7b8d9c89165359c2fef61a7162df36860a765cf4",
+        "rev": "39920e106b3f2069a88f21a9d927c2f610aa465c",
         "type": "github"
       },
       "original": {
-        "owner": "schiffy91",
+        "owner": "schiffy-gaming",
         "repo": "deckpad",
         "type": "github"
       }
@@ -358,212 +454,189 @@
         "type": "github"
       }
     },
-    "drive": {
-      "inputs": {
-        "btrc": [
-          "btrc"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796832668,
-        "narHash": "sha256-v8Ht0JyhpVP8lqJTRaTBeUM233Zo4WNk0L1rmSxNVpA=",
-        "owner": "schiffy91",
-        "repo": "drive",
-        "rev": "c1cdb0da4100b7ad0123c8014af43800e679def2",
-        "type": "github"
-      },
-      "original": {
-        "owner": "schiffy91",
-        "repo": "drive",
-        "type": "github"
-      }
-    },
     "emulator-azahar": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_14"
       },
       "locked": {
-        "path": "./config/emulators/azahar",
+        "path": "./resources/emulators/azahar",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/azahar",
+        "path": "./resources/emulators/azahar",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "emulator-cemu": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_15"
       },
       "locked": {
-        "path": "./config/emulators/cemu",
+        "path": "./resources/emulators/cemu",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/cemu",
+        "path": "./resources/emulators/cemu",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "emulator-dolphin": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_16"
       },
       "locked": {
-        "path": "./config/emulators/dolphin",
+        "path": "./resources/emulators/dolphin",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/dolphin",
+        "path": "./resources/emulators/dolphin",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "emulator-flycast": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_17"
       },
       "locked": {
-        "path": "./config/emulators/flycast",
+        "path": "./resources/emulators/flycast",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/flycast",
+        "path": "./resources/emulators/flycast",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "emulator-melonds": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_18"
       },
       "locked": {
-        "path": "./config/emulators/melonds",
+        "path": "./resources/emulators/melonds",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/melonds",
+        "path": "./resources/emulators/melonds",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "emulator-pcsx2": {
       "inputs": {
         "btrc": [
-          "semu",
+          "btremu",
           "btrc"
         ],
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "renderer": [
-          "semu",
+          "btremu",
           "renderer"
         ],
         "source": "source_19"
       },
       "locked": {
-        "path": "./config/emulators/pcsx2",
+        "path": "./resources/emulators/pcsx2",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/pcsx2",
+        "path": "./resources/emulators/pcsx2",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "emulator-ppsspp": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_20"
       },
       "locked": {
-        "path": "./config/emulators/ppsspp",
+        "path": "./resources/emulators/ppsspp",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/ppsspp",
+        "path": "./resources/emulators/ppsspp",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "emulator-ryujinx": {
       "inputs": {
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "source": "source_21"
       },
       "locked": {
-        "path": "./config/emulators/ryujinx",
+        "path": "./resources/emulators/ryujinx",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/ryujinx",
+        "path": "./resources/emulators/ryujinx",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "esde": {
       "inputs": {
-        "nixpkgs": "nixpkgs_3",
+        "nixpkgs": "nixpkgs",
         "source": "source_22"
       },
       "locked": {
-        "path": "./packaging/esde",
+        "path": "./nix/esde",
         "type": "path"
       },
       "original": {
-        "path": "./packaging/esde",
+        "path": "./nix/esde",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "flake-compat": {
@@ -650,15 +723,15 @@
         ]
       },
       "locked": {
-        "lastModified": 1796261422,
-        "narHash": "sha256-dtOrMQMWBL6YSFmJN1t5KYxOZUAcPoGB4gKJ0l8dzSc=",
-        "owner": "schiffy91",
+        "lastModified": 1797125876,
+        "narHash": "sha256-tICOhvKcQGZlqjkHD7iU4PioQW6Q8DAi0N1T8/HICoE=",
+        "owner": "schiffy-os",
         "repo": "immutability",
-        "rev": "cc315ee5fce5cfbb60a688b4c71fdec3cd96a6ae",
+        "rev": "92dffd903be6d716ac4efb7c0497a910662b0bb0",
         "type": "github"
       },
       "original": {
-        "owner": "schiffy91",
+        "owner": "schiffy-os",
         "repo": "immutability",
         "type": "github"
       }
@@ -772,17 +845,17 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1796541329,
-        "narHash": "sha256-MUOpxIfAgUwK21CCfOOVW5fUuVQZp0NF0aIqd5iCPYA=",
+        "lastModified": 1767313136,
+        "narHash": "sha256-16KkgfdYqjaeRGBaYsNrhPRRENs0qzkQVUooNHtoy2w=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "f13cc2263db2091fb4650f8029eb334455cbde33",
+        "rev": "ac62194c3917d5f474c1a844b6fd6da2db95077d",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
-        "ref": "nixos-unstable",
         "repo": "nixpkgs",
+        "rev": "ac62194c3917d5f474c1a844b6fd6da2db95077d",
         "type": "github"
       }
     },
@@ -804,11 +877,11 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1796087880,
-        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
+        "lastModified": 1796541329,
+        "narHash": "sha256-MUOpxIfAgUwK21CCfOOVW5fUuVQZp0NF0aIqd5iCPYA=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+        "rev": "f13cc2263db2091fb4650f8029eb334455cbde33",
         "type": "github"
       },
       "original": {
@@ -820,17 +893,17 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1767313136,
-        "narHash": "sha256-16KkgfdYqjaeRGBaYsNrhPRRENs0qzkQVUooNHtoy2w=",
+        "lastModified": 1796087880,
+        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "ac62194c3917d5f474c1a844b6fd6da2db95077d",
+        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
+        "ref": "nixos-unstable",
         "repo": "nixpkgs",
-        "rev": "ac62194c3917d5f474c1a844b6fd6da2db95077d",
         "type": "github"
       }
     },
@@ -879,35 +952,35 @@
         "type": "github"
       }
     },
-    "proton-sge": {
+    "proton": {
       "inputs": {
         "btrc": [
           "btrc"
         ],
-        "nixpkgs": "nixpkgs_2"
+        "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1796585002,
-        "narHash": "sha256-c2ApahxGjOsSMfUOCeQYANoieGHRlTs05QtXkUdFukA=",
-        "owner": "schiffy91",
-        "repo": "proton-sge",
-        "rev": "e3eb3675ccc4fb5c60755d446fd5f3bcbb535fea",
+        "lastModified": 1797125856,
+        "narHash": "sha256-5Y7+0UDo8r1ICzzNcwEScg45S7/EPaM2r64Qtj5Uliw=",
+        "owner": "schiffy-gaming",
+        "repo": "proton",
+        "rev": "0c380a13c01cad73cd34421bcf4595fc2c9fdfed",
         "type": "github"
       },
       "original": {
-        "owner": "schiffy91",
-        "repo": "proton-sge",
+        "owner": "schiffy-gaming",
+        "repo": "proton",
         "type": "github"
       }
     },
     "renderer": {
       "inputs": {
         "btrc": [
-          "semu",
+          "btremu",
           "btrc"
         ],
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ]
       },
@@ -920,44 +993,46 @@
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "retroarch": {
       "inputs": {
         "btrc": [
-          "semu",
+          "btremu",
           "btrc"
         ],
         "nixpkgs": [
-          "semu",
+          "btremu",
           "nixpkgs"
         ],
         "renderer": [
-          "semu",
+          "btremu",
           "renderer"
         ],
         "source": "source_23"
       },
       "locked": {
-        "path": "./config/emulators/retroarch",
+        "path": "./resources/emulators/retroarch",
         "type": "path"
       },
       "original": {
-        "path": "./config/emulators/retroarch",
+        "path": "./resources/emulators/retroarch",
         "type": "path"
       },
       "parent": [
-        "semu"
+        "btremu"
       ]
     },
     "root": {
       "inputs": {
         "btrc": "btrc",
-        "ci-local": "ci-local",
+        "btrci": "btrci",
+        "btrdrive": "btrdrive",
+        "btremu": "btremu",
+        "btrvpn": "btrvpn",
         "deckpad": "deckpad",
         "disko": "disko",
-        "drive": "drive",
         "home-manager": "home-manager",
         "home-manager-darwin": "home-manager-darwin",
         "immutability": "immutability",
@@ -965,13 +1040,11 @@
         "lanzaboote": "lanzaboote",
         "logitech-trueforce": "logitech-trueforce",
         "nix-darwin": "nix-darwin",
-        "nixpkgs": "nixpkgs",
+        "nixpkgs": "nixpkgs_2",
         "nixpkgs-darwin": "nixpkgs-darwin",
         "plasma-manager": "plasma-manager",
-        "proton-sge": "proton-sge",
-        "semu": "semu",
-        "steam-cli": "steam-cli",
-        "vpn": "vpn"
+        "proton": "proton",
+        "steam-cli": "steam-cli"
       }
     },
     "rust-overlay": {
@@ -992,56 +1065,6 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "type": "github"
-      }
-    },
-    "semu": {
-      "inputs": {
-        "btrc": [
-          "btrc"
-        ],
-        "core-azahar": "core-azahar",
-        "core-citra": "core-citra",
-        "core-desmume": "core-desmume",
-        "core-flycast": "core-flycast",
-        "core-gambatte": "core-gambatte",
-        "core-genesis_plus_gx": "core-genesis_plus_gx",
-        "core-mednafen_psx": "core-mednafen_psx",
-        "core-melonds": "core-melonds",
-        "core-mesen": "core-mesen",
-        "core-mgba": "core-mgba",
-        "core-mupen64plus_next": "core-mupen64plus_next",
-        "core-ppsspp": "core-ppsspp",
-        "core-snes9x": "core-snes9x",
-        "emulator-azahar": "emulator-azahar",
-        "emulator-cemu": "emulator-cemu",
-        "emulator-dolphin": "emulator-dolphin",
-        "emulator-flycast": "emulator-flycast",
-        "emulator-melonds": "emulator-melonds",
-        "emulator-pcsx2": "emulator-pcsx2",
-        "emulator-ppsspp": "emulator-ppsspp",
-        "emulator-ryujinx": "emulator-ryujinx",
-        "esde": "esde",
-        "nixpkgs": [
-          "nixpkgs"
-        ],
-        "renderer": "renderer",
-        "retroarch": "retroarch",
-        "steam-cli": [
-          "steam-cli"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796831157,
-        "narHash": "sha256-2Fnvy7RwmmwQNkppHxUUI5SmesAe5kEBBxQZIQA4nZc=",
-        "owner": "schiffy91",
-        "repo": "semu",
-        "rev": "28c307c3f9ff93420b1a92c417f8f18f68cbbf21",
-        "type": "github"
-      },
-      "original": {
-        "owner": "schiffy91",
-        "repo": "semu",
         "type": "github"
       }
     },
@@ -1462,15 +1485,15 @@
         ]
       },
       "locked": {
-        "lastModified": 1796261412,
-        "narHash": "sha256-GOxrgvfHdmzh5RQfssAcugGDbNvDUkqKLTHpKNDq9nQ=",
-        "owner": "schiffy91",
+        "lastModified": 1797125705,
+        "narHash": "sha256-XerTCNX4xiMipyJ2Z5Io6TLS+lA5yEWjaVR+cSE2qoc=",
+        "owner": "schiffy-gaming",
         "repo": "steam-cli",
-        "rev": "bde10811c7d20522a64ef7a785d287012a4186ac",
+        "rev": "05bb317bfac569ffeb90d4fb69f20bdfa952971a",
         "type": "github"
       },
       "original": {
-        "owner": "schiffy91",
+        "owner": "schiffy-gaming",
         "repo": "steam-cli",
         "type": "github"
       }
@@ -1487,29 +1510,6 @@
       "original": {
         "owner": "nix-systems",
         "repo": "default",
-        "type": "github"
-      }
-    },
-    "vpn": {
-      "inputs": {
-        "btrc": [
-          "btrc"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796794597,
-        "narHash": "sha256-hfe4S43kKAg7U3F8kuT07YmsbL3MTD60KMj6sRRDblg=",
-        "owner": "schiffy91",
-        "repo": "vpn",
-        "rev": "8124ab7232813914149736cc1102a2e7bdc7f42b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "schiffy91",
-        "repo": "vpn",
         "type": "github"
       }
     }
