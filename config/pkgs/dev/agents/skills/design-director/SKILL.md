@@ -17,9 +17,9 @@ NEVER use global OS mouse/keyboard injection (`CGEventPost`, `Quartz.CGEvent*`, 
 Every UI review cycle runs four strictly separated stages with hard information walls:
 
 1. **Live Interaction Capture & Objective Telemetry**
-   Run the real native app window and capture multi-state filmstrips across actual user journeys: Idle, Hover, Mouse-Down, Mid-Drag, Post-Drag, Resized (`1280x800`, `1440x900`, `2560x1440`), Popovers/Menus, and Empty/Error states.
+   Run the real native app window and capture multi-state filmstrips across actual user journeys: Idle, Hover, Mouse-Down, Mid-Drag, Post-Drag, Resized (the smallest supported window, a typical laptop window and the largest display), Popovers/Menus, and Empty/Error states.
    Record objective metrics in `telemetry.json`:
-   - Drag, scroll, and continuous 60-step live window-resize frame times (`p50_ms`, `p95_ms`, `max_ms`, and `view_rebuilds`; `p95 > 16.6 ms` or `view_rebuilds > 0` during resize is a defect).
+   - Drag, scroll, and continuous live window-resize frame times (`p50_ms`, `p95_ms`, `max_ms`, and `view_rebuilds`). Any frame over the display's refresh period, read from the display at run time, or `view_rebuilds > 0` during resize is a defect.
    - Hit-test and dead-control audit proving every visible control visibly changes pixels and state, including unmistakable selection emphasis across active rows, tracks, clips, notes, and controls.
    - 2x Retina zoomed anti-aliasing check on custom-drawn curves, knobs, sliders, waveforms, and icons to catch jagged edges or aliased vector strokes.
    - Live audio integrity check for audio/music apps (for example, asserting exact `0.0` peak/RMS silence when all tracks are muted, with zero phantom voices or stuck buffers).
@@ -42,7 +42,7 @@ Every UI review cycle runs four strictly separated stages with hard information 
      2. **Typography, Icons & Alignment:** Clear type scale, tabular numerals for all meters/values/timecodes, crisp vector icons instead of crammed 3-letter text, strict 4/8 px grid, zero truncation.
      3. **Color, Contrast & Native OS Fit:** 3 to 4 quiet neutral surfaces, 1 px subtle hairlines, restrained accent reserved strictly for active state, native macOS/Linux ergonomics.
      4. **Direct Manipulation & Tactile Feel:** Hover and pressed feedback, contextual cursors (hand, resize edge, crosshair), smooth continuous drag on faders/knobs/sliders/clips/crop, double-click reset, Option-drag fine control, right-click menus.
-     5. **Responsiveness & Stability:** `p95 < 16.6 ms` during drag/scroll, zero layout flicker or full-tree flash, clean adaptation across window sizes.
+     5. **Responsiveness & Stability:** every frame within the display's refresh period during drag and scroll, zero layout flicker or full-tree flash, clean adaptation across window sizes.
      6. **Blind-User Discoverability:** First-time user completes core workflows without guessing or reading docs.
    - Outputs **VETO** or **PASS** (`PASS` requires `>= A-` overall and zero `P0`/`P1` items) plus a tight **5 to 8 item Punch List** tagged `[P0 Unusable]` / `[P1 Amateur]` / `[P2 Polish]` AND `[App UI Fix]` vs `[btrc UI Toolkit Gap]`.
 
@@ -55,4 +55,5 @@ Every UI review cycle runs four strictly separated stages with hard information 
 
 - Save each round's evidence and scorecard under `build/design-review/<app>/round-<N>/` (or the session scratch directory) so before/after improvement is strictly measurable.
 - Stop when the Design Director awards **A- or higher** with zero `P0`/`P1` defects, or after 4 rounds escalate only genuine OS or product trade-offs to the owner.
-- Whenever the owner gives live gut feedback on an app, encode every concrete critique into that app's `docs/DESIGN.md` so the loop never repeats the defect.
+- Whenever the owner gives live gut feedback on an app, file every concrete critique as a GitHub issue on that app so the loop never repeats the defect. Never write design notes into the repo.
+- Run the loop when a UI change is ready to ship, not after every edit.

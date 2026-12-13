@@ -1,6 +1,6 @@
 ---
 name: qa-director
-description: Use when building, auditing, or gating quality, frame pacing, input responsiveness, memory stability, or end-to-end behavior in any btrc application. Enforces QASuite graph coverage, UIMonkey layout and resize sweeps, 6-platform UITelemetry budgets, and btrc-drive live CUJ verification with real framebuffer and state assertions.
+description: Use when building, auditing, or gating quality, frame pacing, input responsiveness, memory stability, or end-to-end behavior in any btrc application. Enforces QASuite graph coverage, UIMonkey layout and resize sweeps, 7-platform UITelemetry budgets, and btrc-drive live CUJ verification with real framebuffer and state assertions.
 metadata:
   short-description: Mandatory QA, live CUJ driver, and game-dev telemetry standard for btrc apps
 ---
@@ -8,6 +8,8 @@ metadata:
 # QA Director
 
 Every `btrc` application ships with automated state-graph verification, live UI interaction tests, and game-dev frame telemetry. Do not sign off on an app from unit tests alone or from hand-inspected static screenshots.
+
+This is the release gate. Run it before merging a batch or shipping a build, not after every change: between gates, run only the one to three tests that cover the batch.
 
 ## Harness safety
 
@@ -37,13 +39,13 @@ Every native GUI application must run `UIMonkeyRunner` with `UIMonkeyBudget` and
 - Verify playback or continuous interaction loops with `benchmarkPlayback` when the app animates, scrubs, or streams frames.
 - Assert layout invariants across tested viewports: zero overlapping sibling controls, zero clipped or truncated labels, valid hit-target bounds, and clean restoration after resize.
 
-## 6-platform game-dev telemetry (`Library.UI.Native.UITelemetry`)
+## 7-platform game-dev telemetry (`Library.UI.Native.UITelemetry`)
 
-`UITelemetry` collects uniform metrics across all six `Library.UI.Native` targets (macOS, Linux, Windows, iOS, Android, and Web) with zero overhead until enabled via `UITelemetry.start()` or `BTRC_TELEMETRY=1` (with `BTRC_TELEMETRY_OUT=<path>` to flush JSON on exit).
+`UITelemetry` collects uniform metrics across all seven `Library.UI.Native` targets (macOS, iOS, iPadOS, Android, Windows, Linux, and web) with zero overhead until enabled via `UITelemetry.start()` or `BTRC_TELEMETRY=1` (with `BTRC_TELEMETRY_OUT=<path>` to flush JSON on exit).
 
 Gate every GUI CUJ run on these metrics:
 
-- Main-thread hitches measured by the independent 5 ms background watchdog: `hitches_16ms`, `hitches_33ms`, `hitches_100ms`, `hitches_500ms`, and `max_hitch_ms`. Default hard failures: zero `hitches_33ms`, zero `hitches_100ms`, zero `hitches_500ms`, and symbolicated main-thread `hitch_samples` inspected whenever a stall over 100 ms appears during debugging.
+- Main-thread hitches measured by the independent 5 ms background watchdog: `hitches_16ms`, `hitches_33ms`, `hitches_100ms`, `hitches_500ms`, and `max_hitch_ms`. Default hard failures: zero hitches longer than one refresh period of the display under test, zero `hitches_100ms`, zero `hitches_500ms`, and symbolicated main-thread `hitch_samples` inspected whenever a stall over 100 ms appears during debugging.
 - Frame pacing and low-end FPS: `present_p50_ms`, `present_p95_ms`, `present_p99_ms`, `present_max_ms`, `fps_avg`, `fps_1pct_low`, `fps_0_1pct_low`, and `dropped_vsyncs` computed against the live display refresh rate (`display_refresh_hz`, `vsync_budget_ms`).
 - Input coalescing under load: `input_events_received` and `coalesce_ratio`, proving high-rate input streams coalesce cleanly into display frames without stalling the UI thread.
 - GPU health and VRAM: drawable acquire wait (`next_drawable_wait_p95_ms`, `next_drawable_wait_max_ms`, `drawable_retries`), GPU execution time (`gpu_exec_p95_ms`, `gpu_exec_max_ms`), `gpu_errors` (must be `0`), and `gpu_allocated_mb`.
@@ -60,4 +62,4 @@ Drive real compiled app binaries through `bin/btrc-drive` (`run`, `cmd`, `diff`,
 
 ## Release gate
 
-An application passes QA only when all four layers pass on the real compiled binary with exit code `0`, zero `UIWatchdog` trips, zero `gpu_errors`, zero 33 ms or longer hitches, passing `assert_visual_change` and `assert_no_jump` pixel checks, and saved JSON reports from `QASuite`, `UIMonkey`, and `btrc-drive`.
+An application passes QA only when all four layers pass on the real compiled binary with exit code `0`, zero `UIWatchdog` trips, zero `gpu_errors`, zero hitches longer than one refresh period, passing `assert_visual_change` and `assert_no_jump` pixel checks, and saved JSON reports from `QASuite`, `UIMonkey`, and `btrc-drive`.

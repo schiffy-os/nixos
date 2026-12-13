@@ -1,11 +1,11 @@
 ---
 name: nixos-init
-description: Load full context for the NixOS configuration at /etc/nixos. Use before answering questions about this repo or changing system, disk, boot, recovery, BTRC, or simulator behavior.
+description: Load full context for the nixos repo (~/Projects/nixos on the Mac, /etc/nixos on Linux hosts). Use before answering questions about this repo or changing system, disk, boot, recovery, BTRC, or simulator behavior.
 ---
 
 # nixos-init
 
-- Treat /etc/nixos as the deployed copy of this repository.
+- On Linux hosts /etc/nixos is the deployed copy of this repository; edit the checkout in ~/Projects/nixos.
 - Read flake.nix, config/settings.nix, config/system, config/hosts, config/pkgs, and tests before changing behavior.
 - Prefer existing module boundaries and settings patterns over new abstractions.
 - For BTRC, use stdlib helpers, f-strings, structured parsers, and direct shell helpers where they make code simpler.
@@ -23,4 +23,4 @@ description: Load full context for the NixOS configuration at /etc/nixos. Use be
 
 Read the repository file list first:
 
-`find /etc/nixos -type f -not -path '*/.git/*' -not -path '*/.direnv/*' -not -path '*/__pycache__/*' -not -path '*/secrets/*' -not -name '*.pyc' -not -name '*.dll' -not -name '*.dll.so' -not -name '*.exe' -not -name '*.so' -not -name 'flake.lock' -not -name 'package-lock.json' | sort`
+`find . -type f -not -path '*/.git/*' -not -path '*/.direnv/*' -not -path '*/__pycache__/*' -not -path '*/secrets/*' -not -name '*.pyc' -not -name '*.dll' -not -name '*.dll.so' -not -name '*.exe' -not -name '*.so' -not -name 'flake.lock' -not -name 'package-lock.json' | sort`
