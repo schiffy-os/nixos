@@ -1,4 +1,4 @@
-{ lib, config, ... }:
+{ lib, config, pkgs, ... }:
 let
   mkSetting = type: defaultValue: lib.mkOption { inherit type; default = defaultValue; };
 in {
@@ -44,6 +44,7 @@ in {
     settings.apps.utils.cider.enable = mkSetting bool config.settings.apps.utils.desktop.enable;
     settings.apps.utils.mullvad.enable = mkSetting bool config.settings.apps.utils.desktop.enable;
     settings.apps.utils.btrvpn.enable = mkSetting bool false;  # a switch for one WireGuard tunnel, from a file its owner chooses
+    settings.apps.utils.nightCurtain.enable = mkSetting bool (if pkgs.stdenv.hostPlatform.isDarwin then config.settings.apps.utils.enable else config.settings.apps.utils.desktop.enable);
     settings.apps.utils.enable = mkSetting bool config.settings.apps.enable;
     settings.apps.utils.packages = mkSetting (listOf package) [];
     settings.apps.utils.onePassword.enable = mkSetting bool config.settings.apps.utils.enable;

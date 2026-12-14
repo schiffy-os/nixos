@@ -108,6 +108,12 @@ let
       "Antigravity's feature switch must control its app, its CLI and the state both keep."
     ++ check (!(builtins.elem "google-chrome" (names noUtils)) && !noUtils.services.mullvad-vpn.enable)
       "Disabling utils must disable Chrome and the shared desktop utility services."
+    ++ check (builtins.elem "night-curtain" (names desktop.config)
+      && builtins.elem "night-curtain" (names handheld)
+      && !(builtins.elem "night-curtain" (names (disabled "utils.nightCurtain")))
+      && !(builtins.elem "night-curtain" (names noUtils))
+      && !(builtins.elem "night-curtain" (names noApps)))
+      "night-curtain's feature switch must install it on desktop and Deck hosts and remove it when disabled."
     ++ check (desktop.config.settings.apps.utils.chrome.flags == [
         "--enable-features=VaapiOnNvidiaGPUs,WaylandWindowDecorations" "--disable-features=WaylandWpColorManagerV1" ]
       && desktop.config.settings.apps.utils.chrome.renderNode == null

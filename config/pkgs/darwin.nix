@@ -1,3 +1,3 @@
 { ... }: {
-  imports = [ ./packages.nix ];
+  imports = [ ./packages.nix ./utils/night-curtain.nix ];
 }

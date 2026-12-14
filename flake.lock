@@ -804,6 +804,31 @@
         "type": "github"
       }
     },
+    "night-curtain": {
+      "inputs": {
+        "btrc": [
+          "btrc"
+        ],
+        "nixpkgs": [
+          "night-curtain",
+          "btrc",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797227431,
+        "narHash": "sha256-EnCHBR4AshbbfMLMlMoewSZ7AqwkDf9UkPeJkND88qs=",
+        "owner": "schiffy-misc",
+        "repo": "night-curtain",
+        "rev": "792e698b80e941ec5c245b21daa56567f1eab2dd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "schiffy-misc",
+        "repo": "night-curtain",
+        "type": "github"
+      }
+    },
     "nix-darwin": {
       "inputs": {
         "nixpkgs": [
@@ -1058,6 +1083,7 @@
         "jovian": "jovian",
         "lanzaboote": "lanzaboote",
         "logitech-trueforce": "logitech-trueforce",
+        "night-curtain": "night-curtain",
         "nix-darwin": "nix-darwin",
         "nixpkgs": "nixpkgs_3",
         "nixpkgs-darwin": "nixpkgs-darwin",
