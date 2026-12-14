@@ -5,11 +5,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1797166361,
-        "narHash": "sha256-J30yCs8zfcscj6UWw3c/JgrM4VKaPWkea28n9cYAIbo=",
+        "lastModified": 1797261110,
+        "narHash": "sha256-Fr3bjQiHbCwwwPAKTyKaOVhbCe0RRZQ8kxFl3zP59kA=",
         "owner": "btr-apps",
         "repo": "btrc",
-        "rev": "7dc3cf77c45e4f8cb434a8c104681cee9920998e",
+        "rev": "18f8c474b12d5ca3734cd99a0bb3cd241128a841",
         "type": "github"
       },
       "original": {
@@ -53,11 +53,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797166636,
-        "narHash": "sha256-voi3auLPnzh/MML5sQ13Bp0jlBR+tmRmbWhC6re/sOE=",
+        "lastModified": 1797186152,
+        "narHash": "sha256-rb9Bpw5RKeDl2N+PFKVDqV23oGGtS+H8auIhrfJf25E=",
         "owner": "btr-apps",
         "repo": "btrdrive",
-        "rev": "69785491507d805a3b13af6c1d3056b4a56e8814",
+        "rev": "0d4ff2f9c26d9a0d6a5ff942b1fa5d5cbdd8a6fe",
         "type": "github"
       },
       "original": {
@@ -103,11 +103,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797168668,
-        "narHash": "sha256-yhras5IHrDArsJMxXx56L3cm/7JxUPoEyQ0gFXrveJk=",
+        "lastModified": 1797245071,
+        "narHash": "sha256-F4+406xfpk+pbjm2oKipkSccdmqCE40zaQBA1f+ixUc=",
         "owner": "btr-apps",
         "repo": "btremu",
-        "rev": "f5ecaf739a571c86ee931af46587e5b22f7dd923",
+        "rev": "9cefd4c1f25461a4d3fda8c8c71b31fc1693e588",
         "type": "github"
       },
       "original": {
@@ -126,11 +126,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797166456,
-        "narHash": "sha256-5iprDQL3NR5nBsmdoHY2dvKSWP4ZbF5GwGHhdHFcDlU=",
+        "lastModified": 1797190518,
+        "narHash": "sha256-rVJcBSfG5T7oK2UyIodYuLICDLNjZ5Etw0GhFf7gc3o=",
         "owner": "btr-apps",
         "repo": "btrvpn",
-        "rev": "cf19229d0fa772bb7f35e424919273317475c0fd",
+        "rev": "5855377a60abfb3b66d98292f29378656b988a9f",
         "type": "github"
       },
       "original": {
@@ -1004,11 +1004,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1797151861,
-        "narHash": "sha256-xwt1LjJRN5v5HtQfqxtUCdPDkD4XvhqwCY3O9sPvrsY=",
+        "lastModified": 1797162777,
+        "narHash": "sha256-v1q2dQYnekOJSUSBXAN+YkJFSWIe7MNUYm6+XlFxHXY=",
         "owner": "schiffy-gaming",
         "repo": "proton",
-        "rev": "98dd08bdae4cdbba347b6127eef0360c1d4fdd02",
+        "rev": "2b659962398c7476badf84b9891dd21377ca1b32",
         "type": "github"
       },
       "original": {
