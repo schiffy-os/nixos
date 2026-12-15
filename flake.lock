@@ -816,11 +816,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797227431,
-        "narHash": "sha256-EnCHBR4AshbbfMLMlMoewSZ7AqwkDf9UkPeJkND88qs=",
+        "lastModified": 1797302281,
+        "narHash": "sha256-4b+A1HpURT8us0U6rvoDhos9M2dlqtTDyXDGgKIRT+Y=",
         "owner": "schiffy-misc",
         "repo": "night-curtain",
-        "rev": "792e698b80e941ec5c245b21daa56567f1eab2dd",
+        "rev": "c6bbd2fee2b8b1bbee8a5d7a792828a2ffe3fa39",
         "type": "github"
       },
       "original": {
