@@ -23,7 +23,9 @@ inputs.btrc.lib.buildPackage pkgs {
     ./wrapped-tests "$PWD/prompt"
     grep -q 'mlockall' authenticate.c
     grep -q 'PR_SET_PDEATHSIG' authenticate.c
-    nm -D authenticate | grep -q explicit_bzero
+    # Let nm finish before grep exits on the first match under pipefail.
+    nm -D authenticate > authenticate.symbols
+    grep -Fq explicit_bzero authenticate.symbols
     if ./authenticate; then exit 1; fi
   '';
 }

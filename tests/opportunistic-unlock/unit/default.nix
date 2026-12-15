@@ -54,7 +54,9 @@ resolvedInputs.btrc.lib.buildPackage pkgs {
     exit 1
   fi
   grep -q 'unlockSecretErase' worker-contract.c
-  nm -D worker-contract | grep -q explicit_bzero
+  # Let nm finish before grep exits on the first match under pipefail.
+  nm -D worker-contract > worker-contract.symbols
+  grep -Fq explicit_bzero worker-contract.symbols
   printf fixture-password > passphrase
   for format in luks1 luks2; do
     truncate -s 32M "$format.img"
