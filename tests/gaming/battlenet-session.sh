@@ -6,6 +6,18 @@ launcher_pid=''
 game_pid=''
 trap 'kill ${launcher_pid:-} ${game_pid:-} 2>/dev/null || true; rm -rf "$prefix"' EXIT
 notify-send() { :; }
+wine-prefix-dpi() { if [ "$1" = display ]; then echo 96; fi; }
+
+# Exercise the same byte layout as /proc/PID/environ, including an early
+# match followed by more data than fits in a pipe.
+for key in WINEPREFIX STEAM_COMPAT_DATA_PATH; do
+  for dir in "$prefix" "$prefix/pfx" "$prefix/pfx/"; do
+    printf '%s=%s\0PADDING=%0131072d\0' "$key" "$dir" 0 > "$prefix/environ"
+    matches_prefix "$prefix/environ"
+  done
+  printf 'OTHER=first line\n%s=%s\0%s=%s/other\0' "$key" "$prefix" "$key" "$prefix" > "$prefix/environ"
+  if matches_prefix "$prefix/environ"; then echo "Mistook unrelated data for $key" >&2; exit 1; fi
+done
 
 wait_for_cmdline() {
   local pid=$1 expected=$2 cmd attempt
@@ -29,7 +41,7 @@ env WINEPREFIX="$prefix/pfx" bash -c 'exec -a "C:\Games\UnknownGame.exe" bash -c
 game_pid=$!
 wait_for_cmdline "$game_pid" 'C:\Games\UnknownGame.exe'
 prefix_has_game
-if (follow_display 96 false); then echo 'Active game did not block relaunch' >&2; exit 1; fi
+if (follow_display 96 true); then echo 'Active game did not block relaunch' >&2; exit 1; fi
 kill -0 "$game_pid"
 kill -0 "$launcher_pid"
 kill "$game_pid"
@@ -40,7 +52,6 @@ wait "$launcher_pid" || true
 launcher_pid=''
 
 # An immediately failing launcher must return its status, without a restart loop.
-wine-prefix-dpi() { if [ "$1" = display ]; then echo 96; fi; }
 status=0
 (follow_display 96 bash -c 'exit 7') || status=$?
 [ "$status" = 7 ]

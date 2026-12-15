@@ -1,12 +1,19 @@
 # Battle.net shares its Wine server with games. Only refresh DPI when the
 # prefix contains launcher/Windows infrastructure, never an active game.
+matches_prefix() {
+  # Read the NUL-delimited file directly. A match early in a large environment
+  # can make grep -q close a pipe, turning a successful scan into SIGPIPE.
+  LC_ALL=C grep -zqxF \
+    -e "WINEPREFIX=$prefix" -e "WINEPREFIX=$prefix/pfx" -e "WINEPREFIX=$prefix/pfx/" \
+    -e "STEAM_COMPAT_DATA_PATH=$prefix" -e "STEAM_COMPAT_DATA_PATH=$prefix/pfx" -e "STEAM_COMPAT_DATA_PATH=$prefix/pfx/" \
+    -- "$1" 2>/dev/null
+}
+
 prefix_processes() {
   local pid
   for pid in /proc/[0-9]*; do
     if [ "${pid##*/}" = "$$" ] || [ "${pid##*/}" = "$BASHPID" ]; then continue; fi
-    if { tr '\0' '\n' < "$pid/environ"; } 2>/dev/null | grep -qxF \
-      -e "WINEPREFIX=$prefix" -e "WINEPREFIX=$prefix/pfx" -e "WINEPREFIX=$prefix/pfx/" \
-      -e "STEAM_COMPAT_DATA_PATH=$prefix" -e "STEAM_COMPAT_DATA_PATH=$prefix/pfx" -e "STEAM_COMPAT_DATA_PATH=$prefix/pfx/"; then
+    if matches_prefix "$pid/environ"; then
       printf '%s\n' "${pid##*/}"
     fi
   done
