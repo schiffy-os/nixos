@@ -150,8 +150,9 @@ class GamingTests {
 		Expect.isTrue(entries.length == 4);
 		Expect.isTrue(entries.get(0).body() == foreign);
 		Expect.isTrue(entries.get(1).body() == played);
-		Expect.isTrue(entries.get(2).name == "Moonlight" && entries.get(2).runs("/run/current-system/sw/bin/moonlight"));
-		Expect.isTrue(entries.get(3).body() == SteamShortcut.create("BTREmu", "/run/current-system/sw/bin/btremu-es-de").body());
+		// Retained entries keep their positions relative to each other. New and replaced shortcuts append in name order.
+		Expect.isTrue(entries.get(2).body() == SteamShortcut.create("BTREmu", "/run/current-system/sw/bin/btremu-es-de").body(), "append BTREmu first");
+		Expect.isTrue(entries.get(3).name == "Moonlight" && entries.get(3).runs("/run/current-system/sw/bin/moonlight"), "replace the stale Moonlight shortcut");
 		var before = ModTree.read(path);
 		UnixShell().run(command.render(), throwOnFailure=true);
 		Expect.isTrue(ModTree.read(path) == before);
@@ -239,7 +240,8 @@ class GamingTests {
 			Expect.isTrue(numbered.length == 5 && numbered.get(0).body() == foreign);
 			Expect.isTrue(numbered.get(1).id == number && number != plain);
 			Expect.isTrue(numbered.get(2).id == 2147483648LL);  // Steam's own choice stays
-			Expect.isTrue(numbered.get(3).name == "New Game" && numbered.get(3).id == SteamShortcut.idOf("New Game", "/opt/new-game", machine));  // a new one starts with its own
+			Expect.isTrue(numbered.get(3).name == "BTREmu" && numbered.get(3).id == SteamShortcut.idOf("BTREmu", "/run/current-system/sw/bin/btremu-es-de", machine), "assign a local BTREmu ID");
+			Expect.isTrue(numbered.get(4).name == "New Game" && numbered.get(4).id == SteamShortcut.idOf("New Game", "/opt/new-game", machine), "assign a local New Game ID");
 			Expect.isTrue(Path.readAll(f"{pictures}/{number}_hero.png") == "_hero");
 			var settled = ModTree.read(file);
 			UnixShell().run(own.render(), throwOnFailure=true);
