@@ -7,5 +7,6 @@
   product-director = ./skills/product-director;
   project-structure-taste = ./skills/project-structure-taste;
   qa-director = ./skills/qa-director;
+  status-update = ./skills/status-update;
   taste = ./skills/taste;
 }

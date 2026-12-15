@@ -43,7 +43,7 @@ Most software is designed backwards from the code it already has. Design forward
 - Build with btrc-build and btrc.toml. No Makefiles or shell scripts where btrc can do the job.
 - Commit small and often on main. Never leave a dirty tree, and never revert someone else's work.
 - Don't ask me questions. Decide, and tell me what you decided. Ask only before publishing upstream, spending money or deleting something that cannot come back.
-- Status updates: short, per repo, with numbers and the biggest risk.
+- Status updates: use the status-update skill (short table of product/feature, goal, % done, and ETA, plus biggest risk when relevant).
 
 ## Machine safety
 
