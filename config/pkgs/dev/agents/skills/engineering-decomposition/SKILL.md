@@ -17,6 +17,8 @@ Start from the shape the system should have when it is good.
 
 3. Use realistic simulation environments to prove dangerous, stateful, or platform-dependent paths before touching real systems, then keep those simulations as repeatable tests.
 
+For btrc work, apply the [native-code criteria](../btrc/SKILL.md) before assigning a provider. Give each missing capability to the compiler or standard library owner. For runtime work, define each provider’s allowed dependencies and check for cycles after lowering. Keep application code and tests in btrc. Require a concrete failure and a removal condition for each hand-written native operation.
+
 ## Workflow
 
 1. Describe the final design in concrete terms.

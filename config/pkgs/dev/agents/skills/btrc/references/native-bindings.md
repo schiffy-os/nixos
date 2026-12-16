@@ -1,17 +1,19 @@
 # BTRC Native C11 Binding Reference
 
-Use this reference whenever wrapping a C library or OS facility in `btrc.toml` + `.h`.
+Apply [the btrc skill's native-code rule](../SKILL.md) first. Prefer a direct precomputed binding. The historical examples below explain ownership in existing bindings and how to migrate them. They do not authorize adding C to applications or tests.
 
-## 1. Boundary division of labor
+## 1. Who owns each operation
 
-| Belongs in `native.h` + `btrc.toml` | Belongs in `Module.btrc` |
+| Layer | Responsibility |
 |---|---|
-| `#include <...>` headers, C structs, unions, bitmask flags, `errno` checks | Domain types, state transitions, validation, orchestration |
-| `malloc`/`calloc`/`free`, `g_free`, `crypt_free`, `drmModeFree*` | Zero raw pointers; holds opaque handles as ARC-managed locals/fields |
-| Out-parameters (`&count`, `&err`) collapsed into handle state or scalar status | Nullable `T?` checks, f-string error formatting, `throw` on failure |
-| C callbacks and `void *userdata` glue | High-level BTRC methods and `I*` interfaces |
+| Application | Express product behavior in typed btrc. |
+| SDK provider | Model values, validation, errors and lifecycle in btrc. |
+| Binding declaration and generator | Describe layouts, resources, callbacks, borrows, release functions and copied results. Generate the adapter. |
+| Minimum native operation | Implement only the documented ABI step that cannot be generated. Keep it private to the SDK. |
 
-Keep `.h` headers small, `static inline` (or paired with a registered `.c` file when large), C11-clean under `-Wall -Wextra -Werror`, and free of process-global side effects (`signal(SIGIO, ...)`, `umask(...)`, `chdir(...)`).
+For runtime code, define the [bootstrap provider contract](../SKILL.md#bootstrap-runtime-providers) in btrc first. A native implementation must satisfy the same contract as a freestanding btrc implementation.
+
+Use strict C11 warnings for any remaining native boundary. A static inline function in a header counts as hand-written code. Remove handwritten wrappers as the binding generator gains coverage.
 
 ## 2. Pattern A: Unique resource handle + copied string results
 
@@ -181,7 +183,7 @@ Note: `length-function` must return a signed `int` byte count (`static inline in
 ## 4. Nix and CI registration
 
 1. Build the binary through `inputs.btrc.lib.buildPackage pkgs` with `linkPlan = true` so `btrc-native-plan` reads `[[native.pkg-config]]` and `[[native.libraries]]` directly from `btrc.toml`.
-2. Add the `.h` (and any `.c`) file to `.github/ci/native.nix` with its `buildInputs` so CI compiles it standalone with `-Wall -Wextra -Werror`.
+2. Check the provider's target selection and binding regeneration. Keep any remaining native code warning-clean under `-Wall -Wextra -Werror`.
 
 ## 5. Anti-patterns to reject in review
 

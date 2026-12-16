@@ -9,14 +9,31 @@ metadata:
 
 BTRC is an owned language and standard library (`~/Projects/btr-apps/btrc`), used across the nixos repo (`~/Projects/schiffy-os/nixos`) for system daemons, desktop tools, installers, gaming utilities, and VM test harnesses. Domain and test `.btrc` files must read as clean, high-signal BTRC, with all C pointers, structs, and library lifecycles isolated behind `btrc.toml` declarative bindings or upstream `Library.*` modules.
 
-## 1. Pick the right layer first (stdlib before local shims)
+## 1. Require a reason for every hand-written native operation
 
-When a `.btrc` call site feels awkward or tempts you to drop into C or `/bin/sh`, check these layers in order:
+Applications use only btrc for implementation, tools, helpers, launchers, fixtures and tests. Keep build declarations and assets declarative. No app-local C, C++, Objective-C, Swift, Python or shell implementation, including inline headers, embedded source strings and test-only probes. Use the same rule for new projects.
+
+In btrc itself, use the following decision order.
 
 1. Use existing `Library.*` modules first. Check the Core prelude (`Vector.sortBy`, `Bytes` with `toHex`, `fromHex`, `zeros` and endian helpers, `Strings`, `JSONValue`, `DateTime`, `Timer` and `MonotonicClock`), `Library.System.FileSystem`, `Library.System.Process`, `Library.System.Platform`, `Library.System.CLI`, `Library.System.Terminal` (`Console`, `PTYProcess`), `Library.Testing`, `Library.Crypto.Hash` (`SHA256`, `CRC32`), `Library.Crypto.Keys` (`SigningKey`, `TrustedKeys`), `Library.Crypto.Channel` (`SecureChannel`), `Library.Core.Bytes.Base64`, `Library.Net.Sockets` (`TCPStream`, `TCPListener`, `PollSet`), `Library.Net.HTTP`, `Library.Core.Data.TOML`, and `Library.Core.Text.Glob` / `Regex` before writing helpers or spawning `sha256sum`, `base64`, `uname`, `stat`, `mktemp`, or `sleep`: `ChildProcess.findExecutable` searches `PATH` as a child would, `FileSystem.inspect` reports a path's kind, size, device and inode, and `TemporaryDirectory.reserveDir` / `reserveDirIn` create private temporary directories. Section 4 lists the whole layout.
 2. Promote general primitives to `~/Projects/btr-apps/btrc/src/stdlib`. General-purpose OS, filesystem, process, CLI, byte-encoding, socket, polling, and test-assertion APIs belong in `src/stdlib`, followed by a flake input update in the nixos repo. Do not copy `PipeProcess`, `BackgroundProcess`, atomic-write helpers, or test assertion libraries across packages.
-3. Use a package-local `btrc.toml` + `.h` binding only when wrapping a domain-specific third-party C library (`libcryptsetup`, `libdrm`, `pam`, `glib`, `libcrypto`, `libvncclient`) or a subsystem-specific kernel `ioctl` that does not belong in `src/stdlib`.
-4. Use a standalone `.c` executable only when a helper must run in a child process without the BTRC runtime (for example an external ABI test oracle or a standalone Wayland/PipeWire probe).
+3. Keep compiler analysis, optimization, scheduling, lowering and emission in the compiler implementations. The Python reference compiler and self-hosted btrc compiler must emit byte-identical C. Generated C11 is a build artifact. A C algorithm hidden in a template or string counts as hand-written C.
+4. Use typed, precomputed bindings and generated adapters for foreign calls, layouts, ownership and callbacks. Preserve the decisions in btrc#272. Calling a C API, needing a C ABI or working on a specific platform does not by itself require writing C.
+5. Design the runtime itself in btrc. Define one typed contract per capability and select a provider at build time for the target and bootstrap stage. Prefer ordinary btrc, then freestanding btrc with explicit dependencies, then a compiler intrinsic or generated adapter. Use a native provider only for the smallest machine or foreign ABI operation left after those options fail. Being part of runtime startup does not qualify an entire implementation for C.
+6. For each exception, record the target, exact operation, smallest failing example, alternatives ruled out, owning provider, verification and removal condition in the open GitHub issue. A missing language or binding feature gets a btrc issue and a regression case. Fix it at the source. Existing code, vendor code, convenience and assumed speed confer no exception. Never relocate an app's C implementation into the SDK to pass a check.
+
+### Bootstrap runtime providers
+
+- The contract specifies representation, ownership, alignment, failure behavior and any ordering guarantees. Keep it independent of the implementation language. Resolve early runtime calls statically so the interface itself needs no object allocation or dynamic dispatch.
+- Give each provider an explicit set of lower-level dependencies. Check them after lowering, including compiler-inserted helpers, and check the linked imports. Reject cycles. An allocator cannot allocate through itself. Reference counting cannot depend on managed references. Early error handling cannot need string formatting or exceptions.
+- Keep one language. A bootstrap provider uses the subset of btrc that its dependencies allow. `--no-stdlib` disables implicit imports and `--freestanding` redirects runtime calls. Neither proves that a provider is self-contained.
+- Run the same behavioral and ABI checks against each implementation. During migration, compare the existing C provider with its btrc replacement. Remove the C version when no supported target needs it. Keep both compiler frontends in sync.
+
+### Review the boundary
+
+- Apply the same test to every existing native file. Separate generated output and vendor inputs from hand-written code when reporting counts. An inventory or a passing checksum is not proof of necessity.
+- Where supported, enable `[checks].btrc_only` for apps and run `btrc-build check --sources` for file changes. Run `--pure` for raw C constructs in btrc. Inspect changed manifests, excluded paths, code generators and direct compiler entry points separately.
+- Treat `legacy_sources` as a list to shrink. Remove the entry with its replacement. Never add or refresh an exception just to pass a check. Review any SDK `native_source_hash` change against the evidence above.
 
 ## 2. Zero C inside domain and test `.btrc` files
 
@@ -33,13 +50,13 @@ Inside `~/Projects/btr-apps/btrc/src/stdlib`, prefer `[[native.bindings]]` in th
 
 ## 3. Package manifests and native boundaries
 
-Read `references/native-bindings.md` whenever creating or editing `btrc.toml` or `.h` files.
+Read `references/native-bindings.md` whenever creating or editing `btrc.toml` or `.h` files. The native examples apply only to SDK providers that pass section 1 or to legacy code being removed.
 
 - Every BTRC package directory owns one `btrc.toml` with `manifest-version = 1`, `[package] name = "..."`, and an explicit `exports = [...]` list naming only its public modules.
 - Cross-package imports declare `[dependencies]` in `btrc.toml` (`foo = { path = "../foo" }`). Never climb out of a package root with `../../../` relative imports.
-- Build Nix packages through `inputs.btrc.lib.buildPackage pkgs` with `linkPlan = true` so `[[native.pkg-config]]` and `[[native.libraries]]` in `btrc.toml` drive compiler and linker flags from one source of truth. Register every `.c` and `.h` file in `.github/ci/native.nix` so `-Wall -Wextra -Werror` covers it.
-- Bind one focused C11 `.h` header to one BTRC wrapper module (`module = "..."`, `header = "..."`, `language = "c"`, `standard = "c11"`).
-- Keep C ceremony in `.h` and domain policy in `.btrc`. The `.h` file translates C structs, bitmasks, `errno`, callbacks, and out-parameters into opaque handle typedefs, scalar inputs/outputs, and owned/copied results declared in `btrc.toml` (`[native.bindings.resources.<Handle>]`, `owned-results`, `borrowed-parameters`, `read-only-borrows`, `[native.bindings.copied-results.<fn>]`).
+- Build Nix packages through `inputs.btrc.lib.buildPackage pkgs` with `linkPlan = true` so `[[native.pkg-config]]` and `[[native.libraries]]` in `btrc.toml` drive compiler and linker flags from one source of truth. Keep the provider's native warning checks enabled for any remaining ABI code.
+- If a header is necessary, bind one focused C11 header to one provider module (`module = "..."`, `header = "..."`, `language = "c"`, `standard = "c11"`).
+- Describe resources, ownership, borrowed parameters and copied results in `btrc.toml`. Expose typed values and opaque handles. Put only irreducible ABI declarations in a hand-written header.
 - Never write symbol-dump manifests that export raw C structs or 30+ unbound C functions into `.btrc`, and never create 1-line stub modules (`Native.btrc`, `Posix.btrc`) whose sole job is re-exporting C headers.
 
 ## 4. Naming and module design
@@ -103,6 +120,6 @@ Before finishing any BTRC task:
 
 1. Search neighboring modules with `rg` so you fix the whole pattern across the tree.
 2. Confirm zero `#include`, `extern`, raw pointers, `malloc`/`free`, raw POSIX calls, or `<assert.h>` remain in touched `.btrc` files.
-3. Confirm `btrc.toml` sets explicit `exports = [...]`, `btrc.nix` builds cleanly with `linkPlan = true`, and any `.c`/`.h` file is registered in `.github/ci/native.nix`.
+3. Confirm `btrc.toml` sets explicit `exports = [...]`, `btrc.nix` builds cleanly with `linkPlan = true`, and every native exception meets section 1.
 4. Confirm no secret crosses `argv`, env vars, or `/tmp`, and file modes use `0o` octal literals.
 5. Run `btrc-build check` and the one to three tests that cover the change.
