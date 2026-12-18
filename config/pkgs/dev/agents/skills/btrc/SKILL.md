@@ -9,6 +9,20 @@ metadata:
 
 BTRC is an owned language and standard library (`~/Projects/btr-apps/btrc`), used across the nixos repo (`~/Projects/schiffy-os/nixos`) for system daemons, desktop tools, installers, gaming utilities, and VM test harnesses. Domain and test `.btrc` files must read as clean, high-signal BTRC, with all C pointers, structs, and library lifecycles isolated behind `btrc.toml` declarative bindings or upstream `Library.*` modules.
 
+## 0. Read BTRC before writing it
+
+BTRC is its own language. Do not carry syntax over from Rust, Swift, Kotlin, C# or C++, and do not copy it from new or uncommitted `.btrc` files, which may not compile.
+
+- Before using a construct, confirm it in `src/language/grammar.ebnf`, the `tests/corpus/**` programs, or stdlib code on `origin/main`.
+- Compile every snippet you show the owner or put in an issue, spec or brief with `btrcpy --emit-c` first. If main does not build, use the last commit that does, and say which.
+- When a construct you want does not exist, say so and open or cite the btrc issue. Do not write it as if it did.
+
+What exists today (verified with btrcpy on 2026-12-18):
+
+- **No `match` expression.** Branch with `switch`/`case`. On an `enum class`, switch on `value.tag` with `case Type.Variant:` and read a payload as `value.data.Variant.field`. Nothing checks that every case is handled. Exhaustive `switch` with payload binding is btr-apps/btrc#433.
+- **`?` adds one pointer level.** On reference types (classes, interfaces, `string`, collections) `T?` is nullable, `?.` and `??` work, and `if (x != null)` narrows `x`. On value types `int?`, `bool?` or a struct `T?` is a raw pointer, not an optional: do not use it. Value optionals are btr-apps/btrc#434.
+- There is no boxed `Int`; `int` is C's `int`.
+
 ## 1. Require a reason for every hand-written native operation
 
 Applications use only btrc for implementation, tools, helpers, launchers, fixtures and tests. Keep build declarations and assets declarative. No app-local C, C++, Objective-C, Swift, Python or shell implementation, including inline headers, embedded source strings and test-only probes. Use the same rule for new projects.
@@ -41,7 +55,7 @@ Application, library, and test `.btrc` files must contain zero raw C:
 
 - No C preprocessor `#include` directives inside `.btrc` files.
 - No `extern` function declarations, `typedef`, C `struct`, or `union` declarations in `.btrc`.
-- No raw pointers (`T*`, `char*`, `unsigned char*`, `void*`), pointer dereferences (`->`, `*ptr`), or address-of out-parameters (`&status`). Use `main(Vector<string> args)` or `main()` instead of `int main(int argc, char** argv)`. Express optionality with nullable BTRC types (`T?`). Do not reach into collection backing pointers (`bytes.data`, `vec.data`).
+- No raw pointers (`T*`, `char*`, `unsigned char*`, `void*`), pointer dereferences (`->`, `*ptr`), or address-of out-parameters (`&status`). Use `main(Vector<string> args)` or `main()` instead of `int main(int argc, char** argv)`. Express optionality with nullable reference types (`T?` on a class, interface, `string` or collection; see section 0 for value types). Do not reach into collection backing pointers (`bytes.data`, `vec.data`).
 - No C heap or string functions (`malloc`, `calloc`, `realloc`, `free`, `strdup`, `memcpy`, `memset`, `memcmp`, `strcmp`, `strncmp`, `strlen`, `strtol`, `snprintf`).
 - No raw POSIX or libc calls (`open`, `openat`, `close`, `read`, `write`, `fork`, `pipe`, `poll`, `waitpid`, `execvp`, `unlink`, `rename`, `stat`, `lstat`, `chmod`, `umask`, `getuid`, `geteuid`, `setenv`, `fflush`, `signal`, `sigprocmask`, `alarm`, `usleep`).
 - No `#include <assert.h>` or C `assert(...)` in tests.
@@ -91,7 +105,7 @@ Read `references/native-bindings.md` whenever creating or editing `btrc.toml` or
 ## 6. Error handling and scoped cleanup
 
 - One error model (`T?` + `enum class` + `throw`):
-  - Return `T?` (using `?.` and `??`) when absence needs no explanation (`find`, `lookup`, `normalize`).
+  - Return `T?` (using `?.` and `??`) when absence needs no explanation (`find`, `lookup`, `normalize`). Until btr-apps/btrc#434 lands this works for reference types only; a value result with no answer needs an explicit form for now.
   - Return an `enum class` when callers branch on expected domain outcomes (`Ready(string path)`, `Locked`, `Missing`).
   - Use `throw` for operational or unexpected failures, catching only at recovery boundaries or at `main`. Do not use `Result<T, E>` (`Library.Result` is gone), and never call `exit(1)` or `abort()` inside library code because `exit(1)` bypasses destructors and `finally` blocks. `Console.fatal` no longer exists: `throw` the message.
   - Read the stdlib's own result objects by their accessors. The file system's exact-handle calls return `...Open` and `...Result` values (`FileHandleOpen`, `FileSnapshotResult`, `DurableReplaceResult`) with `ok()`, `isFailed()` and `error()`. A private read (`PrivateFileRead`) has no `ok()`: it has one predicate per state, `isRead()`, `isMissing()` and `isFailed()`, so a failure is told apart from a file that is not there yet.
