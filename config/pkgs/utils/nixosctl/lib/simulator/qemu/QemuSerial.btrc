@@ -1,146 +1,191 @@
-import Library.System.FileSystem;
-import Library.System.Process;
-import ../../core/NixosLog.btrc;
-import ../Spec.btrc;
+//! Manages QEMU serial FIFO pipes, background log draining, ISO serial kernel extraction, and console input.
 
-class QemuSerial {
-    public VmTestSpec spec;
-    public UnixShell shell;
-    public int typedAt;  // where the serial log ended when something was last typed on the console
+import Library.Core.Time.Clock;
+import Library.System.{Directory, File, Path, ShellWords};
+import NixosCtlLab.spec.{VmFiles, VmTestSpec};
+import NixosCtlLib.core.NixosLog;
+import NixosSupport.Shell;
 
-    public QemuSerial(VmTestSpec spec) {
-        self.spec = spec;
-        self.shell = UnixShell();
-        self.typedAt = 0;
-    }
+/// Controls a VM's serial console pipes and log inspection.
+public class QemuSerial {
+	public VmTestSpec spec;
+	public i64 typedAt = 0; // where the serial log ended when something was last typed on the console
 
-    public string serialBasePath() { return PathTools.join(self.spec.workDir, "serial"); }
-    public string serialInPath() { return self.serialBasePath() + ".in"; }
-    public string serialOutPath() { return self.serialBasePath() + ".out"; }
-    public string serialLogPath() { return self.serialBasePath() + ".log"; }
-    public string serialReaderPidPath() { return PathTools.join(self.spec.workDir, "serial-reader.pid"); }
-    public string bootDir() { return PathTools.join(self.spec.workDir, "boot"); }
-    public string bootKernelFile() { return PathTools.join(self.bootDir(), "kernel.path"); }
-    public string bootInitrdFile() { return PathTools.join(self.bootDir(), "initrd.path"); }
-    public string bootAppendFile() { return PathTools.join(self.bootDir(), "append.txt"); }
+	public QemuSerial(VmTestSpec spec) {
+		self.spec = spec;
+	}
 
-    public string stripLeadingSlash(string path) {
-        if (path.startsWith("/")) {
-            return path.substring(1, path.length - 1);
-        }
-        return path;
-    }
+	public string serialBasePath() {
+		return Path.join(self.spec.workDir, "serial");
+	}
 
-    public string valueAfterLinePrefix(string text, string prefix, int start) {
-        var pos = Strings.find(text, prefix, start);
-        if (pos < 0) { return ""; }
-        pos = pos + prefix.length;
-        var end = pos;
-        while (text[end] != '\0' && text[end] != '\n') {
-            end++;
-        }
-        return text.substring(pos, end - pos).trim();
-    }
+	public string serialInPath() {
+		return self.serialBasePath() + ".in";
+	}
 
-    public void extractBootSerial() {
-        if (self.spec.arch != "x86_64") { return; }
-        if (FileSystem.exists(self.bootAppendFile())) { return; }
-        FileSystem.mkdirp(self.bootDir());
+	public string serialOutPath() {
+		return self.serialBasePath() + ".out";
+	}
 
-        var configExtract = f"bsdtar -xf {ShellWords.quote(self.spec.iso)} -C {ShellWords.quote(self.bootDir())} isolinux/isolinux.cfg";
-        var configResult = self.shell.run(configExtract, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!configResult.ok()) { NixosLog.fatal("Failed to extract isolinux.cfg from ISO"); }
+	public string serialLogPath() {
+		return self.serialBasePath() + ".log";
+	}
 
-        var configPath = PathTools.join(PathTools.join(self.bootDir(), "isolinux"), "isolinux.cfg");
-        var configText = Path.readAll(configPath);
-        var label = Strings.find(configText, "LABEL boot-serial", 0);
-        if (label < 0) { NixosLog.fatal("Could not find boot-serial entry in installer ISO"); }
+	public string serialReaderPidPath() {
+		return Path.join(self.spec.workDir, "serial-reader.pid");
+	}
 
-        var kernelIso = self.valueAfterLinePrefix(configText, "LINUX ", label);
-        var append = self.valueAfterLinePrefix(configText, "APPEND ", label);
-        var initrdIso = self.valueAfterLinePrefix(configText, "INITRD ", label);
-        if (kernelIso.isEmpty() || initrdIso.isEmpty() || append.isEmpty()) {
-            NixosLog.fatal("Incomplete boot-serial entry in installer ISO");
-        }
+	public string bootDir() {
+		return Path.join(self.spec.workDir, "boot");
+	}
 
-        var kernelRel = self.stripLeadingSlash(kernelIso);
-        var initrdRel = self.stripLeadingSlash(initrdIso);
-        var bootExtract = f"bsdtar -xf {ShellWords.quote(self.spec.iso)} -C {ShellWords.quote(self.bootDir())} {ShellWords.quote(kernelRel)} {ShellWords.quote(initrdRel)}";
-        var bootResult = self.shell.run(bootExtract, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!bootResult.ok()) { NixosLog.fatal("Failed to extract serial boot kernel/initrd from ISO"); }
+	public string bootKernelFile() {
+		return Path.join(self.bootDir(), "kernel.path");
+	}
 
-        Path.writeAll(self.bootKernelFile(), PathTools.join(self.bootDir(), kernelRel));
-        Path.writeAll(self.bootInitrdFile(), PathTools.join(self.bootDir(), initrdRel));
-        Path.writeAll(self.bootAppendFile(), append);
-    }
+	public string bootInitrdFile() {
+		return Path.join(self.bootDir(), "initrd.path");
+	}
 
-    public void prepareSerialPipe() {
-        VmFiles.remove(self.serialInPath());
-        VmFiles.remove(self.serialOutPath());
-        var inputPipe = f"mkfifo {ShellWords.quote(self.serialInPath())}";
-        var inResult = self.shell.run(inputPipe, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!inResult.ok()) { NixosLog.fatal("Failed to create VM serial input pipe"); }
-        var outputPipe = f"mkfifo {ShellWords.quote(self.serialOutPath())}";
-        var outResult = self.shell.run(outputPipe, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!outResult.ok()) { NixosLog.fatal("Failed to create VM serial output pipe"); }
-    }
+	public string bootAppendFile() {
+		return Path.join(self.bootDir(), "append.txt");
+	}
 
-    public void startSerialReader() {
-        VmFiles.remove(self.serialReaderPidPath());
-        VmFiles.remove(self.serialLogPath());
-        self.typedAt = 0;  // the log starts again
-        var outPath = ShellWords.quote(self.serialOutPath());
-        var logPath = ShellWords.quote(self.serialLogPath());
-        var pidPath = ShellWords.quote(self.serialReaderPidPath());
-        self.shell.run(f"(cat {outPath} >> {logPath}) & echo $! > {pidPath}", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-    }
+	public string stripLeadingSlash(string path) {
+		return path.startsWith("/") ? path.sliceFrom(1) : path;
+	}
 
-    public bool serialReaderRunning() {
-        if (!FileSystem.exists(self.serialReaderPidPath())) { return false; }
-        var pid = Path.readAll(self.serialReaderPidPath()).trim();
-        if (pid.isEmpty()) { return false; }
-        var command = f"pid={ShellWords.quote(pid)}; kill -0 \"$pid\" 2>/dev/null && ps -p \"$pid\" -o command= 2>/dev/null | grep -F {ShellWords.quote(self.serialOutPath())} >/dev/null";
-        return self.shell.run(command, logFailure=false).ok();
-    }
+	public string valueAfterLinePrefix(string text, string prefix, i64 start) {
+		i64 pos = text.indexOf(prefix, start);
+		if (pos < 0) {
+			return "";
+		}
+		pos += prefix.length;
+		i64 end = pos;
+		while (end < text.length && text.byteAt(end) != '\n') {
+			end += 1;
+		}
+		return text.slice(pos, end).trim();
+	}
 
-    public void ensureSerialReader() {
-        if (self.serialReaderRunning()) { return; }
-        self.startSerialReader();
-    }
+	public void extractBootSerial() {
+		if (self.spec.arch != "x86_64") {
+			return;
+		}
+		if (File.exists(self.bootAppendFile())) {
+			return;
+		}
+		Directory.createAll(self.bootDir());
 
-    public void stopSerialReader() {
-        if (!FileSystem.exists(self.serialReaderPidPath())) { return; }
-        var pidPath = ShellWords.quote(self.serialReaderPidPath());
-        var outPath = ShellWords.quote(self.serialOutPath());
-        self.shell.run(f"pid=$(cat {pidPath}); if kill -0 \"$pid\" 2>/dev/null && ps -p \"$pid\" -o command= 2>/dev/null | grep -F {outPath} >/dev/null; then kill \"$pid\" 2>/dev/null || true; fi", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        VmFiles.remove(self.serialReaderPidPath());
-    }
+		string configExtract = f"bsdtar -xf {ShellWords.quote(self.spec.iso)} -C {ShellWords.quote(self.bootDir())} isolinux/isolinux.cfg";
+		if (!Shell.run(configExtract, stream = true).isOk) {
+			NixosLog.fatal("Failed to extract isolinux.cfg from ISO");
+		}
 
-    public void serialSend(string command) {
-        var payload = f"{command}\n";
-        for (int attempt = 0; attempt < 60; attempt++) {
-            self.ensureSerialReader();
-            int before = self.serialLogSize();
-            var result = Process.run("sh", ["-c", "cat > \"$1\"", "sh", self.serialInPath()], stdinData=payload, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, timeoutMilliseconds=2000);
-            if (result.ok()) { self.typedAt = before; return; }
-            Timer.sleepMillis(2000);
-        }
-        NixosLog.fatal(f"Failed to send command to VM serial console: {self.serialInPath()}");
-    }
+		string configPath = Path.join(Path.join(self.bootDir(), "isolinux"), "isolinux.cfg");
+		string configText = File.readText(configPath);
+		i64 label = configText.indexOf("LABEL boot-serial");
+		if (label < 0) {
+			NixosLog.fatal("Could not find boot-serial entry in installer ISO");
+		}
 
-    public int serialLogSize() {
-        var size = self.shell.run(f"wc -c < {ShellWords.quote(self.serialLogPath())}", logFailure=false);
-        return size.ok() ? Strings.toInt(size.trimmed()) : 0;
-    }
+		string kernelIso = self.valueAfterLinePrefix(configText, "LINUX ", label);
+		string append = self.valueAfterLinePrefix(configText, "APPEND ", label);
+		string initrdIso = self.valueAfterLinePrefix(configText, "INITRD ", label);
+		if (kernelIso.isEmpty || initrdIso.isEmpty || append.isEmpty) {
+			NixosLog.fatal("Incomplete boot-serial entry in installer ISO");
+		}
 
-    public bool serialLogShows(string text, int offset) {
-        var command = f"tail -c +{offset + 1} {ShellWords.quote(self.serialLogPath())} | grep -a -F -q {ShellWords.quote(text)}";
-        return self.shell.run(command, logFailure=false).ok();
-    }
+		string kernelRel = self.stripLeadingSlash(kernelIso);
+		string initrdRel = self.stripLeadingSlash(initrdIso);
+		string bootExtract = f"bsdtar -xf {ShellWords.quote(self.spec.iso)} -C {ShellWords.quote(self.bootDir())} {ShellWords.quote(kernelRel)} {ShellWords.quote(initrdRel)}";
+		if (!Shell.run(bootExtract, stream = true).isOk) {
+			NixosLog.fatal("Failed to extract serial boot kernel/initrd from ISO");
+		}
 
-    // Whether the guest has printed `text` since something was last typed on its console: a prompt that
-    // is there again after an answer, not the one the answer was given to.
-    public bool shownSinceTyped(string text) {
-        return self.serialLogShows(text, self.typedAt);
-    }
+		File.writeText(self.bootKernelFile(), Path.join(self.bootDir(), kernelRel));
+		File.writeText(self.bootInitrdFile(), Path.join(self.bootDir(), initrdRel));
+		File.writeText(self.bootAppendFile(), append);
+	}
+
+	public void prepareSerialPipe() {
+		VmFiles.remove(self.serialInPath());
+		VmFiles.remove(self.serialOutPath());
+		if (!Shell.run(f"mkfifo {ShellWords.quote(self.serialInPath())}", stream = true).isOk) {
+			NixosLog.fatal("Failed to create VM serial input pipe");
+		}
+		if (!Shell.run(f"mkfifo {ShellWords.quote(self.serialOutPath())}", stream = true).isOk) {
+			NixosLog.fatal("Failed to create VM serial output pipe");
+		}
+	}
+
+	public void startSerialReader() {
+		VmFiles.remove(self.serialReaderPidPath());
+		VmFiles.remove(self.serialLogPath());
+		self.typedAt = 0; // the log starts again
+		string outPath = ShellWords.quote(self.serialOutPath());
+		string logPath = ShellWords.quote(self.serialLogPath());
+		string pidPath = ShellWords.quote(self.serialReaderPidPath());
+		Shell.run(f"(cat {outPath} >> {logPath}) & echo $! > {pidPath}", stream = true);
+	}
+
+	public bool serialReaderRunning() {
+		if (!File.exists(self.serialReaderPidPath())) {
+			return false;
+		}
+		string pid = File.readText(self.serialReaderPidPath()).trim();
+		if (pid.isEmpty) {
+			return false;
+		}
+		string command = f"pid={ShellWords.quote(pid)}; kill -0 \"$pid\" 2>/dev/null && ps -p \"$pid\" -o command= 2>/dev/null | grep -F {ShellWords.quote(self.serialOutPath())} >/dev/null";
+		return Shell.run(command).isOk;
+	}
+
+	public void ensureSerialReader() {
+		if (self.serialReaderRunning()) {
+			return;
+		}
+		self.startSerialReader();
+	}
+
+	public void stopSerialReader() {
+		if (!File.exists(self.serialReaderPidPath())) {
+			return;
+		}
+		string pidPath = ShellWords.quote(self.serialReaderPidPath());
+		string outPath = ShellWords.quote(self.serialOutPath());
+		Shell.run(f"pid=$(cat {pidPath}); if kill -0 \"$pid\" 2>/dev/null && ps -p \"$pid\" -o command= 2>/dev/null | grep -F {outPath} >/dev/null; then kill \"$pid\" 2>/dev/null || true; fi", stream = true);
+		VmFiles.remove(self.serialReaderPidPath());
+	}
+
+	public void serialSend(string command) {
+		MemoryRange<u8> payload = f"{command}\n".toBytes();
+		for (i64 attempt = 0; attempt < 60; attempt += 1) {
+			self.ensureSerialReader();
+			i64 before = self.serialLogSize();
+			ShellResult result = Shell.runProgram("sh", ["-c", "cat > \"$1\"", "sh", self.serialInPath()], stdinData = payload, timeoutMs = 2000, stream = true);
+			if (result.isOk) {
+				self.typedAt = before;
+				return;
+			}
+			Clock.sleepMillis(2000);
+		}
+		NixosLog.fatal(f"Failed to send command to VM serial console: {self.serialInPath()}");
+	}
+
+	public i64 serialLogSize() {
+		ShellResult size = Shell.run(f"wc -c < {ShellWords.quote(self.serialLogPath())}");
+		return size.isOk ? (size.trimmed().parseI64() || 0) : 0;
+	}
+
+	public bool serialLogShows(string text, i64 offset) {
+		string command = f"tail -c +{offset + 1} {ShellWords.quote(self.serialLogPath())} | grep -a -F -q {ShellWords.quote(text)}";
+		return Shell.run(command).isOk;
+	}
+
+	// Whether the guest has printed `text` since something was last typed on its console: a prompt that
+	// is there again after an answer, not the one the answer was given to.
+	public bool shownSinceTyped(string text) {
+		return self.serialLogShows(text, self.typedAt);
+	}
 }

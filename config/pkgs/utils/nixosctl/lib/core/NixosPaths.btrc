@@ -1,86 +1,112 @@
-import Library.System.FileSystem;
-import Library.System.Platform;
+//! Configuration tree path resolution and local JSON state persistence (`config.json`).
 
-class NixosPaths {
-    public string root;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{Directory, Env, File, Path};
 
-    public NixosPaths(string root = "/etc/nixos") {
-        self.root = root;
-    }
+/// Paths inside a NixOS configuration repository checkout.
+public class NixosPaths {
+	public string root;
 
-    class string rootFromEnv() {
-        return Environment.get("NIXOS_CONFIG_ROOT", "/etc/nixos");
-    }
+	public NixosPaths(string root = "/etc/nixos") {
+		self.root = root;
+	}
 
-    class string hardwareConfigPathFromEnv() {
-        return Environment.get("NIXOS_CONFIG", "");
-    }
+	public static string rootFromEnv() {
+		return Env.get("NIXOS_CONFIG_ROOT") || "/etc/nixos";
+	}
 
-    class string trayIconPathFromEnv() {
-        return Environment.get("NIXOSCTL_TRAY_ICON", Environment.get("NIXOS_TRAY_ICON", ""));
-    }
+	public static string hardwareConfigPathFromEnv() {
+		return Env.get("NIXOS_CONFIG") || "";
+	}
 
-    class string join(string root, string path) {
-        if (root.isEmpty()) { return path; }
-        if (path == "/") { return root; }
-        if (path.startsWith("/")) { return f"{root}{path}"; }
-        return PathTools.join(root, path);
-    }
+	public static string trayIconPathFromEnv() {
+		return Env.get("NIXOSCTL_TRAY_ICON") || Env.get("NIXOS_TRAY_ICON") || "";
+	}
 
-    public string configPath() {
-        return PathTools.join(self.root, "config.json");
-    }
+	public static string join(string root, string path) {
+		if (root.isEmpty) {
+			return path;
+		}
+		if (path == "/") {
+			return root;
+		}
+		if (path.startsWith("/")) {
+			return f"{root}{path}";
+		}
+		return Path.join(root, path);
+	}
 
-    public string flakePath() {
-        return PathTools.join(self.root, "flake.nix");
-    }
+	public string configPath() {
+		return Path.join(self.root, "config.json");
+	}
 
-    public string settingsPath() {
-        return PathTools.join(self.root, "config/settings.nix");
-    }
+	public string flakePath() {
+		return Path.join(self.root, "flake.nix");
+	}
 
-    public string hostsPath() {
-        return PathTools.join(self.root, "config/hosts");
-    }
+	public string settingsPath() {
+		return Path.join(self.root, "config/settings.nix");
+	}
 
-    public string secretsPathFallback() {
-        return PathTools.join(self.root, "secrets");
-    }
+	public string hostsPath() {
+		return Path.join(self.root, "config/hosts");
+	}
+
+	public string secretsPathFallback() {
+		return Path.join(self.root, "secrets");
+	}
 }
 
-class LocalConfigFile {
-    public string path;
+/// Reads and atomically updates the machine-local JSON configuration (`config.json`).
+public class LocalConfigFile {
+	public string path;
 
-    public LocalConfigFile(string path) {
-        self.path = path;
-    }
+	public LocalConfigFile(string path) {
+		self.path = path;
+	}
 
-    public bool exists() {
-        return FileSystem.exists(self.path);
-    }
+	public bool exists() {
+		return File.exists(self.path);
+	}
 
-    public JSONValue read() {
-        if (!self.exists()) {
-            return JSONValue.makeObject();
-        }
-        return Path.readJSON(self.path);
-    }
+	public Map<string, JSONValue> readObject() {
+		if (!self.exists()) {
+			return {};
+		}
+		JSONNode parsed = JSON.read(File.readText(self.path));
+		if (parsed.kind != JSONTapeKind.Object) {
+			return {};
+		}
+		Map<string, JSONValue> fields = {};
+		for entry in parsed.fields {
+			fields[entry.key] = entry.value.value;
+		}
+		return fields;
+	}
 
-    public void overwrite(JSONValue data) {
-        var dir = PathTools.dirname(self.path);
-        FileSystem.mkdirp(dir);
-        Path.writeAll(self.path, data.document());
-    }
+	public void overwrite(Map<string, JSONValue> fields) {
+		string dir = Path.parent(self.path);
+		if (!dir.isEmpty) {
+			Directory.createAll(dir);
+		}
+		File.atomicWriteText(self.path, JSON.stringify(JSONValue.Object(fields), sortKeys = true, indent = 2) + "\n");
+	}
 
-    public string getString(string key, string fallback) {
-        var data = self.read();
-        if (!data.has(key)) { return Strings.copy(fallback); }
-        return Strings.copy(data.get(key).asString());
-    }
+	public string getString(string key, string fallback) {
+		if (!self.exists()) {
+			return fallback;
+		}
+		JSONNode parsed = JSON.read(File.readText(self.path));
+		if (parsed.kind != JSONTapeKind.Object) {
+			return fallback;
+		}
+		JSONNode field = parsed[key];
+		return field.kind == JSONTapeKind.Text ? field.text : fallback;
+	}
 
-    public void setString(string key, string value) {
-        var data = self.read();
-        data.set(key, JSONValue.makeString(value));
-        self.overwrite(data);
-    }
+	public void setString(string key, string value) {
+		Map<string, JSONValue> fields = self.readObject();
+		fields[key] = JSONValue.Text(value);
+		self.overwrite(fields);
+	}
 }

@@ -1,33 +1,30 @@
 { pkgs, config, lib, inputs, ... }:
 let
-  inherit (inputs.btrc.packages.${pkgs.stdenv.hostPlatform.system}) btrcpy;
   nixosctlBin = import ../package.nix {
-    inherit pkgs lib inputs btrcpy;
+    inherit pkgs lib inputs;
     inherit (config.settings.apps.utils.nixosctl) configPath;
   };
-  nixosctlTrayBin = pkgs.stdenv.mkDerivation {
+  nixosctlTrayBin = (inputs.btrc.lib.buildPackage pkgs) {
     name = "nixosctl-tray";
     src = lib.fileset.toSource {
       root = ../../../../..;
-      fileset = lib.fileset.unions [ ./Main.btrc (import ../library.nix { inherit lib; }) ];
+      fileset = lib.fileset.unions [
+        ./btrc.toml
+        ./Main.btrc
+        ./StatusNotifier.btrc
+        (import ../library.nix { inherit lib; })
+        ../../../../lib/support
+      ];
     };
-    nativeBuildInputs = [ btrcpy pkgs.makeWrapper ];
-    dontConfigure = true;
-    buildPhase = ''
-      export BTRC_CACHE_DIR="$TMPDIR/btrc-cache"
-      export BTRC_STATE_DIR="$TMPDIR/btrc-state"
-      export BTRC_PKG_CACHE="$TMPDIR/btrc-pkgs"
-      btrcpy --strict-imports config/pkgs/utils/nixosctl/ui/Main.btrc -o nixosctl-tray.c
-      $CC -std=c11 -O2 nixosctl-tray.c -lm -lpthread -o nixosctl-tray
-    '';
-    installPhase = ''
-      mkdir -p $out/bin
-      cp nixosctl-tray $out/bin/nixosctl-tray
+    package = "config/pkgs/utils/nixosctl/ui";
+    binName = "nixosctl-tray";
+    buildInputs = [ pkgs.libxcrypt ];
+    postInstall = ''
       install -Dm644 ${pkgs.nixos-icons}/share/icons/hicolor/scalable/apps/nix-snowflake.svg \
         $out/share/icons/hicolor/scalable/apps/nixosctl-tray.svg
       install -Dm644 ${pkgs.nixos-icons}/share/icons/hicolor/256x256/apps/nix-snowflake.png \
         $out/share/icons/hicolor/256x256/apps/nixosctl-tray.png
-      wrapProgram $out/bin/nixosctl-tray \
+      wrapProgram "$out/bin/nixosctl-tray" \
         --set NIXOSCTL_TRAY_ICON "$out/share/icons/hicolor/256x256/apps/nixosctl-tray.png" \
         --prefix PATH : /run/wrappers/bin:${nixosctlBin}/bin:/run/current-system/sw/bin:${lib.makeBinPath (with pkgs; [
           kdePackages.konsole

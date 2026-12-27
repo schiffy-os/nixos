@@ -1,0 +1,7 @@
+[package]
+name = "NixosCtlCli"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosCtlLib = { path = "../../lib" }
+NixosSupport = { path = "../../../../../lib/support" }

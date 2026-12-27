@@ -1,0 +1,6 @@
+[package]
+name = "NixosCtlPasswordFile"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosCtlLib = { path = "../../lib" }

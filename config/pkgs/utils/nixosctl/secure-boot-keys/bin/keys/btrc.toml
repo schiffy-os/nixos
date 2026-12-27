@@ -1,0 +1,7 @@
+[package]
+name = "SecureBootKeysCli"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+SecureBootKeys = { path = "../.." }
+NixosSupport = { path = "../../../../../../lib/support" }

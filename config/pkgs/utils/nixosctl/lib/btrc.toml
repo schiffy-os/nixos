@@ -1,0 +1,121 @@
+[package]
+name = "NixosCtlLib"
+stdlib = ["Library.Core", "Library.Crypto", "Library.Net", "Library.System"]
+
+[dependencies]
+NixosSupport = { path = "../../../../lib/support" }
+
+[[native.libraries]]
+os = ["linux"]
+system = "crypt"
+modules = ["NixosCtlLib.RawPasswordHash"]
+
+[[native.libraries]]
+os = ["linux"]
+system = "util"
+modules = ["NixosCtlLib.RawPty"]
+
+[[native.bindings]]
+module = "NixosCtlLib.RawAccounts"
+os = ["macos", "linux"]
+header = ["accounts/native.h"]
+symbols = [
+	"userAccountFind",
+	"userAccountRelease",
+	"userAccountName",
+	"userAccountHome",
+	"userAccountIsCurrent",
+	"userAccountUid",
+	"userAccountGid",
+]
+
+[native.bindings.resources.UserAccountNative]
+types = ["UserAccountStorage"]
+release = "userAccountRelease"
+nullable = true
+
+[native.bindings.overrides]
+userAccountFind = { status = "none", result = "nullable_handle:UserAccountNative", parameters = { name = "text" } }
+userAccountName = { status = "none", result = "text" }
+userAccountHome = { status = "none", result = "text" }
+userAccountIsCurrent = { status = "none" }
+userAccountUid = { status = "none" }
+userAccountGid = { status = "none" }
+
+[[native.bindings]]
+module = "NixosCtlLib.RawPasswordHash"
+os = ["macos", "linux"]
+header = ["password-hash.h"]
+symbols = ["credentialHashMatches"]
+
+[native.bindings.overrides.credentialHashMatches]
+status = "none"
+parameters = { hash = "text", password = "text" }
+
+[[native.bindings]]
+module = "NixosCtlLib.RawCredentials"
+os = ["macos", "linux"]
+header = ["credentials.h"]
+symbols = [
+	"credentialRootDirectory",
+	"credentialOpenPrivateDir",
+	"credentialAcquireLock",
+	"credentialVerifySameDir",
+	"credentialReadRegularChild",
+	"credentialReplaceRegularChild",
+	"credentialRemoveRegularChild",
+	"credentialCloseFd",
+	"credentialPublicMarkerValid",
+	"credentialPublicMarkerCreate",
+	"accountHashSupported",
+	"accountHashRead",
+	"accountHashRelease",
+	"accountHashValue",
+]
+
+[native.bindings.resources.AccountHashNative]
+types = ["AccountHashStorage"]
+release = "accountHashRelease"
+nullable = true
+
+[native.bindings.overrides]
+credentialRootDirectory = { status = "none", parameters = { path = "text" } }
+credentialOpenPrivateDir = { status = "none", parameters = { path = "text" } }
+credentialAcquireLock = { status = "none", parameters = { lockName = "text" } }
+credentialVerifySameDir = { status = "none", parameters = { path = "text" } }
+credentialReadRegularChild = { status = "none", parameters = { name = "text", out = "buffer:limit" } }
+credentialReplaceRegularChild = { status = "none", parameters = { name = "text", data = "buffer:length" } }
+credentialRemoveRegularChild = { status = "none", parameters = { name = "text" } }
+credentialCloseFd = { status = "none" }
+credentialPublicMarkerValid = { status = "none", parameters = { path = "text" } }
+credentialPublicMarkerCreate = { status = "none", parameters = { path = "text" } }
+accountHashSupported = { status = "none" }
+accountHashRead = { status = "none", result = "nullable_handle:AccountHashNative", parameters = { user = "text" } }
+accountHashValue = { status = "none", result = "text" }
+
+[[native.bindings]]
+module = "NixosCtlLib.RawPty"
+os = ["macos", "linux"]
+header = ["pty.h"]
+symbols = [
+	"ptyStart",
+	"ptyRelease",
+	"ptyRead",
+	"ptyWrite",
+	"ptyEchoDisabled",
+	"ptyWaitExit",
+	"ptyClose",
+]
+
+[native.bindings.resources.PtyNative]
+types = ["PtyProcessStorage"]
+release = "ptyRelease"
+nullable = true
+
+[native.bindings.overrides]
+ptyStart = { status = "none", result = "nullable_handle:PtyNative", parameters = { program = "text", argv = "str_array", envp = "str_array" } }
+ptyRead = { status = "none", parameters = { out = "buffer:capacity" } }
+ptyWrite = { status = "none", parameters = { data = "buffer:length" } }
+ptyEchoDisabled = { status = "none" }
+ptyWaitExit = { status = "none" }
+ptyClose = { status = "none" }

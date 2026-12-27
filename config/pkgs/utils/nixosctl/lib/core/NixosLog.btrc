@@ -1,20 +1,34 @@
-import Library.System.Terminal.Console;
+//! Styled console logging and fatal error helpers for `nixosctl`.
 
-class NixosLog {
-    class string gray() { return "\033[90m"; }
-    class string orange() { return "\033[38;5;208m"; }
-    class string red() { return "\033[31m"; }
-    class string reset() { return "\033[0m"; }
+import Library.System.Terminal;
 
-    class void info(string message) {
-        Console.error(f"{NixosLog.gray()}LOG: {message}{NixosLog.reset()}");
-    }
+/// Logs informational, error, and fatal messages for `nixosctl`.
+public class NixosLog {
+	public static string gray() {
+		return f"{Terminal.esc()}[90m";
+	}
 
-    class void error(string message) {
-        Console.error(f"{NixosLog.orange()}ERROR: {message}{NixosLog.reset()}");
-    }
+	public static string orange() {
+		return f"{Terminal.esc()}[38;5;208m";
+	}
 
-    class void fatal(string message) {
-        throw message;
-    }
+	public static string red() {
+		return f"{Terminal.esc()}[31m";
+	}
+
+	public static string reset() {
+		return f"{Terminal.esc()}[0m";
+	}
+
+	public static void info(string message) {
+		Console.printError(f"{NixosLog.gray()}LOG: {message}{NixosLog.reset()}");
+	}
+
+	public static void error(string message) {
+		Console.printError(f"{NixosLog.orange()}ERROR: {message}{NixosLog.reset()}");
+	}
+
+	public static void fatal(string message) {
+		throw Error(message);
+	}
 }

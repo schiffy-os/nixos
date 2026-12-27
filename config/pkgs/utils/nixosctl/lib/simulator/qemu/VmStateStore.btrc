@@ -1,228 +1,271 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import Library.System.Process;
-import ../../core/NixosLog.btrc;
-import ../Spec.btrc;
-import ./QemuFirmware.btrc;
+//! Persists and inherits VM state hashes, QCOW2 backing deltas, SSH keys, NVRAM, and TPM state.
 
-class VmStateStore {
-    public VmTestSpec spec;
-    public UnixShell shell;
-    public QemuFirmware firmware;
-    public string runningPid;
+import Library.Core.Data.{JSON, JSONNode};
+import Library.System.{Directory, File, Path, ShellWords};
+import NixosCtlLab.qemu.QemuFirmware;
+import NixosCtlLab.spec.{VmFiles, VmTestSpec};
+import NixosCtlLib.core.NixosLog;
+import NixosSupport.Shell;
 
-    public VmStateStore(VmTestSpec spec, QemuFirmware firmware) {
-        self.spec = spec;
-        self.shell = UnixShell();
-        self.firmware = firmware;
-        self.runningPid = "";
-    }
+/// Manages recorded E2E VM state directories and QCOW2 backing-file inheritance.
+public class VmStateStore {
+	public VmTestSpec spec;
+	public QemuFirmware firmware;
+	public string runningPid = "";
 
-    public string diskPath() { return PathTools.join(self.spec.workDir, "disk.qcow2"); }
-    public string pidPath() { return self.spec.vmPidPath(); }
-    public string legacyPidPath() { return self.spec.legacyVmPidPath(); }
-    public string qemuExitPath() { return self.spec.vmExitPath(); }
-    public string sshKeyPath() { return PathTools.join(self.spec.workDir, "id_ed25519"); }
-    public string sshPubKeyPath() { return self.sshKeyPath() + ".pub"; }
-    public string parentStateDir() { return PathTools.join(self.spec.stateRoot, self.spec.parentState); }
-    public string parentWorkDirFile() { return PathTools.join(self.parentStateDir(), "workDir"); }
-    public string parentMetadataPath() { return PathTools.join(self.parentStateDir(), "metadata.json"); }
-    public string backingDiskFile() { return PathTools.join(self.spec.workDir, "backing-disk"); }
+	public VmStateStore(VmTestSpec spec, QemuFirmware firmware) {
+		self.spec = spec;
+		self.firmware = firmware;
+	}
 
-    public void rememberPid(string pid) {
-        self.runningPid = pid.trim();
-    }
+	public string diskPath() {
+		return Path.join(self.spec.workDir, "disk.qcow2");
+	}
 
-    public void clearPid() {
-        self.runningPid = "";
-    }
+	public string pidPath() {
+		return self.spec.vmPidPath();
+	}
 
-    public string currentPid() {
-        if (!self.runningPid.isEmpty()) { return self.runningPid; }
-        if (FileSystem.exists(self.pidPath())) { return Path.readAll(self.pidPath()).trim(); }
-        if (FileSystem.exists(self.legacyPidPath())) { return Path.readAll(self.legacyPidPath()).trim(); }
-        return "";
-    }
+	public string legacyPidPath() {
+		return self.spec.legacyVmPidPath();
+	}
 
-    public void ensureWorkDir() {
-        var isoDir = PathTools.dirname(self.spec.iso);
-        if (FileSystem.mkdirp(self.spec.workDir) != 0 || !FileSystem.isDir(self.spec.workDir)) {
-            NixosLog.fatal(f"Failed to create VM work directory: {self.spec.workDir}");
-        }
-        if (FileSystem.mkdirp(isoDir) != 0 || !FileSystem.isDir(isoDir)) {
-            NixosLog.fatal(f"Failed to create VM ISO directory: {isoDir}");
-        }
-    }
+	public string qemuExitPath() {
+		return self.spec.vmExitPath();
+	}
 
-    public string absolutePath(string path) {
-        var script = f"cd {ShellWords.quote(PathTools.dirname(path))} && printf '%s/%s' \"$PWD\" {ShellWords.quote(PathTools.basename(path))}";
-        var command = f"sh -c {ShellWords.quote(script)}";
-        var result = self.shell.run(command);
-        if (!result.ok()) { NixosLog.fatal("Failed to resolve path " + path); }
-        return result.trimmed();
-    }
+	public string sshKeyPath() {
+		return Path.join(self.spec.workDir, "id_ed25519");
+	}
 
-    public void cleanStateRecord() {
-        VmFiles.remove(self.spec.stateDir());
-    }
+	public string sshPubKeyPath() {
+		return self.sshKeyPath() + ".pub";
+	}
 
-    public void requireParentState() {
-        if (self.spec.parentState == "root" || self.spec.parentState.isEmpty()) { return; }
-        if (!FileSystem.exists(self.spec.parentHashFile())) {
-            NixosLog.fatal(f"Missing parent state {self.spec.parentState}; run its test first");
-        }
-    }
+	public string parentStateDir() {
+		return Path.join(self.spec.stateRoot, self.spec.parentState);
+	}
 
-    public void copyIfExists(string source, string target, int mode = 0o644) {
-        if (!FileSystem.exists(source)) { return; }
-        if (!FileSystem.copyFile(source, target, mode)) { NixosLog.fatal(f"Failed to copy state artifact {source}"); }
-    }
+	public string parentWorkDirFile() {
+		return Path.join(self.parentStateDir(), "workDir");
+	}
 
-    public void copyTreeIfExists(string source, string target) {
-        if (!FileSystem.exists(source)) { return; }
-        VmFiles.remove(target);
-        var command = f"cp -R {ShellWords.quote(source)} {ShellWords.quote(target)}";
-        var result = self.shell.run(command, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) { NixosLog.fatal(f"Failed to copy state tree {source}"); }
-    }
+	public string parentMetadataPath() {
+		return Path.join(self.parentStateDir(), "metadata.json");
+	}
 
-    public void inheritParentFirmwareArgs() {
-        if (!FileSystem.exists(self.parentMetadataPath())) { return; }
-        var metadata = Path.readJSON(self.parentMetadataPath());
-        if ((metadata.has("uefi") ? metadata.get("uefi").asString() : "false") == "true" && !self.spec.args.has("uefi") && !self.spec.args.has("uefiDisk")) {
-            self.spec.setArg("uefiDisk", "true");
-        }
-        if ((metadata.has("secureBoot") ? metadata.get("secureBoot").asString() : "false") == "true" && !self.spec.args.has("secureBoot")) {
-            self.spec.setArg("secureBoot", "true");
-        }
-        if ((metadata.has("tpm2") ? metadata.get("tpm2").asString() : "false") == "true" && !self.spec.args.has("tpm2")) {
-            self.spec.setArg("tpm2", "true");
-        }
-    }
+	public string backingDiskFile() {
+		return Path.join(self.spec.workDir, "backing-disk");
+	}
 
-    public void inheritState() {
-        self.requireParentState();
-        if (self.spec.parentState == "root" || self.spec.parentState.isEmpty()) { return; }
-        if (!FileSystem.exists(self.parentWorkDirFile())) {
-            NixosLog.fatal(f"Parent state {self.spec.parentState} has no workDir record");
-        }
-        self.inheritParentFirmwareArgs();
-        var parentWorkDir = Path.readAll(self.parentWorkDirFile()).trim();
-        self.ensureWorkDir();
-        var parentDisk = PathTools.join(parentWorkDir, "disk.qcow2");
-        if (!FileSystem.exists(self.diskPath()) && FileSystem.exists(parentDisk)) {
-            var backing = self.absolutePath(parentDisk);
-            var command = f"qemu-img create -f qcow2 -F qcow2 -b {ShellWords.quote(backing)} {ShellWords.quote(self.diskPath())}";
-            var result = self.shell.run(command, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-            if (!result.ok()) { NixosLog.fatal("Failed to create qcow2 state delta for " + self.spec.state); }
-            Path.writeAll(self.backingDiskFile(), backing + "\n");
-        }
-        self.copyIfExists(PathTools.join(parentWorkDir, "id_ed25519"), self.sshKeyPath(), 0o600);  // ssh refuses a private key that others can read
-        self.copyIfExists(PathTools.join(parentWorkDir, "id_ed25519.pub"), self.sshPubKeyPath());
-        self.copyIfExists(PathTools.join(parentWorkDir, "edk2-vars.fd"), self.firmware.firmwareVarsPath(), 0o600);
-        self.copyTreeIfExists(PathTools.join(parentWorkDir, "tpm"), self.firmware.tpmDir());
-    }
+	public void rememberPid(string pid) {
+		self.runningPid = pid.trim();
+	}
 
-    public void recordState() {
-        var stateDir = self.spec.stateDir();
-        if (FileSystem.mkdirp(stateDir) != 0 || !FileSystem.isDir(stateDir)) {
-            NixosLog.fatal(f"Failed to create VM state directory {stateDir}");
-        }
-        Path.writeAll(self.spec.stateHashFile(), self.spec.stateHash + "\n");
-        if (!FileSystem.exists(self.spec.stateHashFile())) {
-            NixosLog.fatal(f"Failed to write VM state hash {self.spec.stateHashFile()}");
-        }
-        var workDirRecord = PathTools.join(stateDir, "workDir");
-        Path.writeAll(workDirRecord, self.spec.workDir + "\n");
-        if (!FileSystem.exists(workDirRecord)) {
-            NixosLog.fatal(f"Failed to write VM state workDir {workDirRecord}");
-        }
-        var metadata = JSONValue.makeObject();
-        metadata.set("state", JSONValue.makeString(self.spec.state));
-        metadata.set("parentState", JSONValue.makeString(self.spec.parentState));
-        metadata.set("parentHash", JSONValue.makeString(self.spec.parentHash));
-        metadata.set("hash", JSONValue.makeString(self.spec.stateHash));
-        metadata.set("hashShort", JSONValue.makeString(self.spec.stateHashShort));
-        metadata.set("workDir", JSONValue.makeString(self.spec.workDir));
-        metadata.set("iso", JSONValue.makeString(self.spec.iso));
-        metadata.set("isoUrl", JSONValue.makeString(self.spec.isoUrl));
-        metadata.set("disk", JSONValue.makeString(self.diskPath()));
-        metadata.set("uefi", JSONValue.makeString(self.firmware.uefiEnabled() ? "true" : "false"));
-        metadata.set("secureBoot", JSONValue.makeString(self.firmware.secureBootEnabled() ? "true" : "false"));
-        metadata.set("tpm2", JSONValue.makeString(self.firmware.tpm2Enabled() ? "true" : "false"));
-        if (FileSystem.exists(self.backingDiskFile())) {
-            metadata.set("delta", JSONValue.makeString("qcow2-backing"));
-            metadata.set("backingDisk", JSONValue.makeString(Path.readAll(self.backingDiskFile()).trim()));
-        } else {
-            metadata.set("delta", JSONValue.makeString("base"));
-        }
-        var metadataPath = PathTools.join(stateDir, "metadata.json");
-        Path.writeAll(metadataPath, metadata.document());
-        if (!FileSystem.exists(metadataPath)) {
-            NixosLog.fatal(f"Failed to write VM state metadata {metadataPath}");
-        }
-    }
+	public void clearPid() {
+		self.runningPid = "";
+	}
 
-    public bool isRunning() {
-        var pid = self.currentPid();
-        if (pid.isEmpty()) { return false; }
-        var result = self.shell.run("pid=" + ShellWords.quote(pid) + "; kill -0 \"$pid\" 2>/dev/null && ps -p \"$pid\" -o command= 2>/dev/null | grep -F " + ShellWords.quote(self.spec.vmProcessName()) + " >/dev/null", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        return result.ok();
-    }
+	public string currentPid() {
+		if (!self.runningPid.isEmpty) {
+			return self.runningPid;
+		}
+		if (File.exists(self.pidPath())) {
+			return File.readText(self.pidPath()).trim();
+		}
+		if (File.exists(self.legacyPidPath())) {
+			return File.readText(self.legacyPidPath()).trim();
+		}
+		return "";
+	}
 
-    public string runningDetail() {
-        var pid = self.currentPid();
-        var exitDetail = "";
-        if (FileSystem.exists(self.qemuExitPath())) {
-            exitDetail = "; " + Path.readAll(self.qemuExitPath()).trim();
-        }
-        if (pid.isEmpty()) { return "missing pidfile " + self.pidPath() + exitDetail; }
-        var result = self.shell.run("pid=" + ShellWords.quote(pid) + "; if kill -0 \"$pid\" 2>/dev/null; then printf 'pid=%s running ' \"$pid\"; ps -p \"$pid\" -o pid=,ppid=,pgid=,stat=,command= 2>/dev/null; else printf 'pid=%s not-running' \"$pid\"; fi", logFailure=false);
-        return result.trimmed() + exitDetail;
-    }
+	public void ensureWorkDir() {
+		string isoDir = Path.parent(self.spec.iso);
+		Directory.createAll(self.spec.workDir);
+		if (!isoDir.isEmpty) {
+			Directory.createAll(isoDir);
+		}
+	}
 
-    public Vector<string> words(string line) {
-        Vector<string> result = [];
-        for part in Strings.split(line.trim(), " ") {
-            var word = part.trim();
-            if (!word.isEmpty()) { result.push(word); }
-        }
-        return result;
-    }
+	public string absolutePath(string path) {
+		string dir = Path.parent(path);
+		if (dir.isEmpty) {
+			dir = ".";
+		}
+		return Path.join(File.realPath(dir), Path.fileName(path));
+	}
 
-    public bool hasSnapshot(string name) {
-        if (!FileSystem.exists(self.diskPath())) { return false; }
-        var result = self.shell.run(f"qemu-img snapshot -l {ShellWords.quote(self.diskPath())}", logFailure=false);
-        if (!result.ok()) {
-            NixosLog.fatal(f"Failed to list snapshots for {self.diskPath()}");
-        }
-        var lines = Strings.split(result.stdout(), "\n");
-        for line in lines {
-            var fields = self.words(line);
-            if (fields.length >= 2 && fields.get(1) == name) { return true; }
-        }
-        return false;
-    }
+	public void cleanStateRecord() {
+		VmFiles.remove(self.spec.stateDir());
+	}
 
-    public bool hasBackingDisk() {
-        return FileSystem.exists(self.backingDiskFile());
-    }
+	public void requireParentState() {
+		if (self.spec.parentState == "root" || self.spec.parentState.isEmpty) {
+			return;
+		}
+		if (!File.exists(self.spec.parentHashFile())) {
+			NixosLog.fatal(f"Missing parent state {self.spec.parentState}; run its test first");
+		}
+	}
 
-    public void printStatus() {
-        var recorded = "no";
-        if (FileSystem.exists(self.spec.stateHashFile())) {
-            var savedHash = Path.readAll(self.spec.stateHashFile()).trim();
-            recorded = savedHash == self.spec.stateHash ? "yes" : "stale";
-        }
-        Console.log("State:     " + self.spec.state);
-        Console.log("Hash:      " + self.spec.stateHash);
-        Console.log("Parent:    " + self.spec.parentState + " (" + self.spec.parentHash + ")");
-        Console.log("Work dir:  " + self.spec.workDir);
-        Console.log("Arch:      " + self.spec.arch);
-        Console.log("ISO:       " + (FileSystem.exists(self.spec.iso) ? "yes" : "no") + " " + self.spec.iso);
-        Console.log("Disk:      " + (FileSystem.exists(self.diskPath()) ? "yes" : "no") + " " + self.diskPath());
-        Console.log("SSH key:   " + (FileSystem.exists(self.sshKeyPath()) ? "yes" : "no") + " " + self.sshKeyPath());
-        Console.log("Running:   " + (self.isRunning() ? "yes" : "no"));
-        Console.log("Recorded:  " + recorded + " " + self.spec.stateDir());
-    }
+	public void copyIfExists(string source, string target, u32 mode = 0o644) {
+		if (!File.exists(source)) {
+			return;
+		}
+		try {
+			File.copy(source, target);
+			File.setPermissions(target, mode);
+		} catch (IError ignored) {
+			NixosLog.fatal(f"Failed to copy state artifact {source}");
+		}
+	}
+
+	public void copyTreeIfExists(string source, string target) {
+		if (!File.exists(source)) {
+			return;
+		}
+		VmFiles.remove(target);
+		if (!Shell.run(f"cp -R {ShellWords.quote(source)} {ShellWords.quote(target)}", stream = true).isOk) {
+			NixosLog.fatal(f"Failed to copy state tree {source}");
+		}
+	}
+
+	public void inheritParentFirmwareArgs() {
+		if (!File.exists(self.parentMetadataPath())) {
+			return;
+		}
+		JSONNode metadata = JSON.read(File.readText(self.parentMetadataPath()));
+		if (metadata["uefi"].textOr("false") == "true" && !self.spec.args.has("uefi") && !self.spec.args.has("uefiDisk")) {
+			self.spec.setArg("uefiDisk", "true");
+		}
+		if (metadata["secureBoot"].textOr("false") == "true" && !self.spec.args.has("secureBoot")) {
+			self.spec.setArg("secureBoot", "true");
+		}
+		if (metadata["tpm2"].textOr("false") == "true" && !self.spec.args.has("tpm2")) {
+			self.spec.setArg("tpm2", "true");
+		}
+	}
+
+	public void inheritState() {
+		self.requireParentState();
+		if (self.spec.parentState == "root" || self.spec.parentState.isEmpty) {
+			return;
+		}
+		if (!File.exists(self.parentWorkDirFile())) {
+			NixosLog.fatal(f"Parent state {self.spec.parentState} has no workDir record");
+		}
+		self.inheritParentFirmwareArgs();
+		string parentWorkDir = File.readText(self.parentWorkDirFile()).trim();
+		self.ensureWorkDir();
+		string parentDisk = Path.join(parentWorkDir, "disk.qcow2");
+		if (!File.exists(self.diskPath()) && File.exists(parentDisk)) {
+			string backing = self.absolutePath(parentDisk);
+			string command = f"qemu-img create -f qcow2 -F qcow2 -b {ShellWords.quote(backing)} {ShellWords.quote(self.diskPath())}";
+			if (!Shell.run(command, stream = true).isOk) {
+				NixosLog.fatal("Failed to create qcow2 state delta for " + self.spec.state);
+			}
+			File.writeText(self.backingDiskFile(), backing + "\n");
+		}
+		self.copyIfExists(Path.join(parentWorkDir, "id_ed25519"), self.sshKeyPath(), 0o600); // ssh refuses a private key that others can read
+		self.copyIfExists(Path.join(parentWorkDir, "id_ed25519.pub"), self.sshPubKeyPath());
+		self.copyIfExists(Path.join(parentWorkDir, "edk2-vars.fd"), self.firmware.firmwareVarsPath(), 0o600);
+		self.copyTreeIfExists(Path.join(parentWorkDir, "tpm"), self.firmware.tpmDir());
+	}
+
+	public void recordState() {
+		string stateDir = self.spec.stateDir();
+		Directory.createAll(stateDir);
+		File.writeText(self.spec.stateHashFile(), self.spec.stateHash + "\n");
+		string workDirRecord = Path.join(stateDir, "workDir");
+		File.writeText(workDirRecord, self.spec.workDir + "\n");
+		Map<string, JSONValue> metadata = {};
+		metadata["state"] = JSONValue.Text(self.spec.state);
+		metadata["parentState"] = JSONValue.Text(self.spec.parentState);
+		metadata["parentHash"] = JSONValue.Text(self.spec.parentHash);
+		metadata["hash"] = JSONValue.Text(self.spec.stateHash);
+		metadata["hashShort"] = JSONValue.Text(self.spec.stateHashShort);
+		metadata["workDir"] = JSONValue.Text(self.spec.workDir);
+		metadata["iso"] = JSONValue.Text(self.spec.iso);
+		metadata["isoUrl"] = JSONValue.Text(self.spec.isoUrl);
+		metadata["disk"] = JSONValue.Text(self.diskPath());
+		metadata["uefi"] = JSONValue.Text(self.firmware.uefiEnabled() ? "true" : "false");
+		metadata["secureBoot"] = JSONValue.Text(self.firmware.secureBootEnabled() ? "true" : "false");
+		metadata["tpm2"] = JSONValue.Text(self.firmware.tpm2Enabled() ? "true" : "false");
+		if (File.exists(self.backingDiskFile())) {
+			metadata["delta"] = JSONValue.Text("qcow2-backing");
+			metadata["backingDisk"] = JSONValue.Text(File.readText(self.backingDiskFile()).trim());
+		} else {
+			metadata["delta"] = JSONValue.Text("base");
+		}
+		string metadataPath = Path.join(stateDir, "metadata.json");
+		File.writeText(metadataPath, JSON.stringify(JSONValue.Object(metadata), sortKeys = true, indent = 2) + "\n");
+	}
+
+	public bool isRunning() {
+		string pid = self.currentPid();
+		if (pid.isEmpty) {
+			return false;
+		}
+		return Shell.run("pid=" + ShellWords.quote(pid) + "; kill -0 \"$pid\" 2>/dev/null && ps -p \"$pid\" -o command= 2>/dev/null | grep -F " + ShellWords.quote(self.spec.vmProcessName()) + " >/dev/null").isOk;
+	}
+
+	public string runningDetail() {
+		string pid = self.currentPid();
+		string exitDetail = File.exists(self.qemuExitPath()) ? "; " + File.readText(self.qemuExitPath()).trim() : "";
+		if (pid.isEmpty) {
+			return "missing pidfile " + self.pidPath() + exitDetail;
+		}
+		ShellResult result = Shell.run("pid=" + ShellWords.quote(pid) + "; if kill -0 \"$pid\" 2>/dev/null; then printf 'pid=%s running ' \"$pid\"; ps -p \"$pid\" -o pid=,ppid=,pgid=,stat=,command= 2>/dev/null; else printf 'pid=%s not-running' \"$pid\"; fi");
+		return result.trimmed() + exitDetail;
+	}
+
+	public Vector<string> words(string line) {
+		Vector<string> result = [];
+		for part in line.trim().split(" ") {
+			string word = part.trim();
+			if (!word.isEmpty) {
+				result.push(word);
+			}
+		}
+		return result;
+	}
+
+	public bool hasSnapshot(string name) {
+		if (!File.exists(self.diskPath())) {
+			return false;
+		}
+		ShellResult result = Shell.run(f"qemu-img snapshot -l {ShellWords.quote(self.diskPath())}");
+		if (!result.isOk) {
+			NixosLog.fatal(f"Failed to list snapshots for {self.diskPath()}");
+		}
+		for line in result.stdout.split("\n") {
+			Vector<string> fields = self.words(line);
+			if (fields.length >= 2 && fields[1] == name) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public bool hasBackingDisk() {
+		return File.exists(self.backingDiskFile());
+	}
+
+	public void printStatus() {
+		string recorded = "no";
+		if (File.exists(self.spec.stateHashFile())) {
+			string savedHash = File.readText(self.spec.stateHashFile()).trim();
+			recorded = savedHash == self.spec.stateHash ? "yes" : "stale";
+		}
+		Console.print("State:     " + self.spec.state);
+		Console.print("Hash:      " + self.spec.stateHash);
+		Console.print("Parent:    " + self.spec.parentState + " (" + self.spec.parentHash + ")");
+		Console.print("Work dir:  " + self.spec.workDir);
+		Console.print("Arch:      " + self.spec.arch);
+		Console.print("ISO:       " + (File.exists(self.spec.iso) ? "yes" : "no") + " " + self.spec.iso);
+		Console.print("Disk:      " + (File.exists(self.diskPath()) ? "yes" : "no") + " " + self.diskPath());
+		Console.print("SSH key:   " + (File.exists(self.sshKeyPath()) ? "yes" : "no") + " " + self.sshKeyPath());
+		Console.print("Running:   " + (self.isRunning() ? "yes" : "no"));
+		Console.print("Recorded:  " + recorded + " " + self.spec.stateDir());
+	}
 }

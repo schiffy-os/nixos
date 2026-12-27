@@ -11,17 +11,17 @@
 typedef struct UserAccountStorage {
     struct passwd entry;
     char *buffer;
-} *UserAccountRecord;
+} UserAccountStorage;
 
-static inline void userAccountRelease(UserAccountRecord account) {
+static inline void userAccountRelease(UserAccountStorage *account) {
     if (!account) return;
     free(account->buffer);
     free(account);
 }
 
-static inline UserAccountRecord userAccountFind(const char *name) {
+static inline UserAccountStorage *userAccountFind(const char *name) {
     if (!name || !*name) return NULL;
-    UserAccountRecord account = calloc(1, sizeof(*account));
+    UserAccountStorage *account = calloc(1, sizeof(*account));
     if (!account) return NULL;
     /* NSS records can exceed the usual passwd-file size. Retry ERANGE while
        bounding allocations from an unavailable or misconfigured provider. */
@@ -39,24 +39,24 @@ static inline UserAccountRecord userAccountFind(const char *name) {
     return NULL;
 }
 
-static inline const char *userAccountName(UserAccountRecord account) {
-    return account->entry.pw_name;
+static inline const char *userAccountName(UserAccountStorage *account) {
+    return account && account->entry.pw_name ? account->entry.pw_name : "";
 }
 
-static inline const char *userAccountHome(UserAccountRecord account) {
-    return account->entry.pw_dir;
+static inline const char *userAccountHome(UserAccountStorage *account) {
+    return account && account->entry.pw_dir ? account->entry.pw_dir : "";
 }
 
-static inline bool userAccountIsCurrent(UserAccountRecord account) {
-    return account->entry.pw_uid == geteuid();
+static inline bool userAccountIsCurrent(UserAccountStorage *account) {
+    return account != NULL && account->entry.pw_uid == geteuid();
 }
 
-static inline int userAccountUid(UserAccountRecord account) {
-    return (int)account->entry.pw_uid;
+static inline int userAccountUid(UserAccountStorage *account) {
+    return account ? (int)account->entry.pw_uid : -1;
 }
 
-static inline int userAccountGid(UserAccountRecord account) {
-    return (int)account->entry.pw_gid;
+static inline int userAccountGid(UserAccountStorage *account) {
+    return account ? (int)account->entry.pw_gid : -1;
 }
 
 #endif

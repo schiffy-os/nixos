@@ -1,301 +1,661 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import Library.System.Process;
-import nixosctl.lib.RootSecretFile;
-import nixosctl.lib.accounts.UserAccount;
-import ./State.btrc;
+//! Coordinates Gaming Mode sleep locking, Sunshine stream suspension, Plymouth prompts, and PAM unlock.
 
-// RootSecretFile delegates owner/mode/link checks and locking to the stdlib
-// PrivateDirectory and ExclusiveFileLease; only state decoding belongs here.
-class SleepStore {
-    private RootSecretFile file;
-    private int uid;
-    public SleepStore(int uid) {
-        self.uid = uid; self.file = RootSecretFile("/run/nixos-sleep-lock/state.json", "mutex");
-    }
-    public SleepState? load() {
-        var read = self.file.read(65536);
-        if (!read.isRead()) { return null; }
-        if (!read.bytes().isNulFreeUtf8()) { throw "Invalid sleep-lock state"; }
-        return SleepState.decode(JSONValue.parse(read.bytes().toString()), self.uid);
-    }
-    public void save(SleepState state) { var value = state.encode(); SleepState.validate(value, self.uid); self.file.write(Bytes.fromString(value.stringify())); }
-    public void remove() { self.file.remove(); }
-    public void close() { self.file.close(); }
-    public void __del__() { if (self.file != null) { self.file.close(); } }
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Core.Time.Clock;
+import Library.System.{File, Process};
+import NixosCtlLib.RootSecretFile;
+import NixosCtlLib.accounts.UserAccount;
+import NixosSleep.State;
+import NixosSupport.{BackgroundChild, ByteCheck, Shell};
+
+const i64 SLEEP_NANOS_PER_MS = 1000000;
+
+/// Locked root-owned JSON storage for `/run/nixos-sleep-lock/state.json`.
+public class SleepStore {
+	private RootSecretFile file;
+	private i64 uid;
+
+	public SleepStore(i64 uid) {
+		self.uid = uid;
+		self.file = RootSecretFile("/run/nixos-sleep-lock/state.json", "mutex");
+	}
+
+	~SleepStore() {
+		self.close();
+	}
+
+	public SleepState? load() {
+		SecretFileRead read = self.file.read(65536);
+		if (!read.isRead) {
+			return null;
+		}
+		if (!ByteCheck.isNulFreeUtf8(read.bytes)) {
+			throw Error("Invalid sleep-lock state");
+		}
+		return SleepState.decode(JSON.read(string.fromBytes(read.bytes)), self.uid);
+	}
+
+	public void save(SleepState state) {
+		JSONValue value = state.encode();
+		SleepState.validate(JSON.view(value), self.uid);
+		self.file.write(JSON.stringify(value).toBytes());
+	}
+
+	public void remove() {
+		self.file.remove();
+	}
+
+	@noThrow public void close() {
+		self.file.close();
+	}
 }
 
-class SleepController {
-    private JSONValue config;
-    public int uid;
-    private int gid;
-    private string user;
+/// Drives pre-sleep console locking, stream shutdown, Plymouth prompt, and PAM authentication.
+public class SleepController {
+	private JSONNode config;
+	public i64 uid = -1;
+	private i64 gid = -1;
+	private string user;
 
-    public SleepController(JSONValue config) {
-        self.config = config; self.user = config.get("user").asString();
-        self.uid = -1; self.accountUid();
-    }
+	public SleepController(JSONNode config) {
+		string user = config["user"].text;
+		UserAccount? account = UserAccount.find(user);
+		if (account == null) {
+			throw Error("The configured password account changed");
+		}
+		self.config = config;
+		self.user = user;
+		self.uid = account.uid;
+		self.gid = account.gid;
+	}
 
-    public int accountUid() {
-        var account = UserAccount.find(self.user);
-        if (account == null || (self.uid >= 0 && account.uid != self.uid)) {
-            throw "The configured password account changed";
-        }
-        self.uid = account.uid;
-        self.gid = account.gid;
-        return self.uid;
-    }
+	public i64 accountUid() {
+		UserAccount? account = UserAccount.find(self.user);
+		if (account == null || (self.uid >= 0 && account.uid != self.uid)) {
+			throw Error("The configured password account changed");
+		}
+		self.uid = account.uid;
+		self.gid = account.gid;
+		return self.uid;
+	}
 
-    class string epoch() {
-        // This kernel interface supplies a fresh UUID for each read. It is an
-        // attempt identity, never password material.
-        var epoch = Path.readAll("/proc/sys/kernel/random/uuid").trim().replace("-", "");
-        if (epoch.length != 32) { throw "Cannot create an authentication attempt"; }
-        return epoch;
-    }
+	public static string epoch() {
+		// This kernel interface supplies a fresh UUID for each read. It is an
+		// attempt identity, never password material.
+		string epoch = File.readText("/proc/sys/kernel/random/uuid").trim().replace("-", "");
+		if (epoch.length != 32) {
+			throw Error("Cannot create an authentication attempt");
+		}
+		return epoch;
+	}
 
-    public string executable(string name) { return self.config.get(name).asString(); }
-    public ExecResult command(string name, Vector<string> arguments = [], bool required = true, int timeout = 15000) {
-        var result = ChildProcess.run(self.executable(name), arguments, timeoutMilliseconds=timeout, stdout=COMMAND_OUTPUT_SUPPRESS, stderr=COMMAND_OUTPUT_STREAM);
-        if (required && !result.ok()) { throw f"Sleep-lock {name} operation failed"; }
-        return result;
-    }
+	public string executable(string name) {
+		return self.config[name].text;
+	}
 
-    public string userService(Vector<string> arguments) {
-        self.accountUid();
-        Vector<string> args = ["--reuid", f"{self.uid}", "--regid", f"{self.gid}", "--clear-groups", self.executable("env"), "-i", f"XDG_RUNTIME_DIR=/run/user/{self.uid}", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{self.uid}/bus", self.executable("systemctl"), "--user", "--no-ask-password"];
-        for argument in arguments { args.push(argument); }
-        var result = ChildProcess.run(self.executable("setpriv"), args, timeoutMilliseconds=10000);
-        if (!result.ok()) { throw "Cannot control the Sunshine user service"; }
-        return result.stdout().trim();
-    }
+	public ShellResult command(string name, Vector<string> arguments = [], bool required = true, i32 timeout = 15000) {
+		ShellResult result = Shell.runProgram(self.executable(name), arguments, timeoutMs = timeout);
+		if (!result.stderr.trim().isEmpty) {
+			Console.printError(result.stderr.trim());
+		}
+		if (required && !result.isOk) {
+			throw Error(f"Sleep-lock {name} operation failed");
+		}
+		return result;
+	}
 
-    class JSONValue properties(string text) {
-        var values = JSONValue.makeObject();
-        for line in Strings.split(text, "\n") {
-            int delimiter = line.indexOf("=");
-            if (delimiter > 0) { values.set(line.substring(0, delimiter), JSONValue.makeString(line.substring(delimiter + 1, line.length - delimiter - 1))); }
-        }
-        return values;
-    }
+	public string userService(Vector<string> arguments) {
+		self.accountUid();
+		Vector<string> args = [
+			"--reuid",
+			f"{self.uid}",
+			"--regid",
+			f"{self.gid}",
+			"--clear-groups",
+			self.executable("env"),
+			"-i",
+			f"XDG_RUNTIME_DIR=/run/user/{self.uid}",
+			f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{self.uid}/bus",
+			self.executable("systemctl"),
+			"--user",
+			"--no-ask-password",
+		];
+		for argument in arguments {
+			args.push(argument);
+		}
+		ShellResult result = Shell.runProgram(self.executable("setpriv"), args, timeoutMs = 10000);
+		if (!result.isOk) {
+			throw Error("Cannot control the Sunshine user service");
+		}
+		return result.trimmed();
+	}
 
-    public bool gamingSession() {
-        self.accountUid();
-        var listed = ChildProcess.run(self.executable("loginctl"), ["--no-ask-password", "list-sessions", "--json=short"], environment=["LANG=C.UTF-8"], timeoutMilliseconds=3000);
-        if (!listed.ok()) { throw "Cannot inspect login sessions"; }
-        var sessions = JSONValue.parse(listed.stdout());
-        if (!sessions.isArray()) { throw "Invalid login session inventory"; }
-        for entry in sessions.elements() {
-            if (entry.get("class").asString() != "user") { continue; }
-            var shown = ChildProcess.run(self.executable("loginctl"), ["--no-ask-password", "show-session", entry.get("session").asString(), "--property=User", "--property=Type", "--property=Desktop"], environment=["LANG=C.UTF-8"], timeoutMilliseconds=3000);
-            if (!shown.ok()) { throw "Cannot inspect login session"; }
-            var state = SleepController.properties(shown.stdout());
-            if (state.get("User").asString() == f"{self.uid}" && state.get("Type").asString() == "wayland" && Strings.split(state.get("Desktop").asString().toLower(), ":").contains("gamescope")) { return true; }
-        }
-        return false;
-    }
+	public static Map<string, string> properties(string text) {
+		Map<string, string> values = {};
+		for line in text.split("\n") {
+			i64 delimiter = line.indexOf("=");
+			if (delimiter > 0) {
+				values[line.slice(0, delimiter)] = line.sliceFrom(delimiter + 1);
+			}
+		}
+		return values;
+	}
 
-    public JSONValue streamState(string unit) {
-        var state = SleepController.properties(self.userService(["show", unit, "-p", "LoadState,ActiveState,MainPID"]));
-        if (state.get("LoadState").asString() == "not-found") { return JSONValue.makeNull(); }
-        var pid = state.get("MainPID").asString();
-        if (state.get("ActiveState").asString().isEmpty() || pid.isEmpty()) { throw "Cannot determine Sunshine service state"; }
-        for (int index = 0; index < pid.length; index++) { if (pid[index] < '0' || pid[index] > '9') { throw "Cannot determine Sunshine service state"; } }
-        return state;
-    }
+	public bool gamingSession() {
+		self.accountUid();
+		Map<string, string> env = {};
+		env["LANG"] = "C.UTF-8";
+		ShellResult listed = Shell.runProgram(self.executable("loginctl"), ["--no-ask-password", "list-sessions", "--json=short"], env = env, timeoutMs = 3000);
+		if (!listed.isOk) {
+			throw Error("Cannot inspect login sessions");
+		}
+		JSONNode sessions = JSON.read(listed.stdout);
+		if (sessions.kind != JSONTapeKind.Array) {
+			throw Error("Invalid login session inventory");
+		}
+		for entry in sessions.items {
+			if (entry["class"].textOr("") != "user") {
+				continue;
+			}
+			ShellResult shown = Shell.runProgram(
+				self.executable("loginctl"),
+				["--no-ask-password", "show-session", entry["session"].text, "--property=User", "--property=Type", "--property=Desktop"],
+				env = env,
+				timeoutMs = 3000,
+			);
+			if (!shown.isOk) {
+				throw Error("Cannot inspect login session");
+			}
+			Map<string, string> state = SleepController.properties(shown.stdout);
+			string userField = state["User"] || "";
+			string typeField = state["Type"] || "";
+			string desktopField = (state["Desktop"] || "").toLowerASCII();
+			if (userField == f"{self.uid}" && typeField == "wayland" && desktopField.split(":").contains("gamescope")) {
+				return true;
+			}
+		}
+		return false;
+	}
 
-    class bool streamStopped(JSONValue state) { return state.isNull() || (["inactive", "failed"].contains(state.get("ActiveState").asString()) && state.get("MainPID").asString() == "0"); }
-    class void marker() {
-        if (!RootSecretFile.publicMarkerValid("/run/nixos-gaming-locked")) { throw "Unsafe gaming lock marker"; }
-    }
+	public Map<string, string>? streamState(string unit) {
+		Map<string, string> state = SleepController.properties(self.userService(["show", unit, "-p", "LoadState,ActiveState,MainPID"]));
+		if ((state["LoadState"] || "") == "not-found") {
+			return null;
+		}
+		string active = state["ActiveState"] || "";
+		string pid = state["MainPID"] || "";
+		if (active.isEmpty || pid.isEmpty) {
+			throw Error("Cannot determine Sunshine service state");
+		}
+		for (i64 index = 0; index < pid.length; index += 1) {
+			u8 ch = pid.byteAt(index);
+			if (ch < '0' || ch > '9') {
+				throw Error("Cannot determine Sunshine service state");
+			}
+		}
+		return state;
+	}
 
-    public void verifyStreams() {
-        SleepController.marker();
-        for unit in SleepState.streamUnits() { if (!SleepController.streamStopped(self.streamState(unit))) { throw "A Sunshine service is still running while Gaming Mode is locked"; } }
-    }
+	public static bool streamStopped(Map<string, string>? state) {
+		if (state == null) {
+			return true;
+		}
+		string active = state["ActiveState"] || "";
+		string pid = state["MainPID"] || "";
+		return ["inactive", "failed"].contains(active) && pid == "0";
+	}
 
-    public void stopStreams(SleepState state, SleepStore store) {
-        int created = RootSecretFile.createPublicMarker("/run/nixos-gaming-locked");
-        if (created == -1) { throw "Cannot create gaming lock marker"; }
-        if (created != 0) { throw "Cannot secure gaming lock marker"; }
-        SleepController.marker();
-        var statuses = JSONValue.makeObject();
-        for unit in SleepState.streamUnits() { statuses.set(unit, self.streamState(unit)); }
-        if (!state.streamsCaptured) {
-            Vector<string> previous = [];
-            for unit in SleepState.streamUnits() {
-                var status = statuses.get(unit);
-                if (!status.isNull() && !["inactive", "failed"].contains(status.get("ActiveState").asString())) { previous.push(unit); }
-            }
-            state.sunshine = previous; state.streamsCaptured = true; store.save(state);
-        }
-        for unit in SleepState.streamUnits() { if (!SleepController.streamStopped(statuses.get(unit))) { self.userService(["stop", unit]); } }
-        self.verifyStreams();
-    }
+	static void marker() {
+		if (!RootSecretFile.publicMarkerValid("/run/nixos-gaming-locked")) {
+			throw Error("Unsafe gaming lock marker");
+		}
+	}
 
-    public void restoreStreams(SleepState state) {
-        if (!FileSystem.removeIfExists("/run/nixos-gaming-locked")) { throw "Cannot remove gaming lock marker"; }
-        for unit in state.sunshine {
-            try { self.userService(["start", unit]); }
-            catch (string error) { Console.error("Could not restart Sunshine after unlocking"); }
-        }
-    }
+	public void verifyStreams() {
+		SleepController.marker();
+		for unit in SleepState.streamUnits() {
+			if (!SleepController.streamStopped(self.streamState(unit))) {
+				throw Error("A Sunshine service is still running while Gaming Mode is locked");
+			}
+		}
+	}
 
-    class void reset(SleepState state) { state.invalidate(SleepController.epoch()); }
-    class void recover(SleepState state) { state.recover(SleepController.epoch()); }
-    class void sysrq(string value) { if (!Path.writeAll("/proc/sys/kernel/sysrq", value)) { throw "Cannot update keyboard SysRq policy"; } }
+	public void stopStreams(SleepState state, SleepStore store) {
+		i32 created = RootSecretFile.createPublicMarker("/run/nixos-gaming-locked");
+		if (created == -1) {
+			throw Error("Cannot create gaming lock marker");
+		}
+		if (created != 0) {
+			throw Error("Cannot secure gaming lock marker");
+		}
+		SleepController.marker();
+		Map<string, Map<string, string>?> statuses = {};
+		for unit in SleepState.streamUnits() {
+			statuses[unit] = self.streamState(unit);
+		}
+		if (!state.streamsCaptured) {
+			Vector<string> previous = [];
+			for unit in SleepState.streamUnits() {
+				Map<string, string>? status = statuses[unit] || null;
+				if (status != null) {
+					string active = status["ActiveState"] || "";
+					if (!["inactive", "failed"].contains(active)) {
+						previous.push(unit);
+					}
+				}
+			}
+			state.sunshine = previous;
+			state.streamsCaptured = true;
+			store.save(state);
+		}
+		for unit in SleepState.streamUnits() {
+			Map<string, string>? status = statuses[unit] || null;
+			if (!SleepController.streamStopped(status)) {
+				self.userService(["stop", unit]);
+			}
+		}
+		self.verifyStreams();
+	}
 
-    public void finish(SleepState state, SleepStore store) {
-        if (!state.releaseAllowed()) { throw "Unlock has not been authenticated"; }
-        self.command("native", ["release", f"{state.vt}"]);
-        SleepController.sysrq(f"{state.sysrq}");
-        self.restoreStreams(state); store.remove();
-    }
+	public void restoreStreams(SleepState state) {
+		if (File.exists("/run/nixos-gaming-locked") || File.isSymlink("/run/nixos-gaming-locked")) {
+			try {
+				File.remove("/run/nixos-gaming-locked");
+			} catch (IError ignored) {
+				throw Error("Cannot remove gaming lock marker");
+			}
+		}
+		for unit in state.sunshine {
+			try {
+				self.userService(["start", unit]);
+			} catch (IError ignored) {
+				Console.printError("Could not restart Sunshine after unlocking");
+			}
+		}
+	}
 
-    public bool acquire(string unit) {
-        var store = SleepStore(self.accountUid());
-        var state = store.load();
-        if (state != null && state.authenticated()) { SleepController.recover(state); store.save(state); }
-        if (state == null && !self.gamingSession()) { return false; }
-        if (state == null) {
-            var console = Path.readAll("/sys/class/tty/tty0/active").trim();
-            if (!console.startsWith("tty")) { throw "Cannot identify the session console"; }
-            var number = console.substring(3, console.length - 3);
-            for (int index = 0; index < number.length; index++) { if (number[index] < '0' || number[index] > '9') { throw "Cannot identify the session console"; } }
-            int vt = Strings.toInt(number);
-            if (vt < 1 || vt >= 63) { throw "Cannot identify the session console"; }
-            state = SleepState(self.uid, vt, Strings.toInt(Path.readAll("/proc/sys/kernel/sysrq").trim()));
-        }
-        SleepController.reset(state); state.hold(unit, true);
-        bool alreadyLocked = state.locked();
-        store.save(state);
-        string failure = "";
-        try { self.stopStreams(state, store); SleepController.reset(state); store.save(state); }
-        catch (string error) { failure = error; }
-        // Even a failed stream shutdown must conceal the physical session and
-        // deny the sleep backend. The controller recovers the held console.
-        SleepController.sysrq("0"); self.command("native", [alreadyLocked ? "verify" : "secure"]);
-        state.markLocked(); store.save(state);
-        if (!alreadyLocked) { self.command("blank"); }
-        if (!failure.isEmpty()) { throw failure; }
-        return true;
-    }
+	static void reset(SleepState state) {
+		state.invalidate(SleepController.epoch());
+	}
 
-    public void prepare(string unit) {
-        if (!self.acquire(unit)) { return; }
-        self.command("systemctl", ["start", "nixos-sleep-lock.service"], timeout=30000);
-        for (int attempt = 0; attempt < 200; attempt++) {
-            var store = SleepStore(self.accountUid()); var state = store.load();
-            if (state == null || !state.locked() || !state.hasHold(unit)) { throw "Sleep lock lost its pending request"; }
-            self.command("native", ["verify"]); bool ready = state.ready; store.close();
-            if (ready) { self.verifyStreams(); self.command("plymouth", ["--has-safe-displays"]); self.command("systemctl", ["is-active", "--quiet", "nixos-sleep-lock.service"]); return; }
-            if (attempt % 5 == 4) { self.command("systemctl", ["start", "--no-block", "nixos-sleep-lock.service"], false); }  // it may have been on its way out
-            Timer.sleepMillis(100);
-        }
-        throw "Password display was not acknowledged";
-    }
+	static void recover(SleepState state) {
+		state.recover(SleepController.epoch());
+	}
 
-    public void resume(string unit) {
-        var store = SleepStore(self.accountUid()); var state = store.load();
-        if (state != null) { state.hold(unit, false); store.save(state); }
-        store.close();
-        if (state != null) { self.command("systemctl", ["start", "--no-block", "nixos-sleep-lock.service"]); }
-    }
+	static void sysrq(string value) {
+		try {
+			File.writeText("/proc/sys/kernel/sysrq", value);
+		} catch (IError ignored) {
+			throw Error("Cannot update keyboard SysRq policy");
+		}
+	}
 
-    public SleepState? beginCycle() {
-        var store = SleepStore(self.accountUid()); var state = store.load();
-        if (state == null) { return state; }
-        if (state.authenticated()) { SleepController.recover(state); store.save(state); }
-        if (state.acquiring()) { SleepController.sysrq("0"); self.command("native", ["secure"]); state.markLocked(); }
-        self.command("native", ["verify"]); state.ready = false; store.save(state);
-        return state;
-    }
+	public void finish(SleepState state, SleepStore store) {
+		if (!state.releaseAllowed()) {
+			throw Error("Unlock has not been authenticated");
+		}
+		self.command("native", ["release", f"{state.vt}"]);
+		SleepController.sysrq(f"{state.sysrq}");
+		self.restoreStreams(state);
+		store.remove();
+	}
 
-    public void displayReady(BackgroundProcess daemon, string operation, string message) {
-        for (int attempt = 0; attempt < 100; attempt++) {
-            if (!daemon.running()) { throw "Password display exited"; }
-            if (self.command("plymouth", [operation], false).ok()) { return; }
-            Timer.sleepMillis(100);
-        }
-        throw message;
-    }
+	public bool acquire(string unit) {
+		SleepStore store = SleepStore(self.accountUid());
+		try {
+			SleepState? state = store.load();
+			if (state != null && state.authenticated()) {
+				SleepController.recover(state);
+				store.save(state);
+			}
+			if (state == null && !self.gamingSession()) {
+				return false;
+			}
+			if (state == null) {
+				string console = File.readText("/sys/class/tty/tty0/active").trim();
+				if (!console.startsWith("tty")) {
+					throw Error("Cannot identify the session console");
+				}
+				string number = console.sliceFrom(3);
+				if (number.isEmpty) {
+					throw Error("Cannot identify the session console");
+				}
+				for (i64 index = 0; index < number.length; index += 1) {
+					u8 ch = number.byteAt(index);
+					if (ch < '0' || ch > '9') {
+						throw Error("Cannot identify the session console");
+					}
+				}
+				i64 vt = number.parseI64() || 0;
+				if (vt < 1 || vt >= 63) {
+					throw Error("Cannot identify the session console");
+				}
+				i64 sysrqVal = File.readText("/proc/sys/kernel/sysrq").trim().parseI64() || 0;
+				state = SleepState(self.uid, vt, sysrqVal);
+			}
+			SleepController.reset(state);
+			state.hold(unit, true);
+			bool alreadyLocked = state.locked();
+			store.save(state);
+			string failure = "";
+			try {
+				self.stopStreams(state, store);
+				SleepController.reset(state);
+				store.save(state);
+			} catch (IError error) {
+				failure = error.message();
+			}
+			// Even a failed stream shutdown must conceal the physical session and
+			// deny the sleep backend. The controller recovers the held console.
+			SleepController.sysrq("0");
+			self.command("native", [alreadyLocked ? "verify" : "secure"]);
+			state.markLocked();
+			store.save(state);
+			if (!alreadyLocked) {
+				self.command("blank");
+			}
+			if (!failure.isEmpty) {
+				throw Error(failure);
+			}
+			return true;
+		} finally {
+			store.close();
+		}
+	}
 
-    public bool authenticate(BackgroundProcess daemon, string epoch, bool retry) {
-        Vector<string> args = ["authenticate", self.user]; if (retry) { args.push("retry"); }
-        var authentication = BackgroundProcess.start(self.executable("native"), args);
-        try {
-            while (authentication.running()) {
-                if (!daemon.running()) { throw "Password display exited"; }
-                self.command("plymouth", ["--has-safe-displays"]);
-                var store = SleepStore(self.accountUid()); var state = store.load();
-                if (state == null || !state.locked()) { throw "Session lock state changed unexpectedly"; }
-                if (!state.sameAttempt(epoch) || state.pending()) { authentication.stop(); return false; }
-                self.verifyStreams(); store.close(); Timer.sleepMillis(100);
-            }
-        } catch (string error) { authentication.stop(); throw error; }
-        return authentication.code() == 0;
-    }
+	public void prepare(string unit) {
+		if (!self.acquire(unit)) {
+			return;
+		}
+		self.command("systemctl", ["start", "nixos-sleep-lock.service"], true, 30000);
+		for (i64 attempt = 0; attempt < 200; attempt += 1) {
+			bool ready = false;
+			SleepStore store = SleepStore(self.accountUid());
+			try {
+				SleepState? state = store.load();
+				if (state == null || !state.locked() || !state.hasHold(unit)) {
+					throw Error("Sleep lock lost its pending request");
+				}
+				self.command("native", ["verify"]);
+				ready = state.ready;
+			} finally {
+				store.close();
+			}
+			if (ready) {
+				self.verifyStreams();
+				self.command("plymouth", ["--has-safe-displays"]);
+				self.command("systemctl", ["is-active", "--quiet", "nixos-sleep-lock.service"]);
+				return;
+			}
+			if (attempt % 5 == 4) {
+				self.command("systemctl", ["start", "--no-block", "nixos-sleep-lock.service"], false); // it may have been on its way out
+			}
+			Clock.sleepMillis(100);
+		}
+		throw Error("Password display was not acknowledged");
+	}
 
-    public void prompt(BackgroundProcess daemon, string epoch, bool pendingSeen) {
-        self.displayReady(daemon, "--ping", "Password display did not start");
-        self.command("plymouth", ["show-splash"]);
-        self.displayReady(daemon, "--has-safe-displays", "Not every display is safely covered");
-        var store = SleepStore(self.accountUid()); var state = store.load();
-        if (state == null || !state.locked()) { throw "Session lock state changed unexpectedly"; }
-        if (!state.sameAttempt(epoch)) { return; }
-        self.verifyStreams(); state.ready = true; store.save(state); store.close();
-        bool retry = false;
-        while (true) {
-            if (!daemon.running()) { throw "Password display exited"; }
-            self.command("plymouth", ["--has-safe-displays"]);
-            store = SleepStore(self.accountUid()); state = store.load();
-            if (state == null || !state.locked()) { throw "Session lock state changed unexpectedly"; }
-            self.command("native", ["verify"]);
-            if (!state.sameAttempt(epoch)) { return; }
-            bool pending = state.pending();
-            if (!pending && pendingSeen) { state.ready = false; store.save(state); return; }
-            store.close();
-            if (pending) { pendingSeen = true; Timer.sleepMillis(100); continue; }
-            // user.slice may be frozen during the backend; only contact it after
-            // pending holds clear. A new epoch cancels authentication immediately.
-            self.verifyStreams();
-            bool authenticated = self.authenticate(daemon, epoch, retry);
-            store = SleepStore(self.accountUid()); state = store.load();
-            if (state == null || !state.locked()) { throw "Session lock state changed unexpectedly"; }
-            if (!state.sameAttempt(epoch) || state.pending()) { return; }
-            if (!authenticated) { retry = true; store.close(); continue; }
-            self.command("native", ["verify"]); self.command("plymouth", ["quit"]);
-            var deadline = MonotonicClock.deadlineAfter(10000LL);
-            while (daemon.running() && MonotonicClock.before(deadline)) { Timer.sleepMillis(10); }
-            if (daemon.running()) { throw "Password display did not stop"; }
-            state.markAuthenticated(); store.save(state); self.finish(state, store); return;
-        }
-    }
+	public void resume(string unit) {
+		bool hadState = false;
+		SleepStore store = SleepStore(self.accountUid());
+		try {
+			SleepState? state = store.load();
+			if (state != null) {
+				state.hold(unit, false);
+				store.save(state);
+				hadState = true;
+			}
+		} finally {
+			store.close();
+		}
+		if (hadState) {
+			self.command("systemctl", ["start", "--no-block", "nixos-sleep-lock.service"]);
+		}
+	}
 
-    public void cycle() {
-        var state = self.beginCycle(); if (state == null) { return; }
-        var epoch = state.epoch; bool pendingSeen = state.pending();
-        self.command("blank");
-        var store = SleepStore(self.accountUid()); state = store.load();
-        if (state == null || !state.sameAttempt(epoch)) { return; }
-        self.stopStreams(state, store); SleepController.reset(state); store.save(state); epoch = state.epoch; store.close();
-        var daemon = BackgroundProcess.start(self.executable("plymouthd"), ["--no-daemon", "--no-boot-log", "--tty=/dev/tty63", "--mode=boot-up", "--pid-file=/run/nixos-sleep-lock/plymouth.pid"]);
-        try { self.prompt(daemon, epoch, pendingSeen); }
-        catch (string error) { daemon.stop(5000); throw error; }
-        // UI cleanup never releases the console lock.
-        daemon.stop(5000);
-    }
+	public SleepState? beginCycle() {
+		SleepStore store = SleepStore(self.accountUid());
+		try {
+			SleepState? state = store.load();
+			if (state == null) {
+				return null;
+			}
+			if (state.authenticated()) {
+				SleepController.recover(state);
+				store.save(state);
+			}
+			if (state.acquiring()) {
+				SleepController.sysrq("0");
+				self.command("native", ["secure"]);
+				state.markLocked();
+			}
+			self.command("native", ["verify"]);
+			state.ready = false;
+			store.save(state);
+			return state;
+		} finally {
+			store.close();
+		}
+	}
 
-    public void run() {
-        var store = SleepStore(self.accountUid()); var state = store.load();
-        if (state != null) { state.ready = false; store.save(state); }
-        store.close();
-        self.command("notify", ["--ready", "--pid=parent"]);
-        while (self.wanted()) { self.cycle(); Timer.sleepMillis(100); }  // a sleep request starts the service again
-    }
+	public void displayReady(BackgroundChild daemon, string operation, string message) {
+		for (i64 attempt = 0; attempt < 100; attempt += 1) {
+			if (!daemon.running()) {
+				throw Error("Password display exited");
+			}
+			if (self.command("plymouth", [operation], false).isOk) {
+				return;
+			}
+			Clock.sleepMillis(100);
+		}
+		throw Error(message);
+	}
 
-    public bool wanted() {  // something is locked or waiting to be
-        var store = SleepStore(self.accountUid()); var state = store.load(); store.close();
-        return state != null;
-    }
+	public bool authenticate(BackgroundChild daemon, string epoch, bool retry) {
+		Vector<string> args = ["authenticate", self.user];
+		if (retry) {
+			args.push("retry");
+		}
+		BackgroundChild authentication = BackgroundChild.start(self.executable("native"), args);
+		try {
+			while (authentication.running()) {
+				if (!daemon.running()) {
+					throw Error("Password display exited");
+				}
+				self.command("plymouth", ["--has-safe-displays"]);
+				bool canceled = false;
+				SleepStore store = SleepStore(self.accountUid());
+				try {
+					SleepState? state = store.load();
+					if (state == null || !state.locked()) {
+						throw Error("Session lock state changed unexpectedly");
+					}
+					if (!state.sameAttempt(epoch) || state.pending()) {
+						canceled = true;
+					} else {
+						self.verifyStreams();
+					}
+				} finally {
+					store.close();
+				}
+				if (canceled) {
+					authentication.stop();
+					return false;
+				}
+				Clock.sleepMillis(100);
+			}
+			return authentication.code() == 0;
+		} catch (IError error) {
+			authentication.stop();
+			throw error;
+		} finally {
+			authentication.close();
+		}
+	}
+
+	public void prompt(BackgroundChild daemon, string epoch, bool initialPendingSeen) {
+		bool pendingSeen = initialPendingSeen;
+		self.displayReady(daemon, "--ping", "Password display did not start");
+		self.command("plymouth", ["show-splash"]);
+		self.displayReady(daemon, "--has-safe-displays", "Not every display is safely covered");
+		{
+			SleepStore store = SleepStore(self.accountUid());
+			try {
+				SleepState? state = store.load();
+				if (state == null || !state.locked()) {
+					throw Error("Session lock state changed unexpectedly");
+				}
+				if (!state.sameAttempt(epoch)) {
+					return;
+				}
+				self.verifyStreams();
+				state.ready = true;
+				store.save(state);
+			} finally {
+				store.close();
+			}
+		}
+		bool retry = false;
+		while (true) {
+			if (!daemon.running()) {
+				throw Error("Password display exited");
+			}
+			self.command("plymouth", ["--has-safe-displays"]);
+			bool pending = false;
+			bool stopLoop = false;
+			{
+				SleepStore store = SleepStore(self.accountUid());
+				try {
+					SleepState? state = store.load();
+					if (state == null || !state.locked()) {
+						throw Error("Session lock state changed unexpectedly");
+					}
+					self.command("native", ["verify"]);
+					if (!state.sameAttempt(epoch)) {
+						stopLoop = true;
+					} else {
+						pending = state.pending();
+						if (!pending && pendingSeen) {
+							state.ready = false;
+							store.save(state);
+							stopLoop = true;
+						}
+					}
+				} finally {
+					store.close();
+				}
+			}
+			if (stopLoop) {
+				return;
+			}
+			if (pending) {
+				pendingSeen = true;
+				Clock.sleepMillis(100);
+				continue;
+			}
+			// user.slice may be frozen during the backend; only contact it after
+			// pending holds clear. A new epoch cancels authentication immediately.
+			self.verifyStreams();
+			bool authenticated = self.authenticate(daemon, epoch, retry);
+			{
+				SleepStore store = SleepStore(self.accountUid());
+				try {
+					SleepState? state = store.load();
+					if (state == null || !state.locked()) {
+						throw Error("Session lock state changed unexpectedly");
+					}
+					if (!state.sameAttempt(epoch) || state.pending()) {
+						return;
+					}
+					if (!authenticated) {
+						retry = true;
+						continue;
+					}
+					self.command("native", ["verify"]);
+					self.command("plymouth", ["quit"]);
+					i64 deadline = Clock.monotonicNanos() + 10000 * SLEEP_NANOS_PER_MS;
+					while (daemon.running() && Clock.monotonicNanos() < deadline) {
+						Clock.sleepMillis(10);
+					}
+					if (daemon.running()) {
+						throw Error("Password display did not stop");
+					}
+					state.markAuthenticated();
+					store.save(state);
+					self.finish(state, store);
+					return;
+				} finally {
+					store.close();
+				}
+			}
+		}
+	}
+
+	public void cycle() {
+		SleepState? state = self.beginCycle();
+		if (state == null) {
+			return;
+		}
+		string epoch = state.epoch;
+		bool pendingSeen = state.pending();
+		self.command("blank");
+		{
+			SleepStore store = SleepStore(self.accountUid());
+			try {
+				SleepState? current = store.load();
+				if (current == null || !current.sameAttempt(epoch)) {
+					return;
+				}
+				self.stopStreams(current, store);
+				SleepController.reset(current);
+				store.save(current);
+				epoch = current.epoch;
+			} finally {
+				store.close();
+			}
+		}
+		BackgroundChild daemon = BackgroundChild.start(
+			self.executable("plymouthd"),
+			["--no-daemon", "--no-boot-log", "--tty=/dev/tty63", "--mode=boot-up", "--pid-file=/run/nixos-sleep-lock/plymouth.pid"],
+		);
+		try {
+			self.prompt(daemon, epoch, pendingSeen);
+		} finally {
+			// UI cleanup never releases the console lock.
+			try {
+				daemon.stop(5000);
+			} finally {
+				daemon.close();
+			}
+		}
+	}
+
+	public void run() {
+		{
+			SleepStore store = SleepStore(self.accountUid());
+			try {
+				SleepState? state = store.load();
+				if (state != null) {
+					state.ready = false;
+					store.save(state);
+				}
+			} finally {
+				store.close();
+			}
+		}
+		self.command("notify", ["--ready", "--pid=parent"]);
+		while (self.wanted()) {
+			self.cycle();
+			Clock.sleepMillis(100);
+		} // a sleep request starts the service again
+	}
+
+	public bool wanted() { // something is locked or waiting to be
+		SleepStore store = SleepStore(self.accountUid());
+		try {
+			return store.load() != null;
+		} finally {
+			store.close();
+		}
+	}
 }

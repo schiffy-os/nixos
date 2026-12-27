@@ -8,7 +8,6 @@ let
   resetPassword = passwordVolumes != [] && (builtins.head passwordVolumes).resetOnBoot;
   helper = import ../../../pkgs/utils/nixosctl/package.nix {
     inherit pkgs lib inputs;
-    btrcpy = inputs.btrc.packages.${pkgs.stdenv.hostPlatform.system}.btrcpy;
   };
 in {
   assertions = [

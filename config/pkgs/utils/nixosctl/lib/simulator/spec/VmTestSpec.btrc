@@ -1,305 +1,340 @@
-import Library.System.FileSystem;
-import ../../core/NixosLog.btrc;
-import ./VmSpecArgs.btrc;
-import ./VmOperation.btrc;
+//! Declarative VM test specification model, argument expansion, and SHA-256 state hashing.
 
-class VmTestSpec {
-    public string name;
-    public string workDir;
-    public string arch;
-    public string iso;
-    public string isoUrl;
-    public string diskSize;
-    public string diskInterface;  /* virtio or nvme, to match the host's own device */
-    public string graphics;  /* none, or std for a framebuffer QMP can screendump */
-    public string memory;
-    public int cpus;
-    public int sshPort;
-    public string state;
-    public string parentState;
-    public string stateRoot;
-    public string stateMaterial;
-    public string derivation;  /* what the node builds: `nix-instantiate` arguments or a `.#flake.attribute`; its .drv path is {{derivation}} */
-    public string closure;  /* "vm-test": the system the VM-TEST host installs; its .drv path is {{closure}} */
-    public string inputs;  /* files and directories the node's host-side steps read, by content: {{inputs}} */
-    public string parentHash;
-    public string stateHash;
-    public string stateHashShort;
-    public Map<string, string> args;
-    public Vector<VmOperation> operations;
+import Library.Crypto.SHA256;
+import Library.System.{File, Path, ShellWords};
+import NixosCtlLab.spec.{VmOperation, VmSpecArgs};
+import NixosCtlLib.core.NixosLog;
 
-    public VmTestSpec() {
-        self.name = "vm-test";
-        self.workDir = ".vm/e2e/vm-test";
-        self.arch = VmSpecArgs.hostArch();
-        self.iso = "";
-        self.isoUrl = "";
-        self.diskSize = "30G";
-        self.diskInterface = "virtio";
-        self.graphics = "none";
-        self.memory = "4G";
-        self.cpus = 4;
-        self.sshPort = 2223;
-        self.state = "vm-test";
-        self.parentState = "root";
-        self.stateRoot = ".vm/e2e/chain";
-        self.stateMaterial = "";
-        self.derivation = "";
-        self.closure = "";
-        self.inputs = "";
-        self.parentHash = "root";
-        self.stateHash = "";
-        self.stateHashShort = "";
-        self.args = {};
-        self.operations = [];
-    }
+/// Full specification of one E2E VM test node, its state dependencies, and its operations.
+public class VmTestSpec {
+	public string name = "vm-test";
+	public string workDir = ".vm/e2e/vm-test";
+	public string arch;
+	public string iso = "";
+	public string isoUrl = "";
+	public string diskSize = "30G";
+	public string diskInterface = "virtio"; // virtio or nvme, to match the host's own device
+	public string graphics = "none"; // none, or virtio/std for a framebuffer QMP can screendump
+	public string memory = "4G";
+	public i64 cpus = 4;
+	public i64 sshPort = 2223;
+	public string state = "vm-test";
+	public string parentState = "root";
+	public string stateRoot = ".vm/e2e/chain";
+	public string stateMaterial = "";
+	public string derivation = ""; // what the node builds: `nix-instantiate` arguments or `.#flake.attribute`
+	public string closure = ""; // "vm-test": the system the VM-TEST host installs; its .drv path is {{closure}}
+	public string inputs = ""; // files and directories the node's host-side steps read, by content: {{inputs}}
+	public string parentHash = "root";
+	public string stateHash = "";
+	public string stateHashShort = "";
+	public Map<string, string> args = {};
+	public Vector<VmOperation> operations = [];
 
-    public void setArg(string key, string value) {
-        self.args.put(key, value);
-    }
+	public VmTestSpec() {
+		self.arch = VmSpecArgs.hostArch();
+	}
 
-    public void setArgPair(string pair) {
-        var pos = Strings.find(pair, "=", 0);
-        if (pos <= 0) {
-            NixosLog.fatal("Expected --arg key=value, got " + pair);
-        }
-        var key = pair.substring(0, pos);
-        var value = pair.substring(pos + 1, pair.length - pos - 1);
-        self.setArg(key, value);
-    }
+	public void setArg(string key, string value) {
+		self.args[key] = value;
+	}
 
-    public void applyStructuralOverrides(Map<string, string> overrides) {
-        var archChanged = overrides.has("arch");
-        if (overrides.has("name")) { self.name = overrides.get("name"); }
-        if (overrides.has("workDir")) { self.workDir = overrides.get("workDir"); }
-        if (overrides.has("arch")) { self.arch = overrides.get("arch"); }
-        if (archChanged && !overrides.has("iso")) {
-            self.iso = VmSpecArgs.defaultIso(self.arch);
-        }
-        if (archChanged && !overrides.has("isoUrl")) {
-            self.isoUrl = VmSpecArgs.defaultIsoUrl(self.arch);
-        }
-        if (overrides.has("iso")) { self.iso = overrides.get("iso"); }
-        if (overrides.has("isoUrl")) { self.isoUrl = overrides.get("isoUrl"); }
-        if (overrides.has("diskSize")) { self.diskSize = overrides.get("diskSize"); }
-        if (overrides.has("diskInterface")) { self.diskInterface = overrides.get("diskInterface"); }
-        if (overrides.has("graphics")) { self.graphics = overrides.get("graphics"); }
-        if (overrides.has("memory")) { self.memory = overrides.get("memory"); }
-        if (overrides.has("cpus")) { self.cpus = Strings.toInt(overrides.get("cpus")); }
-        if (overrides.has("sshPort")) { self.sshPort = Strings.toInt(overrides.get("sshPort")); }
-        if (overrides.has("state")) { self.state = overrides.get("state"); }
-        if (overrides.has("parentState")) { self.parentState = overrides.get("parentState"); }
-        if (overrides.has("stateRoot")) { self.stateRoot = overrides.get("stateRoot"); }
-        if (overrides.has("stateMaterial")) { self.stateMaterial = overrides.get("stateMaterial"); }
-    }
+	public void setArgPair(string pair) {
+		i64 pos = pair.indexOf("=");
+		if (pos <= 0) {
+			NixosLog.fatal("Expected --arg key=value, got " + pair);
+		}
+		self.setArg(pair.slice(0, pos), pair.sliceFrom(pos + 1));
+	}
 
-    public void applyArgOverrides(Map<string, string> overrides) {
-        for key in overrides.keys() {
-            self.setArg(key, overrides.get(key));
-        }
-        self.applyStructuralOverrides(self.args);
-    }
+	public void applyStructuralOverrides(Map<string, string> overrides) {
+		bool archChanged = overrides.has("arch");
+		string? nameVal = overrides["name"];
+		if (nameVal != null) {
+			self.name = nameVal;
+		}
+		string? workDirVal = overrides["workDir"];
+		if (workDirVal != null) {
+			self.workDir = workDirVal;
+		}
+		string? archVal = overrides["arch"];
+		if (archVal != null) {
+			self.arch = archVal;
+		}
+		if (archChanged && !overrides.has("iso")) {
+			self.iso = VmSpecArgs.defaultIso(self.arch);
+		}
+		if (archChanged && !overrides.has("isoUrl")) {
+			self.isoUrl = VmSpecArgs.defaultIsoUrl(self.arch);
+		}
+		string? isoVal = overrides["iso"];
+		if (isoVal != null) {
+			self.iso = isoVal;
+		}
+		string? isoUrlVal = overrides["isoUrl"];
+		if (isoUrlVal != null) {
+			self.isoUrl = isoUrlVal;
+		}
+		string? diskSizeVal = overrides["diskSize"];
+		if (diskSizeVal != null) {
+			self.diskSize = diskSizeVal;
+		}
+		string? diskIfVal = overrides["diskInterface"];
+		if (diskIfVal != null) {
+			self.diskInterface = diskIfVal;
+		}
+		string? graphicsVal = overrides["graphics"];
+		if (graphicsVal != null) {
+			self.graphics = graphicsVal;
+		}
+		string? memoryVal = overrides["memory"];
+		if (memoryVal != null) {
+			self.memory = memoryVal;
+		}
+		string? cpusVal = overrides["cpus"];
+		if (cpusVal != null) {
+			self.cpus = cpusVal.parseI64() || self.cpus;
+		}
+		string? portVal = overrides["sshPort"];
+		if (portVal != null) {
+			self.sshPort = portVal.parseI64() || self.sshPort;
+		}
+		string? stateVal = overrides["state"];
+		if (stateVal != null) {
+			self.state = stateVal;
+		}
+		string? parentVal = overrides["parentState"];
+		if (parentVal != null) {
+			self.parentState = parentVal;
+		}
+		string? stateRootVal = overrides["stateRoot"];
+		if (stateRootVal != null) {
+			self.stateRoot = stateRootVal;
+		}
+		string? materialVal = overrides["stateMaterial"];
+		if (materialVal != null) {
+			self.stateMaterial = materialVal;
+		}
+	}
 
-    public void setDerivedArgs() {
-        self.args.putIfAbsent("name", self.name);
-        self.args.putIfAbsent("workDir", self.workDir);
-        self.args.putIfAbsent("arch", self.arch);
-        self.args.putIfAbsent("iso", self.iso);
-        self.args.putIfAbsent("isoUrl", self.isoUrl);
-        self.args.putIfAbsent("diskSize", self.diskSize);
-        self.args.putIfAbsent("memory", self.memory);
-        self.args.putIfAbsent("cpus", Strings.fromInt(self.cpus));
-        self.args.putIfAbsent("sshPort", Strings.fromInt(self.sshPort));
-        self.args.putIfAbsent("state", self.state);
-        self.args.putIfAbsent("parentState", self.parentState);
-        self.args.putIfAbsent("stateRoot", self.stateRoot);
-        self.args.putIfAbsent("stateMaterial", self.stateMaterial);
-        self.args.putIfAbsent("parentHash", self.parentHash);
-        self.args.putIfAbsent("stateHash", self.stateHash);
-        self.args.putIfAbsent("stateHashShort", self.stateHashShort);
-        self.refreshShellArgs();
-    }
+	public void applyArgOverrides(Map<string, string> overrides) {
+		for key, value in overrides {
+			self.setArg(key, value);
+		}
+		self.applyStructuralOverrides(self.args);
+	}
 
-    public void refreshDerivedArgs() {
-        self.args.put("name", self.name);
-        self.args.put("workDir", self.workDir);
-        self.args.put("arch", self.arch);
-        self.args.put("iso", self.iso);
-        self.args.put("isoUrl", self.isoUrl);
-        self.args.put("diskSize", self.diskSize);
-        self.args.put("memory", self.memory);
-        self.args.put("cpus", Strings.fromInt(self.cpus));
-        self.args.put("sshPort", Strings.fromInt(self.sshPort));
-        self.args.put("state", self.state);
-        self.args.put("parentState", self.parentState);
-        self.args.put("stateRoot", self.stateRoot);
-        self.args.put("stateMaterial", self.stateMaterial);
-        self.args.put("parentHash", self.parentHash);
-        self.args.put("stateHash", self.stateHash);
-        self.args.put("stateHashShort", self.stateHashShort);
-        self.refreshShellArgs();
-    }
+	private void putIfAbsent(string key, string value) {
+		if (!self.args.has(key)) {
+			self.args[key] = value;
+		}
+	}
 
-    public void refreshShellArgs() {
-        Vector<string> keys = self.args.keys();
-        for key in keys {
-            if (key.endsWith("Shell")) { continue; }
-            if (key == "stateHash" || key == "stateHashShort") { continue; }
-            self.args.put(f"{key}Shell", ShellWords.quote(self.args.get(key)));
-        }
-    }
+	public void setDerivedArgs() {
+		self.putIfAbsent("name", self.name);
+		self.putIfAbsent("workDir", self.workDir);
+		self.putIfAbsent("arch", self.arch);
+		self.putIfAbsent("iso", self.iso);
+		self.putIfAbsent("isoUrl", self.isoUrl);
+		self.putIfAbsent("diskSize", self.diskSize);
+		self.putIfAbsent("memory", self.memory);
+		self.putIfAbsent("cpus", f"{self.cpus}");
+		self.putIfAbsent("sshPort", f"{self.sshPort}");
+		self.putIfAbsent("state", self.state);
+		self.putIfAbsent("parentState", self.parentState);
+		self.putIfAbsent("stateRoot", self.stateRoot);
+		self.putIfAbsent("stateMaterial", self.stateMaterial);
+		self.putIfAbsent("parentHash", self.parentHash);
+		self.putIfAbsent("stateHash", self.stateHash);
+		self.putIfAbsent("stateHashShort", self.stateHashShort);
+		self.refreshShellArgs();
+	}
 
-    // The memory the node's VM is given, in megabytes: "8G", "512M", or a bare number of megabytes.
-    public int memoryMegabytes() {
-        var text = self.memory.trim();
-        if (text.isEmpty()) { return 0; }
-        var unit = text.substring(text.length - 1, 1);
-        if (unit == "G" || unit == "g") { return Strings.toInt(text.substring(0, text.length - 1)) * 1024; }
-        if (unit == "M" || unit == "m") { return Strings.toInt(text.substring(0, text.length - 1)); }
-        return Strings.toInt(text);
-    }
+	public void refreshDerivedArgs() {
+		self.args["name"] = self.name;
+		self.args["workDir"] = self.workDir;
+		self.args["arch"] = self.arch;
+		self.args["iso"] = self.iso;
+		self.args["isoUrl"] = self.isoUrl;
+		self.args["diskSize"] = self.diskSize;
+		self.args["memory"] = self.memory;
+		self.args["cpus"] = f"{self.cpus}";
+		self.args["sshPort"] = f"{self.sshPort}";
+		self.args["state"] = self.state;
+		self.args["parentState"] = self.parentState;
+		self.args["stateRoot"] = self.stateRoot;
+		self.args["stateMaterial"] = self.stateMaterial;
+		self.args["parentHash"] = self.parentHash;
+		self.args["stateHash"] = self.stateHash;
+		self.args["stateHashShort"] = self.stateHashShort;
+		self.refreshShellArgs();
+	}
 
-    public string stateDir() {
-        return PathTools.join(self.stateRoot, self.state);
-    }
+	public void refreshShellArgs() {
+		Vector<string> keys = self.args.keys();
+		for key in keys {
+			if (key.endsWith("Shell") || key == "stateHash" || key == "stateHashShort") {
+				continue;
+			}
+			self.args[f"{key}Shell"] = ShellWords.quote(self.args[key] || "");
+		}
+	}
 
-    public string stateHashFile() {
-        return PathTools.join(self.stateDir(), "hash");
-    }
+	// The memory the node's VM is given, in megabytes: "8G", "512M", or a bare number of megabytes.
+	public i64 memoryMegabytes() {
+		string text = self.memory.trim();
+		if (text.isEmpty) {
+			return 0;
+		}
+		u8 unit = text.byteAt(text.length - 1);
+		if (unit == 'G' || unit == 'g') {
+			return (text.slice(0, text.length - 1).parseI64() || 0) * 1024;
+		}
+		if (unit == 'M' || unit == 'm') {
+			return text.slice(0, text.length - 1).parseI64() || 0;
+		}
+		return text.parseI64() || 0;
+	}
 
-    public string parentHashFile() {
-        return PathTools.join(PathTools.join(self.stateRoot, self.parentState), "hash");
-    }
+	public string stateDir() {
+		return Path.join(self.stateRoot, self.state);
+	}
 
-    public string vmProcessName() {
-        return "nixos-e2e-vm-" + self.arch + "-" + self.stateHashShort;
-    }
+	public string stateHashFile() {
+		return Path.join(self.stateDir(), "hash");
+	}
 
-    public string vmLaunchBinary() {
-        return PathTools.join(self.workDir, self.vmProcessName());
-    }
+	public string parentHashFile() {
+		return Path.join(Path.join(self.stateRoot, self.parentState), "hash");
+	}
 
-    public string vmPidPath() {
-        return PathTools.join(self.workDir, "vm.pid");
-    }
+	public string vmProcessName() {
+		return f"nixos-e2e-vm-{self.arch}-{self.stateHashShort}";
+	}
 
-    public string legacyVmPidPath() {
-        return PathTools.join(self.workDir, "qemu.pid");
-    }
+	public string vmLaunchBinary() {
+		return Path.join(self.workDir, self.vmProcessName());
+	}
 
-    public string vmLogPath() {
-        return PathTools.join(self.workDir, "vm.log");
-    }
+	public string vmPidPath() {
+		return Path.join(self.workDir, "vm.pid");
+	}
 
-    public string vmSupervisorLogPath() {
-        return PathTools.join(self.workDir, "vm-supervisor.log");
-    }
+	public string legacyVmPidPath() {
+		return Path.join(self.workDir, "qemu.pid");
+	}
 
-    public string vmSupervisorScriptPath() {
-        return PathTools.join(self.workDir, "vm-supervisor.sh");
-    }
+	public string vmLogPath() {
+		return Path.join(self.workDir, "vm.log");
+	}
 
-    public string vmExitPath() {
-        return PathTools.join(self.workDir, "vm.exit");
-    }
+	public string vmSupervisorLogPath() {
+		return Path.join(self.workDir, "vm-supervisor.log");
+	}
 
-    public string vmStopLogPath() {
-        return PathTools.join(self.workDir, "vm-stop.log");
-    }
+	public string vmSupervisorScriptPath() {
+		return Path.join(self.workDir, "vm-supervisor.sh");
+	}
 
-    public string resolveParentHash() {
-        if (self.parentState == "root" || self.parentState.isEmpty()) {
-            return "root";
-        }
-        var path = self.parentHashFile();
-        if (FileSystem.exists(path)) {
-            return Path.readAll(path).trim();
-        }
-        return "missing:" + self.parentState;
-    }
+	public string vmExitPath() {
+		return Path.join(self.workDir, "vm.exit");
+	}
 
-    public string operationsMaterial() {
-        Vector<string> lines = [];
-        for op in self.operations {
-            lines.push("op=" + op.kind);
-            lines.push("name=" + op.name);
-            lines.push("command=" + op.command);
-            lines.push("expect=" + op.expect);
-            lines.push("local=" + op.localPath);
-            lines.push("remote=" + op.remotePath);
-            lines.push("timeout=" + Strings.fromInt(op.timeout));
-        }
-        return lines.join("\n");
-    }
+	public string vmStopLogPath() {
+		return Path.join(self.workDir, "vm-stop.log");
+	}
 
-    public bool declaresArg(string key) {
-        return Strings.find(self.stateMaterial, f"{{{{{key}}}}}", 0) >= 0;
-    }
+	public string resolveParentHash() {
+		if (self.parentState == "root" || self.parentState.isEmpty) {
+			return "root";
+		}
+		string path = self.parentHashFile();
+		if (File.exists(path)) {
+			return File.readText(path).trim();
+		}
+		return "missing:" + self.parentState;
+	}
 
-    public string argsMaterial() {
-        Vector<string> keys = self.args.keys();
-        keys.sort();
-        Vector<string> lines = [];
-        for key in keys {
-            if (key == "stateHash" || key == "stateHashShort") { continue; }
-            if (key.endsWith("Shell")) { continue; }
-            /* graph plumbing, not state: never affects what a node actually produces */
-            if (key == "graphName" || key == "nodeId" || key == "workspaceRoot") { continue; }
-            /* how a run is scheduled, not what it produces: the port its VM answers on and the runner's own switches */
-            if (key == "sshPort" || key == "force" || key == "jobs" || key == "memoryBudget" || key == "substituter" || key == "substituterKey") { continue; }
-            /* sourceHash covers the whole repo tree; only fold it in when a node's own
-               material opts in, so unrelated nodes (e.g. installer-download) aren't
-               invalidated by edits to code they never touch. Nodes that build from this
-               source inherit sourceHash sensitivity transitively via parent= anyway. */
-            if (key == "sourceHash" && !self.declaresArg("sourceHash")) { continue; }
-            lines.push(f"{key}={self.args.get(key)}");
-        }
-        return lines.join("\n");
-    }
+	public string operationsMaterial() {
+		Vector<string> lines = [];
+		for op in self.operations {
+			lines.push("op=" + op.kind);
+			lines.push("name=" + op.name);
+			lines.push("command=" + op.command);
+			lines.push("expect=" + op.expect);
+			lines.push("local=" + op.localPath);
+			lines.push("remote=" + op.remotePath);
+			lines.push(f"timeout={op.timeout}");
+		}
+		return string.join(lines, "\n");
+	}
 
-    public string hashMaterial() {
-        var material = self.stateMaterial;
-        if (material.isEmpty()) {
-            material = f"{self.name}:{self.arch}:{self.isoUrl}:{self.diskSize}:{self.memory}:{self.cpus}";
-        }
-        return f"parent={self.parentHash}\nstate={self.state}\nmaterial={material}\nargs=\n{self.argsMaterial()}\noperations=\n{self.operationsMaterial()}\n";
-    }
+	public bool declaresArg(string key) {
+		return self.stateMaterial.contains("{{" + key + "}}");
+	}
 
-    public void computeStateHash() {
-        self.parentHash = self.resolveParentHash();
-        var hashCommand = "(if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi) | awk '{print $1}'";
-        var command = f"bash -o pipefail -c {ShellWords.quote(hashCommand)}";
-        var result = UnixShell().run(command, stdin=self.hashMaterial());
-        if (!result.ok()) {
-            NixosLog.fatal("Failed to compute state hash for " + self.state);
-        }
-        self.stateHash = result.trimmed();
-        if (self.stateHash.length < 12) {
-            NixosLog.fatal("Invalid state hash for " + self.state);
-        }
-        self.stateHashShort = self.stateHash.substring(0, 12);
-    }
+	public string argsMaterial() {
+		Vector<string> keys = self.args.keys();
+		keys.sort();
+		Vector<string> lines = [];
+		for key in keys {
+			if (key == "stateHash" || key == "stateHashShort" || key.endsWith("Shell")) {
+				continue;
+			}
+			// graph plumbing, not state: never affects what a node actually produces
+			if (key == "graphName" || key == "nodeId" || key == "workspaceRoot") {
+				continue;
+			}
+			// how a run is scheduled, not what it produces: the port its VM answers on and the runner's own switches
+			if (key == "sshPort" || key == "force" || key == "jobs" || key == "memoryBudget" || key == "substituter" || key == "substituterKey") {
+				continue;
+			}
+			// sourceHash covers the whole repo tree; only fold it in when a node's own
+			// material opts in, so unrelated nodes (e.g. installer-download) aren't
+			// invalidated by edits to code they never touch. Nodes that build from this
+			// source inherit sourceHash sensitivity transitively via parent= anyway.
+			if (key == "sourceHash" && !self.declaresArg("sourceHash")) {
+				continue;
+			}
+			lines.push(f"{key}={self.args[key] || ""}");
+		}
+		return string.join(lines, "\n");
+	}
 
-    public void expandArgs() {
-        var rawWorkDir = self.workDir;
-        self.setDerivedArgs();
-        self.name = VmSpecArgs.expand(self.name, self.args);
-        self.arch = VmSpecArgs.expand(self.arch, self.args);
-        self.iso = VmSpecArgs.expand(self.iso, self.args);
-        self.isoUrl = VmSpecArgs.expand(self.isoUrl, self.args);
-        self.diskSize = VmSpecArgs.expand(self.diskSize, self.args);
-        self.memory = VmSpecArgs.expand(self.memory, self.args);
-        self.state = VmSpecArgs.expand(self.state, self.args);
-        self.parentState = VmSpecArgs.expand(self.parentState, self.args);
-        self.stateRoot = VmSpecArgs.expand(self.stateRoot, self.args);
-        self.stateMaterial = VmSpecArgs.expand(self.stateMaterial, self.args);
-        self.refreshDerivedArgs();
-        self.computeStateHash();
-        self.refreshDerivedArgs();
-        self.workDir = VmSpecArgs.expand(rawWorkDir, self.args);
-        self.refreshDerivedArgs();
-        for op in self.operations {
-            op.expandArgs(self.args);
-        }
-    }
+	public string hashMaterial() {
+		string material = self.stateMaterial;
+		if (material.isEmpty) {
+			material = f"{self.name}:{self.arch}:{self.isoUrl}:{self.diskSize}:{self.memory}:{self.cpus}";
+		}
+		return f"parent={self.parentHash}\nstate={self.state}\nmaterial={material}\nargs=\n{self.argsMaterial()}\noperations=\n{self.operationsMaterial()}\n";
+	}
+
+	public void computeStateHash() {
+		self.parentHash = self.resolveParentHash();
+		self.stateHash = SHA256.hashStringHex(self.hashMaterial());
+		self.stateHashShort = self.stateHash.slice(0, 12);
+	}
+
+	public void expandArgs() {
+		string rawWorkDir = self.workDir;
+		self.setDerivedArgs();
+		self.name = VmSpecArgs.expand(self.name, self.args);
+		self.arch = VmSpecArgs.expand(self.arch, self.args);
+		self.iso = VmSpecArgs.expand(self.iso, self.args);
+		self.isoUrl = VmSpecArgs.expand(self.isoUrl, self.args);
+		self.diskSize = VmSpecArgs.expand(self.diskSize, self.args);
+		self.memory = VmSpecArgs.expand(self.memory, self.args);
+		self.state = VmSpecArgs.expand(self.state, self.args);
+		self.parentState = VmSpecArgs.expand(self.parentState, self.args);
+		self.stateRoot = VmSpecArgs.expand(self.stateRoot, self.args);
+		self.stateMaterial = VmSpecArgs.expand(self.stateMaterial, self.args);
+		self.refreshDerivedArgs();
+		self.computeStateHash();
+		self.refreshDerivedArgs();
+		self.workDir = VmSpecArgs.expand(rawWorkDir, self.args);
+		self.refreshDerivedArgs();
+		for op in self.operations {
+			op.expandArgs(self.args);
+		}
+	}
 }

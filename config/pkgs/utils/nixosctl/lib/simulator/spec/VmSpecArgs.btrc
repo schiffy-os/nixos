@@ -1,40 +1,48 @@
-import Library.System.Process;
-import ../../core/NixosLog.btrc;
+//! Host architecture detection, default installer ISO URLs, and template variable expansion.
 
-class VmSpecArgs {
-    class string hostArch() {
-        var shell = UnixShell();
-        var result = shell.run("uname -m");
-        var machine = result.trimmed();
-        if (machine == "arm64" || machine == "aarch64") { return "aarch64"; }
-        if (machine == "x86_64" || machine == "amd64") { return "x86_64"; }
-        NixosLog.fatal(f"Unsupported host architecture for e2e simulator: {machine}");
-        return "";
-    }
+import Library.System.ShellWords;
+import NixosCtlLib.core.NixosLog;
+import NixosSupport.Shell;
 
-    class string defaultIsoUrl(string arch) {
-        var isoVersion = "26.11pre1077143.44a91898084f";
-        return f"https://releases.nixos.org/nixos/unstable/nixos-{isoVersion}/nixos-minimal-{isoVersion}-{arch}-linux.iso";
-    }
+/// Template and architecture helpers for VM scenario specifications.
+public class VmSpecArgs {
+	public static string hostArch() {
+		string machine = Shell.run("uname -m").trimmed();
+		if (machine == "arm64" || machine == "aarch64") {
+			return "aarch64";
+		}
+		if (machine == "x86_64" || machine == "amd64") {
+			return "x86_64";
+		}
+		NixosLog.fatal(f"Unsupported host architecture for e2e simulator: {machine}");
+		return "";
+	}
 
-    class string defaultIso(string arch) {
-        return ".vm/e2e/iso/nixos-minimal-" + arch + ".iso";
-    }
+	public static string defaultIsoUrl(string arch) {
+		string isoVersion = "26.11pre1077143.44a91898084f";
+		return f"https://releases.nixos.org/nixos/unstable/nixos-{isoVersion}/nixos-minimal-{isoVersion}-{arch}-linux.iso";
+	}
 
-    // What nix is asked for a spec's `derivation`: a flake attribute's .drv path, or the one a file instantiates to.
-    class string derivationQuestion(string request) {
-        if (request.startsWith(".#")) { return f"nix eval --raw {ShellWords.quote(request + ".drvPath")}"; }
-        return f"nix-instantiate {request}";
-    }
+	public static string defaultIso(string arch) {
+		return f".vm/e2e/iso/nixos-minimal-{arch}.iso";
+	}
 
-    class string expand(string text, Map<string, string> args) {
-        string result = Strings.copy(text);
-        for key, value in args {
-            result = Strings.replace(result, "{{" + key + "}}", value);
-        }
-        for key, value in args {
-            result = Strings.replace(result, "${" + key + "}", value);
-        }
-        return result;
-    }
+	// What nix is asked for a spec's `derivation`: a flake attribute's .drv path, or the one a file instantiates to.
+	public static string derivationQuestion(string request) {
+		if (request.startsWith(".#")) {
+			return f"nix eval --raw {ShellWords.quote(request + ".drvPath")}";
+		}
+		return f"nix-instantiate {request}";
+	}
+
+	public static string expand(string text, Map<string, string> args) {
+		string result = text;
+		for key, value in args {
+			result = result.replace("{{" + key + "}}", value);
+		}
+		for key, value in args {
+			result = result.replace("${" + key + "}", value);
+		}
+		return result;
+	}
 }

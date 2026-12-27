@@ -1,0 +1,50 @@
+//! CLI entrypoint for `nixosctl-secure-boot-keys <export|import|verify> /absolute/bundle/path`.
+
+import Library.Core.Data.JSON;
+import Library.System.{Process, Terminal};
+import NixosSupport.ProcessControl;
+import SecureBootKeys.{Archive, Crypto, Files, RawFiles};
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (Process.effectiveUid() != 0 || Process.uid() != 0) {
+			throw Error("Secure Boot key transfer requires root");
+		}
+		if (!keyFilesDisableDumps()) {
+			throw Error("Could not disable process dumps");
+		}
+		ProcessControl.setUmask(0o077);
+		if (arguments.length != 3 || !(arguments[1] == "export" || arguments[1] == "import" || arguments[1] == "verify")) {
+			throw Error("Usage: nixosctl secure-boot keys <export|import|verify> /absolute/bundle/path");
+		}
+		string action = arguments[1];
+		string path = arguments[2];
+		KeyFiles.components(path);
+		Map<string, MemoryRange<u8>> files = {};
+		if (action == "import") {
+			if (KeyFiles.stdinIsTty()) {
+				throw Error("Import requires a private archive on stdin");
+			}
+			files = KeyArchive.decode(KeyFiles.readStdin(1048576));
+		} else {
+			files = KeyFiles.readBundle(path);
+		}
+		JSONValue report = KeyCrypto.verify(files);
+		if (action == "export") {
+			if (Terminal.isTTY(1)) {
+				throw Error("Refusing to print private keys to a terminal; pipe directly to the remote importer");
+			}
+			KeyFiles.writeStdout(KeyArchive.encode(files));
+		} else if (action == "import") {
+			KeyFiles.publish(files, path);
+			Console.printError("Secure Boot key bundle imported and verified.");
+		} else {
+			Console.print(JSON.stringify(report, sortKeys = true, indent = 2));
+		}
+		return 0;
+	} catch (IError error) {
+		// Only our fixed diagnostic strings reach this boundary, never key bytes.
+		Console.printError(error.message());
+		return 1;
+	}
+}

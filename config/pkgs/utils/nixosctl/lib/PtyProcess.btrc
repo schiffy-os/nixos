@@ -1,0 +1,89 @@
+//! Minimal POSIX pseudo-terminal process wrapper for driving interactive `passwd(1)` prompts.
+
+import Library.Core.Time.Clock;
+import NixosCtlLib.RawPty;
+
+const i64 NANOS_PER_MS = 1000000;
+
+/// A child process attached to a POSIX pseudo-terminal.
+public class PtyProcess {
+	private PtyNative? handle;
+
+	private PtyProcess(PtyNative handle) {
+		self.handle = handle;
+	}
+
+	~PtyProcess() {
+		self.close();
+	}
+
+	public static PtyProcess? start(string program, Vector<string> args, Vector<string> environment) {
+		PtyNative? started = ptyStart(program, args, environment);
+		return started == null ? null : PtyProcess(started);
+	}
+
+	/// Reads available bytes from the PTY master up to `deadlineNanos` or `quietMs`.
+	/// Returns empty `MemoryRange<u8>` on timeout, or `null` on EOF/error.
+	public MemoryRange<u8>? readUntil(i64 deadlineNanos, i64 quietMs) {
+		PtyNative? current = self.handle;
+		if (current == null) {
+			return null;
+		}
+		i64 remainingMs = (deadlineNanos - Clock.monotonicNanos()) / NANOS_PER_MS;
+		if (remainingMs <= 0) {
+			return MemoryRange.allocate<u8>(0);
+		}
+		i32 waitMs = i32(Math.min(remainingMs, quietMs));
+		MemoryRange<u8> buffer = MemoryRange.allocate<u8>(4096);
+		i32 count = ptyRead(current, buffer, waitMs);
+		if (count < 0) {
+			return null;
+		}
+		return buffer.subrange(0, i64(count)).clone();
+	}
+
+	/// Writes all bytes in `data` to the PTY master before `deadlineNanos`.
+	public bool writeUntil(const MemoryRange<u8> data, i64 deadlineNanos) {
+		PtyNative? current = self.handle;
+		if (current == null) {
+			return false;
+		}
+		i64 offset = 0;
+		while (offset < data.length) {
+			i64 remainingMs = (deadlineNanos - Clock.monotonicNanos()) / NANOS_PER_MS;
+			if (remainingMs <= 0) {
+				return false;
+			}
+			i32 written = ptyWrite(current, data.sliceFrom(offset), i32(Math.min(remainingMs, 1000)));
+			if (written < 0) {
+				return false;
+			}
+			offset += i64(written);
+		}
+		return true;
+	}
+
+	public bool echoDisabled() {
+		PtyNative? current = self.handle;
+		return current != null && ptyEchoDisabled(current);
+	}
+
+	public i32 waitExitUntil(i64 deadlineNanos) {
+		PtyNative? current = self.handle;
+		if (current == null) {
+			return -1;
+		}
+		i64 remainingMs = Math.max(0, (deadlineNanos - Clock.monotonicNanos()) / NANOS_PER_MS);
+		return ptyWaitExit(current, i32(remainingMs));
+	}
+
+	@noThrow public void close() {
+		PtyNative? current = self.handle;
+		if (current != null) {
+			try {
+				ptyClose(current);
+			} catch (IError ignored) {}
+			self.handle = null;
+		}
+	}
+}

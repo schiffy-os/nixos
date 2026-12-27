@@ -1,94 +1,144 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import Library.System.Process;
+//! Reports boot artifacts, non-restarted services, and hook notices awaiting a reboot or restart.
+
+import Library.System.{Directory, File, Path};
+import NixosSupport.Shell;
 
 // What a switch put in place that is not in effect yet. An update ends by saying it, so that nothing waits
 // for a reboot or for a closed program without a word.
-class PendingChanges {
-    // Where modules put what they know to be waiting. It is a fixed place: finding it by evaluating the
-    // configuration cost every update an evaluation, and failed on a machine that is not one of its hosts.
-    class string hooksDirectory() { return "/etc/nixosctl/pending.d"; }
+public class PendingChanges {
+	// Where modules put what they know to be waiting. It is a fixed place: finding it by evaluating the
+	// configuration cost every update an evaluation, and failed on a machine that is not one of its hosts.
+	public static string hooksDirectory() {
+		return "/etc/nixosctl/pending.d";
+	}
 
-    class string storeDirectory(string path) {  // /nix/store/<hash>-<name> of a path inside it
-        if (!path.startsWith("/nix/store/")) { return ""; }
-        var rest = path.substring(11, path.length - 11);
-        var slash = rest.indexOf("/");
-        return "/nix/store/" + (slash < 0 ? rest : rest.substring(0, slash));
-    }
+	static string tryReadLink(string path) {
+		try {
+			return File.readLink(path);
+		} catch (IError ignored) {
+			return "";
+		}
+	}
 
-    class string field(string shown, string name) {  // one value of `systemctl show`
-        for line in Strings.split(shown, "\n") {
-            if (line.startsWith(name + "=")) { return line.substring(name.length + 1, line.length - name.length - 1); }
-        }
-        return "";
-    }
+	public static string storeDirectory(string path) { // /nix/store/<hash>-<name> of a path inside it
+		if (!path.startsWith("/nix/store/")) {
+			return "";
+		}
+		string rest = path.sliceFrom(11);
+		i64 slash = rest.indexOf("/");
+		return "/nix/store/" + (slash < 0 ? rest : rest.slice(0, slash));
+	}
 
-    class string declaredProgram(string execStart) {  // the path in "{ path=/nix/store/... ; argv[]=... }"
-        var at = execStart.indexOf("path=");
-        if (at < 0) { return ""; }
-        var rest = execStart.substring(at + 5, execStart.length - at - 5);
-        var end = rest.indexOf(" ");
-        return end < 0 ? rest : rest.substring(0, end);
-    }
+	public static string field(string shown, string name) { // one value of `systemctl show`
+		for line in shown.split("\n") {
+			if (line.startsWith(name + "=")) {
+				return line.sliceFrom(name.length + 1);
+			}
+		}
+		return "";
+	}
 
-    // A unit a switch leaves running on purpose runs an earlier build when its program is from another
-    // store path than the one its unit now names.
-    class bool earlierBuild(string declared, string running) {
-        var wanted = PendingChanges.storeDirectory(declared);
-        var has = PendingChanges.storeDirectory(running);
-        return !wanted.isEmpty() && !has.isEmpty() && wanted != has;
-    }
+	public static string declaredProgram(string execStart) { // the path in "{ path=/nix/store/... ; argv[]=... }"
+		i64 at = execStart.indexOf("path=");
+		if (at < 0) {
+			return "";
+		}
+		string rest = execStart.sliceFrom(at + 5);
+		i64 end = rest.indexOf(" ");
+		return end < 0 ? rest : rest.slice(0, end);
+	}
 
-    // The parts of the system in place that only a boot brings into use.
-    class Vector<string> boot(string booted, string current) {
-        Vector<string> waiting = [];
-        for part in ["kernel", "initrd", "kernel-modules"] {
-            var was = FileSystem.readLink(f"{booted}/{part}");
-            var now = FileSystem.readLink(f"{current}/{part}");
-            if (!was.isEmpty() && !now.isEmpty() && was != now) { waiting.push(f"the {part} changed: the new one is used from the next reboot"); }
-        }
-        return waiting;
-    }
+	// A unit a switch leaves running on purpose runs an earlier build when its program is from another
+	// store path than the one its unit now names.
+	public static bool earlierBuild(string declared, string running) {
+		string wanted = PendingChanges.storeDirectory(declared);
+		string has = PendingChanges.storeDirectory(running);
+		return !wanted.isEmpty && !has.isEmpty && wanted != has;
+	}
 
-    class Vector<string> services(string unitDirectory) {
-        Vector<string> waiting = [];
-        for name in FileSystem.listDir(unitDirectory).sorted() {
-            var unit = PathTools.join(unitDirectory, name);
-            if (!name.endsWith(".service") || !Path.readAll(unit).contains("X-RestartIfChanged=false")) { continue; }
-            var shown = ChildProcess.run("systemctl", ["show", name, "-p", "MainPID", "-p", "ExecStart"], timeoutMilliseconds=5000).stdout();
-            var process = PendingChanges.field(shown, "MainPID");
-            if (process.isEmpty() || process == "0") { continue; }
-            if (PendingChanges.earlierBuild(PendingChanges.declaredProgram(PendingChanges.field(shown, "ExecStart")), FileSystem.readLink(f"/proc/{process}/exe"))) {
-                waiting.push(f"{name} was left running and is still its earlier build: `systemctl restart {name}` when nothing depends on it, or the next reboot");
-            }
-        }
-        return waiting;
-    }
+	// The parts of the system in place that only a boot brings into use.
+	public static Vector<string> boot(string booted, string current) {
+		Vector<string> waiting = [];
+		for part in ["kernel", "initrd", "kernel-modules"] {
+			string was = PendingChanges.tryReadLink(f"{booted}/{part}");
+			string now = PendingChanges.tryReadLink(f"{current}/{part}");
+			if (!was.isEmpty && !now.isEmpty && was != now) {
+				waiting.push(f"the {part} changed: the new one is used from the next reboot");
+			}
+		}
+		return waiting;
+	}
 
-    // What modules know to be waiting: each executable in the directory prints a line for each thing.
-    class Vector<string> hooks(string directory) {
-        Vector<string> waiting = [];
-        if (!FileSystem.isDir(directory)) { return waiting; }
-        for name in FileSystem.listDir(directory).sorted() {
-            var said = ChildProcess.run(PathTools.join(directory, name), [], timeoutMilliseconds=10000);
-            for line in Strings.split(said.stdout(), "\n") {
-                if (!line.trim().isEmpty()) { waiting.push(line.trim()); }
-            }
-        }
-        return waiting;
-    }
+	public static Vector<string> services(string unitDirectory) {
+		Vector<string> waiting = [];
+		if (!File.exists(unitDirectory) || !File.info(unitDirectory).isDirectory) {
+			return waiting;
+		}
+		for entry in Directory.list(unitDirectory) {
+			string name = entry.name;
+			if (!name.endsWith(".service")) {
+				continue;
+			}
+			string unitText = "";
+			try {
+				unitText = File.readText(entry.path);
+			} catch (IError ignored) {
+				continue;
+			}
+			if (!unitText.contains("X-RestartIfChanged=false")) {
+				continue;
+			}
+			string shown = Shell.runProgram("systemctl", ["show", name, "-p", "MainPID", "-p", "ExecStart"], timeoutMs = 5000).stdout;
+			string process = PendingChanges.field(shown, "MainPID");
+			if (process.isEmpty || process == "0") {
+				continue;
+			}
+			if (PendingChanges.earlierBuild(
+				PendingChanges.declaredProgram(PendingChanges.field(shown, "ExecStart")),
+				PendingChanges.tryReadLink(f"/proc/{process}/exe"),
+			)) {
+				waiting.push(f"{name} was left running and is still its earlier build: `systemctl restart {name}` when nothing depends on it, or the next reboot");
+			}
+		}
+		return waiting;
+	}
 
-    class Vector<string> all(string hooksDirectory = PendingChanges.hooksDirectory()) {
-        var waiting = PendingChanges.boot("/run/booted-system", "/run/current-system");
-        waiting.extend(PendingChanges.services("/etc/systemd/system"));
-        waiting.extend(PendingChanges.hooks(hooksDirectory));
-        return waiting;
-    }
+	// What modules know to be waiting: each executable in the directory prints a line for each thing.
+	public static Vector<string> hooks(string directory) {
+		Vector<string> waiting = [];
+		if (!File.exists(directory) || !File.info(directory).isDirectory) {
+			return waiting;
+		}
+		for entry in Directory.list(directory) {
+			ShellResult said = Shell.runProgram(entry.path, [], timeoutMs = 10000);
+			for line in said.stdout.split("\n") {
+				if (!line.trim().isEmpty) {
+					waiting.push(line.trim());
+				}
+			}
+		}
+		return waiting;
+	}
 
-    class void report(string hooksDirectory = PendingChanges.hooksDirectory()) {
-        var waiting = PendingChanges.all(hooksDirectory);
-        if (waiting.isEmpty()) { return; }
-        Console.log("In place, and not in effect yet:");
-        for line in waiting { Console.log(f"  - {line}"); }
-    }
+	public static Vector<string> all(string hooksDirectory = PendingChanges.hooksDirectory()) {
+		Vector<string> waiting = PendingChanges.boot("/run/booted-system", "/run/current-system");
+		for line in PendingChanges.services("/etc/systemd/system") {
+			waiting.push(line);
+		}
+		for line in PendingChanges.hooks(hooksDirectory) {
+			waiting.push(line);
+		}
+		return waiting;
+	}
+
+	public static void report(string hooksDirectory = PendingChanges.hooksDirectory()) {
+		Vector<string> waiting = PendingChanges.all(hooksDirectory);
+		if (waiting.isEmpty) {
+			return;
+		}
+		Console.print("In place, and not in effect yet:");
+		for line in waiting {
+			Console.print(f"  - {line}");
+		}
+	}
 }

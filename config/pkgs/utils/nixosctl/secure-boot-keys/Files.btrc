@@ -1,161 +1,213 @@
-import Library.System.FileSystem;
-import ./Archive.btrc;
+//! Symlink-safe descriptor traversal, stdin/stdout key I/O, and atomic no-overwrite bundle publication.
 
-class KeyPublicationSignals {
-    private KeySignalGuardHandle? guard = null;
+import Library.Core.Bytes.Hex;
+import Library.Crypto.SystemRandom;
+import Library.System.Terminal;
+import SecureBootKeys.{Archive, RawFiles};
 
-    public KeyPublicationSignals() {
-        var acquired = keySignalGuardAcquire();
-        if (acquired == null) { throw "Could not protect atomic key publication"; }
-        self.guard = acquired;
-    }
+/// Blocks SIGINT and SIGTERM during atomic Secure Boot key bundle publication.
+public class KeyPublicationSignals {
+	private KeySignalGuard? guard;
 
-    public void close() {
-        var current = self.guard;
-        if (current != null) {
-            keySignalGuardClose(current);
-            self.guard = null;
-        }
-    }
+	public KeyPublicationSignals() {
+		KeySignalGuard? acquired = keySignalGuardAcquire();
+		if (acquired == null) {
+			throw Error("Could not protect atomic key publication");
+		}
+		self.guard = acquired;
+	}
 
-    public void __del__() { self.close(); }
+	~KeyPublicationSignals() {
+		self.close();
+	}
+
+	@noThrow public void close() {
+		KeySignalGuard? current = self.guard;
+		if (current != null) {
+			try {
+				keySignalGuardClose(current);
+			} catch (IError ignored) {}
+			self.guard = null;
+		}
+	}
 }
 
-class KeyFiles {
-    class Vector<string> components(string path) {
-        if (!path.startsWith("/") || path == "/" || path == "/nix/store" || path.startsWith("/nix/store/")) {
-            throw "Use an absolute bundle path outside the Nix store";
-        }
-        Vector<string> parts = [];
-        var all = Strings.split(path, "/");
-        for (int index = 1; index < all.length; index++) {
-            var part = all.get(index);
-            if (part.isEmpty() || part == "." || part == "..") { throw "Bundle paths cannot contain empty or relative components"; }
-            parts.push(part);
-        }
-        return parts;
-    }
+/// Hardened file descriptor operations for reading and publishing Secure Boot key bundles.
+public class KeyFiles {
+	public static Vector<string> components(string path) {
+		if (!path.startsWith("/") || path == "/" || path == "/nix/store" || path.startsWith("/nix/store/")) {
+			throw Error("Use an absolute bundle path outside the Nix store");
+		}
+		Vector<string> parts = [];
+		Vector<string> all = path.split("/");
+		for (i64 index = 1; index < all.length; index += 1) {
+			string part = all[index];
+			if (part.isEmpty || part == "." || part == "..") {
+				throw Error("Bundle paths cannot contain empty or relative components");
+			}
+			parts.push(part);
+		}
+		return parts;
+	}
 
-    class Vector<string> parent(Vector<string> parts) {
-        Vector<string> result = [];
-        for (int index = 0; index < parts.length - 1; index++) { result.push(parts.get(index)); }
-        return result;
-    }
+	public static Vector<string> parent(Vector<string> parts) {
+		Vector<string> result = [];
+		for (i64 index = 0; index < parts.length - 1; index += 1) {
+			result.push(parts[index]);
+		}
+		return result;
+	}
 
-    class int openDirectory(Vector<string> parts, bool create = false, int initial = -1) {
-        var descriptor = keyFilesOpenInitialDirectory(initial);
-        if (descriptor < 0) {
-            throw "Bundle ancestors must be root-owned directories without group/other write access";
-        }
-        for part in parts {
-            descriptor = keyFilesStepDirectory(descriptor, part, create);
-            if (descriptor == -2) { throw "Could not sync bundle directory"; }
-            if (descriptor == -3) { throw "Could not create bundle directory"; }
-            if (descriptor < 0) {
-                throw "Bundle ancestors must be root-owned directories without group/other write access";
-            }
-        }
-        return descriptor;
-    }
+	public static i32 openDirectory(Vector<string> parts, bool create = false, i32 initial = -1) {
+		i32 descriptor = keyFilesOpenInitialDirectory(initial);
+		if (descriptor < 0) {
+			throw Error("Bundle ancestors must be root-owned directories without group/other write access");
+		}
+		for part in parts {
+			descriptor = keyFilesStepDirectory(descriptor, part, create);
+			if (descriptor == -2) {
+				throw Error("Could not sync bundle directory");
+			}
+			if (descriptor == -3) {
+				throw Error("Could not create bundle directory");
+			}
+			if (descriptor < 0) {
+				throw Error("Bundle ancestors must be root-owned directories without group/other write access");
+			}
+		}
+		return descriptor;
+	}
 
-    class bool stdinIsTty() {
-        return keyFilesStdinIsTty();
-    }
+	public static bool stdinIsTty() {
+		return Terminal.isTTY(0);
+	}
 
-    class Bytes readStdin(int limit) {
-        var handle = keyFilesReadStdin(limit);
-        if (handle == null) { throw "Could not read complete key bundle"; }
-        int code = keyBytesError(handle);
-        if (code == 2) { throw "Oversized key bundle input"; }
-        if (code != 0) { throw "Could not read complete key bundle"; }
-        var bytes = keyBytesData(handle);
-        return bytes == null ? Bytes() : bytes;
-    }
+	public static MemoryRange<u8> readStdin(i64 limit) {
+		MemoryRange<u8> buffer = MemoryRange.allocate<u8>(limit);
+		try {
+			var (count, code) = keyFilesReadStdin(buffer);
+			if (code == 2) {
+				throw Error("Oversized key bundle input");
+			}
+			if (code != 0 || count < 0) {
+				throw Error("Could not read complete key bundle");
+			}
+			return buffer.subrange(0, i64(count)).clone();
+		} finally {
+			buffer.wipe();
+		}
+	}
 
-    class void writeStdout(Bytes bytes) {
-        if (!keyFilesWriteStdoutHex(bytes.toHex())) {
-            throw "Could not write complete key bundle";
-        }
-    }
+	public static void writeStdout(const MemoryRange<u8> bytes) {
+		if (!keyFilesWriteStdout(bytes)) {
+			throw Error("Could not write complete key bundle");
+		}
+	}
 
-    class Map<string, Bytes> readBundle(string path) {
-        var bundle = KeyFiles.openDirectory(KeyFiles.components(path));
-        Map<string, Bytes> files = {};
-        try {
-            for name in KeyArchive.members() {
-                var parts = Strings.split(name, "/");
-                var parent = KeyFiles.openDirectory(KeyFiles.parent(parts), initial=bundle);
-                try {
-                    var handle = keyFilesReadMember(parent, parts.get(parts.length - 1), name.endsWith(".key"), 65536);
-                    if (handle == null) { throw "Could not open key bundle file"; }
-                    int code = keyBytesError(handle);
-                    if (code == 10) { throw "Could not open key bundle file"; }
-                    if (code == 11) { throw "Unsafe key bundle file type, ownership, link count, or permissions"; }
-                    if (code == 12) { throw "Empty key bundle file"; }
-                    if (code == 2) { throw "Oversized key bundle input"; }
-                    if (code != 0) { throw "Could not read complete key bundle"; }
-                    var bytes = keyBytesData(handle);
-                    if (bytes == null || bytes.isEmpty()) { throw "Empty key bundle file"; }
-                    files.put(name, bytes);
-                } finally { keyFilesCloseDescriptor(parent); }
-            }
-        } finally { keyFilesCloseDescriptor(bundle); }
-        return files;
-    }
+	public static Map<string, MemoryRange<u8>> readBundle(string path) {
+		i32 bundle = KeyFiles.openDirectory(KeyFiles.components(path));
+		Map<string, MemoryRange<u8>> files = {};
+		try {
+			for name in KeyArchive.members() {
+				Vector<string> parts = name.split("/");
+				i32 parent = KeyFiles.openDirectory(KeyFiles.parent(parts), false, bundle);
+				MemoryRange<u8> buffer = MemoryRange.allocate<u8>(65536);
+				try {
+					var (count, code) = keyFilesReadMember(parent, parts[parts.length - 1], name.endsWith(".key"), buffer);
+					if (code == 10) {
+						throw Error("Could not open key bundle file");
+					}
+					if (code == 11) {
+						throw Error("Unsafe key bundle file type, ownership, link count, or permissions");
+					}
+					if (code == 12) {
+						throw Error("Empty key bundle file");
+					}
+					if (code == 2) {
+						throw Error("Oversized key bundle input");
+					}
+					if (code != 0 || count <= 0) {
+						throw Error("Could not read complete key bundle");
+					}
+					files[name] = buffer.subrange(0, i64(count)).clone();
+				} finally {
+					buffer.wipe();
+					keyFilesCloseDescriptor(parent);
+				}
+			}
+		} finally {
+			keyFilesCloseDescriptor(bundle);
+		}
+		return files;
+	}
 
-    class string stagingName() {
-        var handle = keyFilesStagingName();
-        if (handle == null) { throw "Could not reserve key staging name"; }
-        var name = keyTextValue(handle);
-        if (name == null || name.isEmpty()) { throw "Could not reserve key staging name"; }
-        return name;
-    }
+	public static string stagingName() {
+		return f".secure-boot-keys-{Hex.encode(SystemRandom.bytes(16))}";
+	}
 
-    class void publish(Map<string, Bytes> files, string path) {
-        // Finish or clean up the private staging tree before honoring termination.
-        var signals = KeyPublicationSignals();
-        var parts = KeyFiles.components(path);
-        var parent = KeyFiles.openDirectory(KeyFiles.parent(parts), create=true);
-        var name = parts.get(parts.length - 1);
-        var staged = KeyFiles.stagingName();
-        var stage = -1;
-        var created = false;
-        var published = false;
-        try {
-            if (!keyFilesDestinationAbsent(parent, name)) {
-                throw "Destination already exists or cannot be checked; no keys were overwritten";
-            }
-            if (!keyFilesCreateStagingRoot(parent, staged)) {
-                throw "Could not create private key staging directory";
-            }
-            created = true;
-            stage = KeyFiles.openDirectory([staged], initial=parent);
-            for member in KeyArchive.members() {
-                var relative = Strings.split(member, "/");
-                var directory = KeyFiles.openDirectory(KeyFiles.parent(relative), create=true, initial=stage);
-                try {
-                    int written = keyFilesWriteStagedMemberHex(directory, relative.get(relative.length - 1), files.get(member).toHex());
-                    if (written == -1) { throw "Could not stage key bundle file"; }
-                    if (written == -2) { throw "Could not write complete key bundle"; }
-                    if (written != 0) { throw "Could not sync key bundle file"; }
-                } finally { keyFilesCloseDescriptor(directory); }
-            }
-            if (!keyFilesPublishStaged(parent, stage, staged, name)) {
-                throw "Could not atomically publish key bundle; no existing keys were overwritten";
-            }
-            published = true;
-            if (!keyFilesSyncDirectory(parent)) {
-                throw "Key bundle was published but its directory could not be synced";
-            }
-        } finally {
-            if (!published && stage >= 0) {
-                for member in KeyArchive.members() { keyFilesRemoveStagedFile(stage, member); }
-                for directory in ["keys/db", "keys/KEK", "keys/PK", "keys"] { keyFilesRemoveStagedDirectory(stage, directory); }
-            }
-            keyFilesCloseDescriptor(stage);
-            if (!published && created) { keyFilesRemoveStagedDirectory(parent, staged); }
-            keyFilesCloseDescriptor(parent);
-            signals.close();
-        }
-    }
+	public static void publish(Map<string, MemoryRange<u8>> files, string path) {
+		// Finish or clean up the private staging tree before honoring termination.
+		KeyPublicationSignals signals = KeyPublicationSignals();
+		Vector<string> parts = KeyFiles.components(path);
+		i32 parent = KeyFiles.openDirectory(KeyFiles.parent(parts), true);
+		string name = parts[parts.length - 1];
+		string staged = KeyFiles.stagingName();
+		i32 stage = -1;
+		bool created = false;
+		bool published = false;
+		try {
+			if (!keyFilesDestinationAbsent(parent, name)) {
+				throw Error("Destination already exists or cannot be checked; no keys were overwritten");
+			}
+			if (!keyFilesCreateStagingRoot(parent, staged)) {
+				throw Error("Could not create private key staging directory");
+			}
+			created = true;
+			stage = KeyFiles.openDirectory([staged], false, parent);
+			for member in KeyArchive.members() {
+				MemoryRange<u8>? data = files[member];
+				if (data == null) {
+					throw Error("Missing key bundle member");
+				}
+				Vector<string> relative = member.split("/");
+				i32 directory = KeyFiles.openDirectory(KeyFiles.parent(relative), true, stage);
+				try {
+					i32 written = keyFilesWriteStagedMember(directory, relative[relative.length - 1], data);
+					if (written == -1) {
+						throw Error("Could not stage key bundle file");
+					}
+					if (written == -2) {
+						throw Error("Could not write complete key bundle");
+					}
+					if (written != 0) {
+						throw Error("Could not sync key bundle file");
+					}
+				} finally {
+					keyFilesCloseDescriptor(directory);
+				}
+			}
+			if (!keyFilesPublishStaged(parent, stage, staged, name)) {
+				throw Error("Could not atomically publish key bundle; no existing keys were overwritten");
+			}
+			published = true;
+			if (!keyFilesSyncDirectory(parent)) {
+				throw Error("Key bundle was published but its directory could not be synced");
+			}
+		} finally {
+			if (!published && stage >= 0) {
+				for member in KeyArchive.members() {
+					keyFilesRemoveStagedFile(stage, member);
+				}
+				for directory in ["keys/db", "keys/KEK", "keys/PK", "keys"] {
+					keyFilesRemoveStagedDirectory(stage, directory);
+				}
+			}
+			keyFilesCloseDescriptor(stage);
+			if (!published && created) {
+				keyFilesRemoveStagedDirectory(parent, staged);
+			}
+			keyFilesCloseDescriptor(parent);
+			signals.close();
+		}
+	}
 }

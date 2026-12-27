@@ -5,8 +5,7 @@
 let
   pkgs = import inputs.nixpkgs { inherit system; config.allowUnfree = true; };
   lib = inputs.nixpkgs.lib;
-  btrcpy = inputs.btrc.packages.${system}.btrcpy;
-  nixosctl = import ../../../pkgs/utils/nixosctl/package.nix { inherit pkgs lib inputs btrcpy; };
+  nixosctl = import ../../../pkgs/utils/nixosctl/package.nix { inherit pkgs lib inputs; };
   # What goes to /etc/nixos: everything an install evaluates or builds, and not the prose. The image
   # is rebuilt when this changes, and every test that boots it runs again; a README is no reason to.
   repository = builtins.path {

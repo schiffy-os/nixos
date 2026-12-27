@@ -18,11 +18,17 @@ let
     src = lib.fileset.toSource {
       root = ../..;
       fileset = lib.fileset.unions [
-        ./sleep/Main.btrc ./sleep/Controller.btrc ./sleep/State.btrc ./sleep/btrc.toml ./sleep/btrc.lock
-        (import ../../pkgs/utils/nixosctl/library.nix { inherit lib; }) ../../pkgs/utils/nixosctl/btrc.toml ../../pkgs/utils/nixosctl/btrc.lock
+        ./sleep/btrc.toml
+        ./sleep/Controller.btrc
+        ./sleep/State.btrc
+        ./sleep/bin/sleep-lock
+        (import ../../pkgs/utils/nixosctl/library.nix { inherit lib; })
+        ../../lib/support
       ];
     };
-    programs.sleep-lock = "system/nixos/sleep/Main.btrc";
+    package = "system/nixos/sleep/bin/sleep-lock";
+    binName = "sleep-lock";
+    buildInputs = [ pkgs.libxcrypt ];
     wrapperArgs = [ "--add-flags" (toString configuration) ];
   };
   controller = "${controllerPackage}/bin/sleep-lock";

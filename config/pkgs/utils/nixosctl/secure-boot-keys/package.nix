@@ -1,11 +1,14 @@
-{ pkgs, inputs, btrcpy }:
-(inputs.btrc.lib.buildPackageWith { inherit pkgs btrcpy; btrc-native-plan = null; }) {
+{ pkgs, inputs }:
+(inputs.btrc.lib.buildPackage pkgs) {
   name = "nixosctl-secure-boot-keys";
   src = pkgs.lib.fileset.toSource {
-    root = ./.;
-    fileset = pkgs.lib.fileset.unions [ ./Main.btrc ./Archive.btrc ./Files.btrc ./Crypto.btrc ./btrc.toml ./btrc.lock ./crypto.h ./files.h ];
+    root = ../../../../..;
+    fileset = pkgs.lib.fileset.unions [
+      ./.
+      ../../../../lib/support
+    ];
   };
-  programs.nixosctl-secure-boot-keys = "Main.btrc";
+  package = "config/pkgs/utils/nixosctl/secure-boot-keys/bin/keys";
+  binName = "nixosctl-secure-boot-keys";
   buildInputs = [ pkgs.openssl ];
-  linkFlags = [ "-lcrypto" ];
 }

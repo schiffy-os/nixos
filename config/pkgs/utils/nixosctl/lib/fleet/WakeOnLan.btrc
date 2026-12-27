@@ -1,61 +1,62 @@
-import Library.Core.Bytes;
-import Library.Core.Text.Strings;
-import Library.Net.Sockets;
+//! Wake-on-LAN MAC parsing, magic packet construction, and IPv4 UDP broadcast delivery.
 
-class WakeOnLan {
-    class Bytes? parseMac(string mac) {
-        var trimmed = mac.trim();
-        if (trimmed.length != 17) { return null; }
-        char separator = trimmed[2];
-        if (separator != ':' && separator != '-') { return null; }
-        var separatorText = separator == ':' ? ":" : "-";
-        var octets = Strings.split(trimmed, separatorText);
-        if (octets.length != 6) { return null; }
-        var rawHex = StringBuilder();
-        for octet in octets {
-            if (octet.length != 2) { return null; }
-            if (Bytes.hexValue(octet[0]) < 0 || Bytes.hexValue(octet[1]) < 0) { return null; }
-            rawHex.append(octet);
-        }
-        var parsed = Bytes.fromHex(rawHex.toString());
-        if (parsed == null || parsed.length != 6) { return null; }
-        return parsed;
-    }
+import Library.Core.Bytes.{ByteWriter, Hex};
+import Library.Net.IPAddr;
+import NixosSupport.UdpBroadcast;
 
-    class Bytes magicPacket(string mac) {
-        var address = WakeOnLan.parseMac(mac);
-        if (address == null) {
-            throw f"Invalid MAC address '{mac}' (expected six hex octets separated by ':' or '-')";
-        }
-        var packet = Bytes();
-        packet.reserve(102);
-        for (int i = 0; i < 6; i++) {
-            packet.push(0xFF);
-        }
-        for (int repeat = 0; repeat < 16; repeat++) {
-            packet.appendBytes(address);
-        }
-        return packet;
-    }
+/// Builds and broadcasts 102-byte Wake-on-LAN magic packets.
+public class WakeOnLan {
+	public static MemoryRange<u8>? parseMac(string mac) {
+		string trimmed = mac.trim();
+		if (trimmed.length != 17) {
+			return null;
+		}
+		u8 separator = trimmed.byteAt(2);
+		if (separator != ':' && separator != '-') {
+			return null;
+		}
+		string separatorText = separator == ':' ? ":" : "-";
+		Vector<string> octets = trimmed.split(separatorText);
+		if (octets.length != 6) {
+			return null;
+		}
+		StringBuilder rawHex = StringBuilder(12);
+		for octet in octets {
+			if (octet.length != 2) {
+				return null;
+			}
+			rawHex.append(octet);
+		}
+		try {
+			MemoryRange<u8> parsed = Hex.decode(rawHex.toString());
+			return parsed.length == 6 ? parsed : null;
+		} catch (IError ignored) {
+			return null;
+		}
+	}
 
-    @blocking(io)
-    class bool send(string ipv4Address, int port, Bytes packet) {
-        if (ipv4Address.isEmpty() || port <= 0 || port > 65535 || packet.isEmpty()) {
-            return false;
-        }
-        var target = IPv4Address.parse(ipv4Address);
-        if (target == null) { return false; }
-        try {
-            var socket = UDPSocket.open();
-            if (!socket.setBroadcast(true)) {
-                socket.close();
-                return false;
-            }
-            var sent = socket.sendTo(target, port, packet);
-            socket.close();
-            return sent == packet.length;
-        } catch (string _) {
-            return false;
-        }
-    }
+	public static MemoryRange<u8> magicPacket(string mac) {
+		MemoryRange<u8>? address = WakeOnLan.parseMac(mac);
+		if (address == null) {
+			throw Error(f"Invalid MAC address '{mac}' (expected six hex octets separated by ':' or '-')");
+		}
+		ByteWriter packet = ByteWriter(102);
+		for (i64 i = 0; i < 6; i += 1) {
+			packet.writeU8(0xFF);
+		}
+		for (i64 repeat = 0; repeat < 16; repeat += 1) {
+			packet.writeBytes(address);
+		}
+		return packet.toMemoryRange();
+	}
+
+	public static bool send(string ipv4Address, i64 port, const MemoryRange<u8> packet) {
+		if (ipv4Address.isEmpty || port <= 0 || port > 65535 || packet.isEmpty) {
+			return false;
+		}
+		if (IPv4Addr.tryParse(ipv4Address) == null) {
+			return false;
+		}
+		return UdpBroadcast.send(ipv4Address, port, packet);
+	}
 }

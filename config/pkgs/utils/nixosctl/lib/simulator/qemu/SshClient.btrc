@@ -1,117 +1,123 @@
-import Library.System.FileSystem;
-import Library.System.Process;
-import ../../core/NixosLog.btrc;
-import ../Spec.btrc;
+//! SSH, SCP, QMP, workspace sync, and host shell execution helpers for QEMU E2E VMs.
 
-class SshClient {
-    public VmTestSpec spec;
-    public UnixShell shell;
+import Library.System.{File, Path, ShellWords};
+import NixosCtlLab.spec.VmTestSpec;
+import NixosCtlLib.core.NixosLog;
+import NixosSupport.Shell;
 
-    public SshClient(VmTestSpec spec) {
-        self.spec = spec;
-        self.shell = UnixShell();
-    }
+/// Runs guest SSH/SCP/QMP commands and host-side commands for a VM test spec.
+public class SshClient {
+	public VmTestSpec spec;
 
-    public string sshKeyPath() { return PathTools.join(self.spec.workDir, "id_ed25519"); }
-    public string qmpPath() { return PathTools.join(self.spec.workDir, "qmp.sock"); }
-    public string workspaceRoot() { return self.spec.args.getOrDefault("workspaceRoot", "."); }
+	public SshClient(VmTestSpec spec) {
+		self.spec = spec;
+	}
 
-    public Vector<string> sshOptionList() {
-        Vector<string> opts = [];
-        opts.push("-F"); opts.push("/dev/null");  /* nothing from the host's ssh configuration: a VM is reached the same way everywhere */
-        opts.push("-o"); opts.push("StrictHostKeyChecking=no");
-        opts.push("-o"); opts.push("UserKnownHostsFile=/dev/null");
-        opts.push("-o"); opts.push("LogLevel=ERROR");
-        opts.push("-o"); opts.push("BatchMode=yes");
-        opts.push("-o"); opts.push("IdentitiesOnly=yes");
-        opts.push("-o"); opts.push("IdentityAgent=none");  /* never block on the host's 1Password agent */
-        opts.push("-o"); opts.push("ConnectTimeout=3");
-        opts.push("-o"); opts.push("ConnectionAttempts=1");
-        opts.push("-i"); opts.push(self.sshKeyPath());
-        return opts;
-    }
+	public string sshKeyPath() {
+		return Path.join(self.spec.workDir, "id_ed25519");
+	}
 
-    public string sshOptionsForShell() {
-        Vector<string> quoted = [];
-        var opts = self.sshOptionList();
-        for opt in opts {
-            quoted.push(ShellWords.quote(opt));
-        }
-        return quoted.join(" ");
-    }
+	public string qmpPath() {
+		return Path.join(self.spec.workDir, "qmp.sock");
+	}
 
-    public Command addSshOptions(Command sshCommand) {
-        var opts = self.sshOptionList();
-        for opt in opts {
-            sshCommand.arg(opt);
-        }
-        return sshCommand;
-    }
+	public string workspaceRoot() {
+		return self.spec.args["workspaceRoot"] || ".";
+	}
 
-    public ExecResult sshWithTimeout(string command, bool checkStatus, int timeoutSeconds) {
-        // Command quotes argv[0], so the executable stands alone and the rest are arguments.
-        var sshCommand = self.addSshOptions(Command("timeout").args([f"{timeoutSeconds}", "ssh", "-p", f"{self.spec.sshPort}"]))
-            .args(["root@localhost", command]);
-        var result = self.shell.run(sshCommand, logFailure=checkStatus);
-        return result;
-    }
+	public Vector<string> sshOptionList() {
+		return [
+			"-F",
+			"/dev/null", // nothing from the host's ssh configuration: a VM is reached the same way everywhere
+			"-o",
+			"StrictHostKeyChecking=no",
+			"-o",
+			"UserKnownHostsFile=/dev/null",
+			"-o",
+			"LogLevel=ERROR",
+			"-o",
+			"BatchMode=yes",
+			"-o",
+			"IdentitiesOnly=yes",
+			"-o",
+			"IdentityAgent=none", // never block on the host's 1Password agent
+			"-o",
+			"ConnectTimeout=3",
+			"-o",
+			"ConnectionAttempts=1",
+			"-i",
+			self.sshKeyPath(),
+		];
+	}
 
-    public ExecResult ssh(string command, bool checkStatus) {
-        return self.sshWithTimeout(command, checkStatus, 5);
-    }
+	public string sshOptionsForShell() {
+		Vector<string> quoted = [];
+		for opt in self.sshOptionList() {
+			quoted.push(ShellWords.quote(opt));
+		}
+		return string.join(quoted, " ");
+	}
 
-    public ExecResult host(string command, bool checkStatus, int timeoutSeconds = 0) {
-        return self.shell.run(command, logFailure=checkStatus, timeoutMilliseconds=timeoutSeconds * 1000);
-    }
+	public ShellCommand addSshOptions(ShellCommand sshCommand) {
+		return sshCommand.args(self.sshOptionList());
+	}
 
-    public ExecResult qmp(string command, int timeoutSeconds) {
-        if (!FileSystem.exists(self.qmpPath())) {
-            return ExecResult(1, "", "QMP socket does not exist: " + self.qmpPath(), "");
-        }
-        var payload = "{\"execute\":\"qmp_capabilities\"}\n" + command + "\n";
-        var rendered = "printf %s "
-            + ShellWords.quote(payload)
-            + " | timeout "
-            + Strings.fromInt(timeoutSeconds)
-            + " socat - "
-            + ShellWords.quote("UNIX-CONNECT:" + self.qmpPath());
-        return self.shell.run(rendered, logFailure=false);
-    }
+	public ShellResult sshWithTimeout(string command, bool checkStatus, i64 timeoutSeconds) {
+		ShellCommand sshCommand = self.addSshOptions(ShellCommand("timeout").args([f"{timeoutSeconds}", "ssh", "-p", f"{self.spec.sshPort}"])).args(["root@localhost", command]);
+		ShellResult result = sshCommand.run();
+		if (checkStatus && !result.isOk) {
+			NixosLog.error(f"ssh command failed ({result.code}): {result.stderr.trim()}");
+		}
+		return result;
+	}
 
-    public void copyWorkspace(string localPath, string remotePath) {
-        var source = localPath.isEmpty() ? ".." : localPath;
-        var target = remotePath.isEmpty() ? "/etc/nixos" : remotePath;
-        var quotedTarget = ShellWords.quote(target);
-        var remote = "mkdir -p " + quotedTarget
-            + " && tar xzf - --no-same-owner -C " + quotedTarget
-            + " && if [ -d " + quotedTarget + "/.git ] && command -v git >/dev/null 2>&1; then git -C " + quotedTarget + " add -A; fi";
-        // Include modified and new source files, but never ignored build output,
-        // VM disks, host identity or secrets. Deleted tracked paths are skipped.
-        var tar = "cd " + ShellWords.quote(source)
-            + " && git ls-files --cached --others --exclude-standard --deduplicate -z -- . ':!:config.json' ':!:secrets'"
-            + " | while IFS= read -r -d '' path; do if [ -e \"$path\" ] || [ -L \"$path\" ]; then printf '%s\\0' \"$path\"; fi; done"
-            + " | tar --null --no-recursion -T - -czf -";
-        var ssh = "ssh -p "
-            + Strings.fromInt(self.spec.sshPort)
-            + " "
-            + self.sshOptionsForShell()
-            + " root@localhost "
-            + ShellWords.quote(remote);
-        var result = self.shell.run("bash -o pipefail -c " + ShellWords.quote("(" + tar + ") | " + ssh), stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) { NixosLog.fatal("Failed to copy workspace into VM"); }
-    }
+	public ShellResult ssh(string command, bool checkStatus) {
+		return self.sshWithTimeout(command, checkStatus, 5);
+	}
 
-    public void copyTo(string localPath, string remotePath) {
-        var copyCommand = self.addSshOptions(Command("scp").args(["-r", "-P", f"{self.spec.sshPort}"]))
-            .args([localPath, f"root@localhost:{remotePath}"]);
-        var result = self.shell.run(copyCommand, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) { NixosLog.fatal("Failed to copy file to VM"); }
-    }
+	public ShellResult host(string command, bool checkStatus, i64 timeoutSeconds = 0) {
+		i32? timeout = timeoutSeconds > 0 ? i32(timeoutSeconds * 1000) : null;
+		ShellResult result = Shell.run(command, timeoutMs = timeout);
+		if (checkStatus && !result.isOk) {
+			NixosLog.error(f"host command failed ({result.code}): {result.stderr.trim()}");
+		}
+		return result;
+	}
 
-    public void copyFrom(string remotePath, string localPath) {
-        var copyCommand = self.addSshOptions(Command("scp").args(["-r", "-P", f"{self.spec.sshPort}"]))
-            .args([f"root@localhost:{remotePath}", localPath]);
-        var result = self.shell.run(copyCommand, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) { NixosLog.fatal("Failed to copy file from VM"); }
-    }
+	public ShellResult qmp(string command, i64 timeoutSeconds) {
+		if (!File.exists(self.qmpPath())) {
+			return ShellResult(1, "", "QMP socket does not exist: " + self.qmpPath());
+		}
+		string payload = "{\"execute\":\"qmp_capabilities\"}\n" + command + "\n";
+		string rendered = "printf %s " + ShellWords.quote(payload) + f" | timeout {timeoutSeconds} socat - " + ShellWords.quote("UNIX-CONNECT:" + self.qmpPath());
+		return Shell.run(rendered);
+	}
+
+	public void copyWorkspace(string localPath, string remotePath) {
+		string source = localPath.isEmpty ? ".." : localPath;
+		string target = remotePath.isEmpty ? "/etc/nixos" : remotePath;
+		string quotedTarget = ShellWords.quote(target);
+		string remote = "mkdir -p " + quotedTarget + " && tar xzf - --no-same-owner -C " + quotedTarget + " && if [ -d " + quotedTarget + "/.git ] && command -v git >/dev/null 2>&1; then git -C " + quotedTarget + " add -A; fi";
+		// Include modified and new source files, but never ignored build output,
+		// VM disks, host identity or secrets. Deleted tracked paths are skipped.
+		string tar = "cd " + ShellWords.quote(source) + " && git ls-files --cached --others --exclude-standard --deduplicate -z -- . ':!:config.json' ':!:secrets'" + " | while IFS= read -r -d '' path; do if [ -e \"$path\" ] || [ -L \"$path\" ]; then printf '%s\\0' \"$path\"; fi; done" + " | tar --null --no-recursion -T - -czf -";
+		string ssh = f"ssh -p {self.spec.sshPort} {self.sshOptionsForShell()} root@localhost {ShellWords.quote(remote)}";
+		if (!Shell.run("bash -o pipefail -c " + ShellWords.quote("(" + tar + ") | " + ssh), stream = true).isOk) {
+			NixosLog.fatal("Failed to copy workspace into VM");
+		}
+	}
+
+	public void copyTo(string localPath, string remotePath) {
+		ShellCommand copyCommand = self.addSshOptions(ShellCommand("scp").args(["-r", "-P", f"{self.spec.sshPort}"])).args([localPath, f"root@localhost:{remotePath}"]);
+		if (!copyCommand.run(stream = true).isOk) {
+			NixosLog.fatal("Failed to copy file to VM");
+		}
+	}
+
+	public void copyFrom(string remotePath, string localPath) {
+		ShellCommand copyCommand = self.addSshOptions(ShellCommand("scp").args(["-r", "-P", f"{self.spec.sshPort}"])).args([f"root@localhost:{remotePath}", localPath]);
+		if (!copyCommand.run(stream = true).isOk) {
+			NixosLog.fatal("Failed to copy file from VM");
+		}
+	}
 }

@@ -1,0 +1,129 @@
+//! Lifecycle wrapper around a spawned `ChildProcess` that supports non-blocking polling, graceful stop, and storage in collections.
+
+import Library.Core.Concurrency.{Atomic, Task};
+import Library.Core.Data.{JSON, JSONNode};
+import Library.System.Process;
+
+/// Tracks a running background child process with lock-free polling and graceful stop.
+public class BackgroundChild {
+	private const Atomic<bool> finished;
+	private const Atomic<bool> stopRequested;
+	private const Atomic<i64> stopGraceMs;
+	private const Atomic<i32> exitCode;
+	private const VoidTask runner;
+
+	private BackgroundChild(
+		Atomic<bool> finished,
+		Atomic<bool> stopRequested,
+		Atomic<i64> stopGraceMs,
+		Atomic<i32> exitCode,
+		VoidTask runner,
+	) {
+		self.finished = finished;
+		self.stopRequested = stopRequested;
+		self.stopGraceMs = stopGraceMs;
+		self.exitCode = exitCode;
+		self.runner = runner;
+	}
+
+	~BackgroundChild() {
+		self.close();
+	}
+
+	public static BackgroundChild start(
+		string program,
+		Vector<string> args,
+		Map<string, string>? env = null,
+		string? cwd = null,
+	) {
+		const Atomic<bool> finished = Atomic<bool>(false);
+		const Atomic<bool> stopRequested = Atomic<bool>(false);
+		const Atomic<i64> stopGraceMs = Atomic<i64>(2000);
+		const Atomic<i32> exitCode = Atomic<i32>(1);
+		Vector<JSONValue> argItems = [];
+		for arg in args {
+			argItems.push(JSONValue.Text(arg));
+		}
+		const string encodedArgs = JSON.stringify(JSONValue.Array(argItems));
+		const bool hasEnv = env != null;
+		string rawEnv = "{}";
+		if (env != null) {
+			Map<string, JSONValue> envObj = {};
+			for k, v in env {
+				envObj[k] = JSONValue.Text(v);
+			}
+			rawEnv = JSON.stringify(JSONValue.Object(envObj));
+		}
+		const string encodedEnv = rawEnv;
+		const string prog = program;
+		const string? cwdCopy = cwd;
+		VoidTask runner = spawn(() => {
+			try {
+				Vector<string> childArgs = [];
+				for item in JSON.read(encodedArgs).items {
+					childArgs.push(item.text);
+				}
+				Map<string, string>? childEnv = null;
+				if (hasEnv) {
+					Map<string, string> built = {};
+					for field in JSON.read(encodedEnv).fields {
+						built[field.key] = field.value.text;
+					}
+					childEnv = built;
+				}
+				ChildProcess child = Process.spawn(prog, childArgs, env = childEnv, cwd = cwdCopy);
+				try {
+					while (!stopRequested.get()) {
+						i32? status = child.waitFor(50);
+						if (status != null) {
+							exitCode.set(status);
+							break;
+						}
+					}
+					if (stopRequested.get()) {
+						exitCode.set(child.stop(stopGraceMs.get()));
+					}
+				} finally {
+					child.close();
+				}
+			} catch (IError ignored) {
+				exitCode.set(127);
+			} finally {
+				finished.set(true);
+			}
+		});
+		return BackgroundChild(finished, stopRequested, stopGraceMs, exitCode, runner);
+	}
+
+	public bool running() {
+		return !self.finished.get();
+	}
+
+	public i32 wait() {
+		try {
+			self.runner.join();
+		} catch (IError ignored) {}
+		return self.exitCode.get();
+	}
+
+	public i32 code() {
+		return self.wait();
+	}
+
+	public void stop(i64 graceMs = 2000) {
+		self.stopGraceMs.set(graceMs);
+		self.stopRequested.set(true);
+		try {
+			self.runner.join();
+		} catch (IError ignored) {}
+	}
+
+	@noThrow public void close() {
+		if (!self.finished.get()) {
+			self.stopRequested.set(true);
+		}
+		try {
+			self.runner.join();
+		} catch (IError ignored) {}
+	}
+}

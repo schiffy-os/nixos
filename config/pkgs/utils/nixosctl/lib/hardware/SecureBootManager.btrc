@@ -1,326 +1,452 @@
-import Library.System.FileSystem;
-import Library.System.Process;
-import ../core/Interactive.btrc;
-import ../core/NixosLog.btrc;
-import ../NixosConfig.btrc;
-import ../NixosRebuilder.btrc;
-import ../RootSecretFile.btrc;
-import ./SecureBootVerification.btrc;
+//! Orchestrates Lanzaboote image signing, firmware key enrollment, PK removal, and status checks.
 
-class SecureBootManager {
-    public NixosConfig config;
-    public UnixShell shell = UnixShell();
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{Directory, File, Path, ShellWords};
+import NixosCtlLib.{NixosConfig, NixosRebuilder, RootSecretFile};
+import NixosCtlLib.core.{Interactive, NixosLog};
+import NixosCtlLib.hardware.SecureBootVerification;
+import NixosSupport.{ByteCheck, FileLock, Shell};
 
-    public SecureBootManager(NixosConfig config) { self.config = config; }
-    public string bundle() { return self.config.evalString("config.settings.boot.pkiBundle"); }
-    public string dbPublicKey() { return PathTools.join(self.bundle(), "keys/db/db.pem"); }
+/// Manages Secure Boot key ownership, signed boot artifacts, and firmware PK/KEK/db enrollment.
+public class SecureBootManager {
+	public NixosConfig config;
 
-    public ExecResult sbctl(string arguments) {
-        // Explicit configuration also works before installing the signed target.
-        // JSON is valid YAML; the pipe contains paths, never private key bytes.
-        var configuration = JSONValue.makeObject();
-        configuration.set("keydir", JSONValue.makeString(PathTools.join(self.bundle(), "keys")));
-        configuration.set("guid", JSONValue.makeString(PathTools.join(self.bundle(), "GUID")));
-        var result = self.shell.run(f"sbctl --config /dev/stdin {arguments}", stdin=configuration.stringify(),
-            stderr=COMMAND_OUTPUT_COLLECT, maxStderrBytes=16384, logFailure=false);
-        if (!result.ok()) { throw f"sbctl {arguments} failed ({result.code}): {result.stderr().trim()}"; }
-        return result;
-    }
+	public SecureBootManager(NixosConfig config) {
+		self.config = config;
+	}
 
-    public JSONValue keys(bool create) {
-        var bundle = self.bundle();
-        if (!bundle.startsWith("/") || bundle.endsWith("/")) { throw "Secure Boot key bundle must be an absolute directory"; }
-        var parent = "/";
-        for component in Strings.split(bundle, "/") {
-            if (component.isEmpty()) { continue; }
-            if (component == "." || component == "..") { throw "Invalid Secure Boot key bundle path"; }
-            parent = PathTools.join(parent, component);
-            if (!FileStatus(parent).isMissing()) { RootSecretFile.requireRootDirectory(parent); }
-        }
-        var missing = FileStatus(bundle + "/GUID").isMissing() && FileStatus(bundle + "/keys").isMissing();
-        if (missing && !create) { return JSONValue.makeNull(); }
-        if (missing) { self.sbctl("create-keys"); }
-        // Existing partial/corrupt bundles are rejected, never regenerated.
-        var report = self.shell.run(f"nixosctl-secure-boot-keys verify {ShellWords.quote(bundle)}",
-            stderr=COMMAND_OUTPUT_COLLECT, throwOnFailure=true);
-        var result = JSONValue.parse(report.stdout());
-        for name in ["PK", "KEK", "db"] {
-            SecureBootVerification.fingerprint(result.get("certificateSha256").get(name).asString());
-        }
-        return result;
-    }
+	public string bundle() {
+		return self.config.evalString("config.settings.boot.pkiBundle");
+	}
 
-    public Map<string, Bytes> databases() {
-        Map<string, Bytes> result = {};
-        for name in ["PK", "KEK", "db"] { result.put(name, SecureBootVerification.readDatabase(name)); }
-        return result;
-    }
+	public string dbPublicKey() {
+		return Path.join(self.bundle(), "keys/db/db.pem");
+	}
 
-    public bool owns(Map<string, Bytes> databases, JSONValue report, string name) {
-        if (report.isNull()) { return false; }
-        return SecureBootVerification.owns(SecureBootVerification.database(databases.get(name)),
-            report.get("certificateSha256").get(name).asString());
-    }
+	static bool bytesEqual(const MemoryRange<u8> left, const MemoryRange<u8> right) {
+		if (left.length != right.length) {
+			return false;
+		}
+		for (i64 i = 0; i < left.length; i += 1) {
+			if (left[i] != right[i]) {
+				return false;
+			}
+		}
+		return true;
+	}
 
-    public void requireOwnership(Map<string, Bytes> databases, JSONValue report) {
-        for name in ["PK", "KEK", "db"] {
-            if (!databases.get(name).isEmpty() && !self.owns(databases, report, name)) {
-                throw f"Firmware {name} is not exclusively owned by this key bundle; restore the matching keys or inspect firmware policy before changing it";
-            }
-        }
-    }
+	static bool pathMissing(string path) {
+		try {
+			File.linkInfo(path);
+			return false;
+		} catch (PlatformError error) {
+			return error.kind == ErrorKind.NotFound;
+		}
+	}
 
-    public void requireUnchanged(Map<string, Bytes> expected, Map<string, Bytes> actual, Vector<string> names) {
-        for name in names {
-            if (expected.get(name) != actual.get(name)) { throw f"Firmware {name} changed unexpectedly"; }
-        }
-    }
+	public ShellResult sbctl(string arguments) {
+		// Explicit configuration also works before installing the signed target.
+		// JSON is valid YAML; the pipe contains paths, never private key bytes.
+		Map<string, JSONValue> configuration = {};
+		configuration["keydir"] = JSONValue.Text(Path.join(self.bundle(), "keys"));
+		configuration["guid"] = JSONValue.Text(Path.join(self.bundle(), "GUID"));
+		ShellResult result = Shell.run(
+			f"sbctl --config /dev/stdin {arguments}",
+			stdin = JSON.stringify(JSONValue.Object(configuration)),
+		);
+		if (!result.isOk) {
+			throw Error(f"sbctl {arguments} failed ({result.code}): {result.stderr.trim()}");
+		}
+		return result;
+	}
 
-    public void requireSafeGeneration(string system) {
-        var resolved = FileSystem.realPath(system);
-        if (!resolved.startsWith("/nix/store/") || !FileSystem.isFile(resolved + "/init")) {
-            throw f"Cannot identify retained system {system}; boot the signed generation and rebuild/prune the old boot menu";
-        }
-        if (FileSystem.exists(resolved + "/etc/systemd/system/prepare-sb-auto-enroll.service") ||
-            FileSystem.exists(resolved + "/etc/systemd/system/multi-user.target.wants/prepare-sb-auto-enroll.service")) {
-            throw f"Retained system can recreate automatic enrollment: {resolved}; boot a signed generation with enrollment off, then rebuild/prune unsafe entries";
-        }
-    }
+	public JSONValue? keys(bool create) {
+		string bundle = self.bundle();
+		if (!bundle.startsWith("/") || bundle.endsWith("/")) {
+			throw Error("Secure Boot key bundle must be an absolute directory");
+		}
+		string parent = "/";
+		for component in bundle.split("/") {
+			if (component.isEmpty) {
+				continue;
+			}
+			if (component == "." || component == "..") {
+				throw Error("Invalid Secure Boot key bundle path");
+			}
+			parent = Path.join(parent, component);
+			if (!SecureBootManager.pathMissing(parent)) {
+				RootSecretFile.requireRootDirectory(parent);
+			}
+		}
+		bool missing = SecureBootManager.pathMissing(bundle + "/GUID") && SecureBootManager.pathMissing(bundle + "/keys");
+		if (missing && !create) {
+			return null;
+		}
+		if (missing) {
+			self.sbctl("create-keys");
+		}
+		// Existing partial/corrupt bundles are rejected, never regenerated.
+		ShellResult report = Shell.run(f"nixosctl-secure-boot-keys verify {ShellWords.quote(bundle)}", throwOnFailure = true);
+		JSONValue result = JSON.parse(report.stdout);
+		JSONNode view = JSON.view(result);
+		for name in ["PK", "KEK", "db"] {
+			SecureBootVerification.fingerprint(view["certificateSha256"][name].text);
+		}
+		return result;
+	}
 
-    public string imageSystem(string image, string scratch) {
-        var section = scratch + "/cmdline";
-        FileSystem.removeIfExists(section);
-        self.shell.run(f"objcopy -O binary --only-section=.cmdline {ShellWords.quote(image)} {ShellWords.quote(section)}",
-            stderr=COMMAND_OUTPUT_COLLECT, throwOnFailure=true);
-        var opened = FileSystem.openRegularFileSnapshot(section, 65536LL);
-        if (!opened.ok()) { throw "Cannot read retained image command line"; }
-        var file = opened.value();
-        Bytes bytes;
-        try {
-            if (file.size() == 0LL) { throw "Empty retained image command line"; }
-            var read = file.readExactAt(0LL, (int)file.size());
-            if (!read.ok()) { throw "Cannot read retained image command line"; }
-            bytes = read.value();
-        } finally { file.close(); }
-        int end = bytes.length;
-        while (end > 0 && bytes.get(end - 1) == 0) { end--; }
-        var text = bytes.slice(0, end);
-        if (!text.isNulFreeUtf8()) { throw "Invalid retained image command line"; }
-        var commandLine = text.toString();
-        if (commandLine.contains("\t") || commandLine.contains("\r") || commandLine.contains("\n")) { throw "Noncanonical retained image command line"; }
-        var system = "";
-        for word in Strings.split(commandLine, " ") {
-            if (!word.startsWith("init=")) { continue; }
-            if (!system.isEmpty() || !word.startsWith("init=/nix/store/") || !word.endsWith("/init")) { throw "Ambiguous retained image init"; }
-            system = word.substring(5, word.length - 10);
-        }
-        if (system.isEmpty() || system.contains("/../") || FileSystem.realPath(system) != system) { throw "Cannot identify retained image system"; }
-        return system;
-    }
+	public Map<string, MemoryRange<u8>> databases() {
+		Map<string, MemoryRange<u8>> result = {};
+		for name in ["PK", "KEK", "db"] {
+			result[name] = SecureBootVerification.readDatabase(name);
+		}
+		return result;
+	}
 
-    public void requireNoEnrollment(bool removing) {
-        if (self.config.evalBool("config.settings.boot.autoEnrollKeys") || self.config.evalBool("config.boot.lanzaboote.autoEnrollKeys.enable")) {
-            throw "Automatic enrollment must be disabled; use the explicit Secure Boot commands";
-        }
-        var boot = self.config.evalString("config.settings.disk.boot.efiSysMountPoint");
-        if (!SecureBootVerification.enrollmentOff(Path.readAll(boot + "/loader/loader.conf"))) { throw "Install a signed generation with secure-boot-enroll off before changing firmware keys"; }
-        var enrollment = boot + "/loader/keys";
-        if (FileSystem.isDir(enrollment) && !FileSystem.listDir(enrollment).isEmpty()) {
-            throw "Stale enrollment assets remain in the ESP loader/keys directory; retire them after disabling automatic enrollment";
-        }
-        if (self.shell.run("systemctl is-active --quiet prepare-sb-auto-enroll.service", logFailure=false).ok()) { throw "Automatic enrollment preparation is still active"; }
-        self.requireSafeGeneration("/run/current-system");
-        self.requireSafeGeneration("/run/booted-system");
-        var created = FileSystem.createTemporaryDirectory("nixos-secure-boot-check");
-        if (!created.ok()) { throw "Cannot inspect retained boot images"; }
-        var scratch = created.value();
-        try {
-            for image in FileSystem.listDir(boot + "/EFI/Linux") {
-                if (!image.toLower().endsWith(".efi")) { continue; }
-                var generation = SecureBootVerification.generation(image);
-                var profile = f"/nix/var/nix/profiles/system-{generation}-link";
-                var system = self.imageSystem(boot + "/EFI/Linux/" + image, scratch.path());
-                var matches = system == FileSystem.realPath(profile);
-                var specialisations = profile + "/specialisation";
-                if (FileSystem.isDir(specialisations)) {
-                    for name in FileSystem.listDir(specialisations) {
-                        if (system == FileSystem.realPath(specialisations + "/" + name)) { matches = true; }
-                    }
-                }
-                if (!matches) { throw f"Orphaned or mismatched retained image {image}; boot the signed generation and rebuild/prune the old boot menu"; }
-                self.requireSafeGeneration(system);
-            }
-            if (self.config.evalBool("config.settings.disk.recovery.enable")) {
-                var recovery = self.config.evalString("config.settings.disk.recovery.mountPoint");
-                // The fallback is a signed systemd-boot loader, not a UKI with
-                // an embedded init command. verify() checks its signature.
-                for image in [boot + "/EFI/recovery/nixos-recovery.efi", recovery + "/EFI/recovery/nixos-recovery.efi"] {
-                    self.requireSafeGeneration(self.imageSystem(image, scratch.path()));
-                }
-            }
-        } finally { scratch.close(); }
-        if (removing && FileSystem.isDir(boot + "/loader/entries")) {
-            for name in FileSystem.listDir(boot + "/loader/entries") {
-                if (!name.toLower().endsWith(".conf")) { continue; }
-                var text = Path.readAll(boot + "/loader/entries/" + name);
-                if (!self.config.evalBool("config.settings.disk.recovery.enable") || name != "nixos-recovery.conf" || !SecureBootVerification.recoveryEntry(text)) {
-                    throw "Retire legacy loader entries before removing PK; keep the verified signed recovery entry";
-                }
-            }
-        }
-    }
-    public bool verify() {
-        try {
-            var boot = self.config.evalString("config.settings.disk.boot.efiSysMountPoint");
-            var arch = self.config.evalString("pkgs.stdenv.hostPlatform.efiArch");
-            var fallback = f"EFI/BOOT/BOOT{arch.toUpper()}.EFI";
-            Vector<string> required = [f"{boot}/{fallback}", f"{boot}/EFI/systemd/systemd-boot{arch}.efi"];
-            var entries = self.shell.run(f"bootctl --esp-path={ShellWords.quote(boot)} --json=short list", stderr=COMMAND_OUTPUT_COLLECT, throwOnFailure=true);
-            required.push(SecureBootVerification.defaultImage(entries.stdout(), boot));
-            for name in FileSystem.listDir(f"{boot}/EFI/Linux") {
-                if (name.toLower().endsWith(".efi")) { required.push(f"{boot}/EFI/Linux/{name}"); }
-            }
-            var result = self.sbctl("verify --json");
-            var unsignedPaths = SecureBootVerification.failures(result.stdout(), required);
-            if (!unsignedPaths.isEmpty()) {
-                for path in unsignedPaths { NixosLog.error(f"NOT signed or missing: {path}"); }
-                return false;
-            }
-            if (self.config.evalBool("config.settings.disk.recovery.enable")) {
-                var recovery = self.config.evalString("config.settings.disk.recovery.mountPoint");
-                for path in [f"{boot}/EFI/recovery/nixos-recovery.efi", f"{recovery}/EFI/recovery/nixos-recovery.efi", f"{recovery}/{fallback}"] {
-                    self.shell.run(f"sbverify --cert {ShellWords.quote(self.dbPublicKey())} {ShellWords.quote(path)}", stderr=COMMAND_OUTPUT_COLLECT, throwOnFailure=true);
-                }
-            }
-            NixosLog.info("Required system and recovery boot images are signed with our key");
-            return true;
-        } catch (string error) {
-            NixosLog.error(error);
-            return false;
-        }
-    }
+	static MemoryRange<u8> dbBytes(Map<string, MemoryRange<u8>> dbs, string name) {
+		MemoryRange<u8>? found = dbs[name];
+		return found == null ? MemoryRange.allocate<u8>(0) : found;
+	}
 
-    public void requireVerified() {
-        if (!self.verify()) {
-            NixosLog.fatal("Secure Boot verification found unsigned EFI binaries");
-        }
-    }
+	public bool owns(Map<string, MemoryRange<u8>> dbs, JSONValue? report, string name) {
+		if (report == null) {
+			return false;
+		}
+		JSONNode view = JSON.view(report);
+		return SecureBootVerification.owns(
+			SecureBootVerification.database(SecureBootManager.dbBytes(dbs, name)),
+			view["certificateSha256"][name].text,
+		);
+	}
 
-    public JSONValue prepareImages() {
-        if (self.config.evalBool("config.settings.boot.autoEnrollKeys") || self.config.evalBool("config.boot.lanzaboote.autoEnrollKeys.enable")) {
-            throw "Preparation requires automatic enrollment off";
-        }
-        var report = self.keys(true);
-        self.config.local.setString("target", self.config.secureBootTarget());
-        NixosLog.info("Installing the signed system and recovery generation; firmware keys are unchanged");
-        var options = RebuildOptions();
-        options.rebuildFileSystem = true;
-        options.promptReboot = false;
-        NixosRebuilder(self.config).update(options);
-        self.requireVerified();
-        var checked = self.keys(false);
-        if (checked.stringify() != report.stringify()) { throw "Signing keys changed during preparation"; }
-        Console.log(report.document());
-        if (self.config.evalBool("config.settings.disk.recovery.enable")) {
-            var recovery = self.config.evalString("config.settings.disk.recovery.mountPoint");
-            NixosLog.info(f"Signed external recovery source: {recovery}/EFI/recovery/nixos-recovery.efi");
-        }
-        NixosLog.info("Preparation does not verify an independent backup or a physical external recovery boot");
-        return report;
-    }
+	public void requireOwnership(Map<string, MemoryRange<u8>> dbs, JSONValue? report) {
+		for name in ["PK", "KEK", "db"] {
+			if (!SecureBootManager.dbBytes(dbs, name).isEmpty && !self.owns(dbs, report, name)) {
+				throw Error(f"Firmware {name} is not exclusively owned by this key bundle; restore the matching keys or inspect firmware policy before changing it");
+			}
+		}
+	}
 
-    public void change(string action, bool promptReboot = true) {
-        var locked = AdvisoryFileLock.acquire("/run/lock/nixosctl-secure-boot.lock");
-        if (!locked.ok()) { throw "Another Secure Boot operation holds the lock"; }
-        var lock = locked.value();
-        try {
-            self.changeLocked(action, promptReboot);
-        } finally { lock.close(); }
-    }
+	public void requireUnchanged(Map<string, MemoryRange<u8>> expected, Map<string, MemoryRange<u8>> actual, Vector<string> names) {
+		for name in names {
+			if (!SecureBootManager.bytesEqual(SecureBootManager.dbBytes(expected, name), SecureBootManager.dbBytes(actual, name))) {
+				throw Error(f"Firmware {name} changed unexpectedly");
+			}
+		}
+	}
 
-    public void changeLocked(string action, bool promptReboot) {
-        var before = self.databases();
-        var report = self.keys(false);
-        self.requireOwnership(before, report);
-        if (action == "prepare") {
-            self.prepareImages();
-            self.requireUnchanged(before, self.databases(), ["PK", "KEK", "db"]);
-            return;
-        }
-        var present = !before.get("PK").isEmpty();
-        if (action == "enable") {
-            if (present) {
-                for name in ["PK", "KEK", "db"] {
-                    if (!self.owns(before, report, name)) { throw f"Our PK is enrolled but {name} is missing; inspect and restore the incomplete firmware policy before enabling"; }
-                }
-                self.requireVerified();
-                self.requireNoEnrollment(false);
-                self.describe(before, report);
-                NixosLog.info("Our keys are already enrolled; firmware was not changed");
-                return;
-            }
-            if (!SecureBootVerification.variable("SetupMode")) { throw "Enrollment requires firmware Setup Mode"; }
-            report = self.prepareImages();
-            self.requireNoEnrollment(false);
-            self.requireUnchanged(before, self.databases(), ["PK", "KEK", "db"]);
-            var current = before;
-            // PK comes last. Only absent variables are written; sbctl's global
-            // immutable check also examines retained variables, so skip that
-            // check while preserving its option-ROM checks on every write.
-            for name in ["db", "KEK", "PK"] {
-                if (!current.get(name).isEmpty()) { continue; }
-                self.sbctl(f"enroll-keys --partial {name} --ignore-immutable");
-                var after = self.databases();
-                for other in ["PK", "KEK", "db"] {
-                    if (other != name) { self.requireUnchanged(current, after, [other]); }
-                }
-                if (!self.owns(after, report, name)) { throw f"Enrollment did not establish our {name}; inspect firmware state before retrying"; }
-                current = after;
-            }
-            NixosLog.info("Our keys are enrolled. Reboot, then check secure-boot status for enforcement");
-        } else if (action == "disable") {
-            if (self.config.target() != self.config.secureBootTarget()) { throw "Prepare and boot the signed configuration before removing PK"; }
-            self.requireVerified();
-            self.requireNoEnrollment(true);
-            if (!present) {
-                self.describe(before, report);
-                NixosLog.info("PK is already absent; signed images and retained databases were not changed");
-                return;
-            }
-            self.requireUnchanged(before, self.databases(), ["PK", "KEK", "db"]);
-            self.sbctl("reset --partial PK");
-            var after = self.databases();
-            if (!after.get("PK").isEmpty()) { throw "Firmware retained PK; enforcement was not disabled"; }
-            self.requireUnchanged(before, after, ["KEK", "db"]);
-            NixosLog.info("PK removed using its private key. Signed boot/recovery images and KEK/db are retained; reboot to finish disabling enforcement");
-        } else { throw "Unknown Secure Boot operation"; }
-        if (promptReboot) { Interactive().askToReboot(); }
-    }
+	public void requireSafeGeneration(string system) {
+		string resolved = File.realPath(system);
+		if (!resolved.startsWith("/nix/store/") || !File.exists(resolved + "/init") || !File.info(resolved + "/init").isFile) {
+			throw Error(f"Cannot identify retained system {system}; boot the signed generation and rebuild/prune the old boot menu");
+		}
+		if (File.exists(resolved + "/etc/systemd/system/prepare-sb-auto-enroll.service") || File.exists(resolved + "/etc/systemd/system/multi-user.target.wants/prepare-sb-auto-enroll.service")) {
+			throw Error(f"Retained system can recreate automatic enrollment: {resolved}; boot a signed generation with enrollment off, then rebuild/prune unsafe entries");
+		}
+	}
 
-    public void prepare() { self.change("prepare", false); }
-    public void enable(bool promptReboot = true) { self.change("enable", promptReboot); }
-    public void disable(bool promptReboot = true) { self.change("disable", promptReboot); }
+	public string imageSystem(string image, string scratch) {
+		string section = scratch + "/cmdline";
+		if (File.exists(section)) {
+			File.remove(section);
+		}
+		Shell.run(f"objcopy -O binary --only-section=.cmdline {ShellWords.quote(image)} {ShellWords.quote(section)}", throwOnFailure = true);
+		FileInfo info = File.linkInfo(section);
+		if (!info.isFile || info.isSymlink || info.size == 0 || info.size > 65536) {
+			throw Error("Empty or invalid retained image command line");
+		}
+		MemoryRange<u8> bytes = File.readBytes(section);
+		i64 end = bytes.length;
+		while (end > 0 && bytes[end - 1] == 0) {
+			end -= 1;
+		}
+		MemoryRange<u8> trimmedBytes = bytes.subrange(0, end);
+		if (!ByteCheck.isNulFreeUtf8(trimmedBytes)) {
+			throw Error("Invalid retained image command line");
+		}
+		string commandLine = string.fromBytes(trimmedBytes);
+		if (commandLine.contains("\t") || commandLine.contains("\r") || commandLine.contains("\n")) {
+			throw Error("Noncanonical retained image command line");
+		}
+		string system = "";
+		for word in commandLine.split(" ") {
+			if (!word.startsWith("init=")) {
+				continue;
+			}
+			if (!system.isEmpty || !word.startsWith("init=/nix/store/") || !word.endsWith("/init")) {
+				throw Error("Ambiguous retained image init");
+			}
+			system = word.slice(5, word.length - 5);
+		}
+		if (system.isEmpty || system.contains("/../") || File.realPath(system) != system) {
+			throw Error("Cannot identify retained image system");
+		}
+		return system;
+	}
 
-    public void describe(Map<string, Bytes> databases, JSONValue report) {
-        var enforced = SecureBootVerification.variable("SecureBoot");
-        var setup = SecureBootVerification.variable("SetupMode");
-        NixosLog.info(enforced ? "Firmware enforcement: enabled for this boot" : "Firmware enforcement: disabled for this boot");
-        NixosLog.info(setup ? "Firmware Setup Mode: enabled" : "Firmware Setup Mode: disabled");
-        for name in ["PK", "KEK", "db"] {
-            var state = databases.get(name).isEmpty() ? "absent" : (self.owns(databases, report, name) ? "our certificate" : "foreign or mixed certificates");
-            NixosLog.info(f"{name}: {state}");
-        }
-        if (enforced && databases.get("PK").isEmpty()) { NixosLog.info("PK removal awaits a reboot; current enforcement has not changed"); }
-        if (!enforced && !databases.get("PK").isEmpty()) { NixosLog.info("PK is enrolled; reboot and check firmware policy before claiming enforcement"); }
-        if (report.isNull()) { NixosLog.info("Local signing keys: absent"); }
-        else { Console.log(report.document()); }
-    }
+	public void requireNoEnrollment(bool removing) {
+		if (self.config.evalBool("config.settings.boot.autoEnrollKeys") || self.config.evalBool("config.boot.lanzaboote.autoEnrollKeys.enable")) {
+			throw Error("Automatic enrollment must be disabled; use the explicit Secure Boot commands");
+		}
+		string boot = self.config.evalString("config.settings.disk.boot.efiSysMountPoint");
+		if (!SecureBootVerification.enrollmentOff(File.readText(boot + "/loader/loader.conf"))) {
+			throw Error("Install a signed generation with secure-boot-enroll off before changing firmware keys");
+		}
+		string enrollment = boot + "/loader/keys";
+		if (File.exists(enrollment) && File.info(enrollment).isDirectory && !Directory.list(enrollment).isEmpty) {
+			throw Error("Stale enrollment assets remain in the ESP loader/keys directory; retire them after disabling automatic enrollment");
+		}
+		if (Shell.run("systemctl is-active --quiet prepare-sb-auto-enroll.service").isOk) {
+			throw Error("Automatic enrollment preparation is still active");
+		}
+		self.requireSafeGeneration("/run/current-system");
+		self.requireSafeGeneration("/run/booted-system");
+		string scratch = Directory.makeTempDir("nixos-secure-boot-check");
+		try {
+			for entry in Directory.list(boot + "/EFI/Linux") {
+				string image = entry.name;
+				if (!image.toLowerASCII().endsWith(".efi")) {
+					continue;
+				}
+				string generation = SecureBootVerification.generation(image);
+				string profile = f"/nix/var/nix/profiles/system-{generation}-link";
+				string system = self.imageSystem(boot + "/EFI/Linux/" + image, scratch);
+				bool matches = system == File.realPath(profile);
+				string specialisations = profile + "/specialisation";
+				if (File.exists(specialisations) && File.info(specialisations).isDirectory) {
+					for spec in Directory.list(specialisations) {
+						if (system == File.realPath(spec.path)) {
+							matches = true;
+						}
+					}
+				}
+				if (!matches) {
+					throw Error(f"Orphaned or mismatched retained image {image}; boot the signed generation and rebuild/prune the old boot menu");
+				}
+				self.requireSafeGeneration(system);
+			}
+			if (self.config.evalBool("config.settings.disk.recovery.enable")) {
+				string recovery = self.config.evalString("config.settings.disk.recovery.mountPoint");
+				// The fallback is a signed systemd-boot loader, not a UKI with
+				// an embedded init command. verify() checks its signature.
+				for image in [boot + "/EFI/recovery/nixos-recovery.efi", recovery + "/EFI/recovery/nixos-recovery.efi"] {
+					self.requireSafeGeneration(self.imageSystem(image, scratch));
+				}
+			}
+		} finally {
+			Directory.removeAll(scratch);
+		}
+		if (removing && File.exists(boot + "/loader/entries") && File.info(boot + "/loader/entries").isDirectory) {
+			for entry in Directory.list(boot + "/loader/entries") {
+				string name = entry.name;
+				if (!name.toLowerASCII().endsWith(".conf")) {
+					continue;
+				}
+				string text = File.readText(entry.path);
+				if (!self.config.evalBool("config.settings.disk.recovery.enable") || name != "nixos-recovery.conf" || !SecureBootVerification.recoveryEntry(text)) {
+					throw Error("Retire legacy loader entries before removing PK; keep the verified signed recovery entry");
+				}
+			}
+		}
+	}
 
-    public bool status() {
-        var databases = self.databases();
-        var report = self.keys(false);
-        self.describe(databases, report);
-        if (report.isNull()) { NixosLog.info("Signed artifacts: not prepared"); return true; }
-        return self.verify();
-    }
+	public bool verify() {
+		try {
+			string boot = self.config.evalString("config.settings.disk.boot.efiSysMountPoint");
+			string arch = self.config.evalString("pkgs.stdenv.hostPlatform.efiArch");
+			string fallback = f"EFI/BOOT/BOOT{arch.toUpperASCII()}.EFI";
+			Vector<string> required = [f"{boot}/{fallback}", f"{boot}/EFI/systemd/systemd-boot{arch}.efi"];
+			ShellResult entries = Shell.run(f"bootctl --esp-path={ShellWords.quote(boot)} --json=short list", throwOnFailure = true);
+			required.push(SecureBootVerification.defaultImage(entries.stdout, boot));
+			for entry in Directory.list(f"{boot}/EFI/Linux") {
+				if (entry.name.toLowerASCII().endsWith(".efi")) {
+					required.push(f"{boot}/EFI/Linux/{entry.name}");
+				}
+			}
+			ShellResult result = self.sbctl("verify --json");
+			Vector<string> unsignedPaths = SecureBootVerification.failures(result.stdout, required);
+			if (!unsignedPaths.isEmpty) {
+				for path in unsignedPaths {
+					NixosLog.error(f"NOT signed or missing: {path}");
+				}
+				return false;
+			}
+			if (self.config.evalBool("config.settings.disk.recovery.enable")) {
+				string recovery = self.config.evalString("config.settings.disk.recovery.mountPoint");
+				for path in [f"{boot}/EFI/recovery/nixos-recovery.efi", f"{recovery}/EFI/recovery/nixos-recovery.efi", f"{recovery}/{fallback}"] {
+					Shell.run(f"sbverify --cert {ShellWords.quote(self.dbPublicKey())} {ShellWords.quote(path)}", throwOnFailure = true);
+				}
+			}
+			NixosLog.info("Required system and recovery boot images are signed with our key");
+			return true;
+		} catch (IError error) {
+			NixosLog.error(error.message());
+			return false;
+		}
+	}
+
+	public void requireVerified() {
+		if (!self.verify()) {
+			NixosLog.fatal("Secure Boot verification found unsigned EFI binaries");
+		}
+	}
+
+	public JSONValue prepareImages() {
+		if (self.config.evalBool("config.settings.boot.autoEnrollKeys") || self.config.evalBool("config.boot.lanzaboote.autoEnrollKeys.enable")) {
+			throw Error("Preparation requires automatic enrollment off");
+		}
+		JSONValue? report = self.keys(true);
+		if (report == null) {
+			throw Error("Secure Boot keys were not created");
+		}
+		self.config.local.setString("target", self.config.secureBootTarget());
+		NixosLog.info("Installing the signed system and recovery generation; firmware keys are unchanged");
+		RebuildOptions options = RebuildOptions();
+		options.rebuildFileSystem = true;
+		options.promptReboot = false;
+		NixosRebuilder(self.config).update(options);
+		self.requireVerified();
+		JSONValue? checked = self.keys(false);
+		if (checked == null || JSON.stringify(checked, sortKeys = true) != JSON.stringify(report, sortKeys = true)) {
+			throw Error("Signing keys changed during preparation");
+		}
+		Console.print(JSON.stringify(report, sortKeys = true, indent = 2));
+		if (self.config.evalBool("config.settings.disk.recovery.enable")) {
+			string recovery = self.config.evalString("config.settings.disk.recovery.mountPoint");
+			NixosLog.info(f"Signed external recovery source: {recovery}/EFI/recovery/nixos-recovery.efi");
+		}
+		NixosLog.info("Preparation does not verify an independent backup or a physical external recovery boot");
+		return report;
+	}
+
+	public void change(string action, bool promptReboot = true) {
+		FileLock lock = FileLock.acquire("/run/lock/nixosctl-secure-boot.lock");
+		try {
+			self.changeLocked(action, promptReboot);
+		} finally {
+			lock.close();
+		}
+	}
+
+	public void changeLocked(string action, bool promptReboot) {
+		Map<string, MemoryRange<u8>> before = self.databases();
+		JSONValue? report = self.keys(false);
+		self.requireOwnership(before, report);
+		if (action == "prepare") {
+			self.prepareImages();
+			self.requireUnchanged(before, self.databases(), ["PK", "KEK", "db"]);
+			return;
+		}
+		bool present = !SecureBootManager.dbBytes(before, "PK").isEmpty;
+		if (action == "enable") {
+			if (present) {
+				for name in ["PK", "KEK", "db"] {
+					if (!self.owns(before, report, name)) {
+						throw Error(f"Our PK is enrolled but {name} is missing; inspect and restore the incomplete firmware policy before enabling");
+					}
+				}
+				self.requireVerified();
+				self.requireNoEnrollment(false);
+				self.describe(before, report);
+				NixosLog.info("Our keys are already enrolled; firmware was not changed");
+				return;
+			}
+			if (!SecureBootVerification.variable("SetupMode")) {
+				throw Error("Enrollment requires firmware Setup Mode");
+			}
+			report = self.prepareImages();
+			self.requireNoEnrollment(false);
+			self.requireUnchanged(before, self.databases(), ["PK", "KEK", "db"]);
+			Map<string, MemoryRange<u8>> current = before;
+			// PK comes last. Only absent variables are written; sbctl's global
+			// immutable check also examines retained variables, so skip that
+			// check while preserving its option-ROM checks on every write.
+			for name in ["db", "KEK", "PK"] {
+				if (!SecureBootManager.dbBytes(current, name).isEmpty) {
+					continue;
+				}
+				self.sbctl(f"enroll-keys --partial {name} --ignore-immutable");
+				Map<string, MemoryRange<u8>> after = self.databases();
+				for other in ["PK", "KEK", "db"] {
+					if (other != name) {
+						self.requireUnchanged(current, after, [other]);
+					}
+				}
+				if (!self.owns(after, report, name)) {
+					throw Error(f"Enrollment did not establish our {name}; inspect firmware state before retrying");
+				}
+				current = after;
+			}
+			NixosLog.info("Our keys are enrolled. Reboot, then check secure-boot status for enforcement");
+		} else if (action == "disable") {
+			if (self.config.target() != self.config.secureBootTarget()) {
+				throw Error("Prepare and boot the signed configuration before removing PK");
+			}
+			self.requireVerified();
+			self.requireNoEnrollment(true);
+			if (!present) {
+				self.describe(before, report);
+				NixosLog.info("PK is already absent; signed images and retained databases were not changed");
+				return;
+			}
+			self.requireUnchanged(before, self.databases(), ["PK", "KEK", "db"]);
+			self.sbctl("reset --partial PK");
+			Map<string, MemoryRange<u8>> after = self.databases();
+			if (!SecureBootManager.dbBytes(after, "PK").isEmpty) {
+				throw Error("Firmware retained PK; enforcement was not disabled");
+			}
+			self.requireUnchanged(before, after, ["KEK", "db"]);
+			NixosLog.info("PK removed using its private key. Signed boot/recovery images and KEK/db are retained; reboot to finish disabling enforcement");
+		} else {
+			throw Error("Unknown Secure Boot operation");
+		}
+		if (promptReboot) {
+			Interactive().askToReboot();
+		}
+	}
+
+	public void prepare() {
+		self.change("prepare", false);
+	}
+
+	public void enable(bool promptReboot = true) {
+		self.change("enable", promptReboot);
+	}
+
+	public void disable(bool promptReboot = true) {
+		self.change("disable", promptReboot);
+	}
+
+	public void describe(Map<string, MemoryRange<u8>> dbs, JSONValue? report) {
+		bool enforced = SecureBootVerification.variable("SecureBoot");
+		bool setup = SecureBootVerification.variable("SetupMode");
+		NixosLog.info(enforced ? "Firmware enforcement: enabled for this boot" : "Firmware enforcement: disabled for this boot");
+		NixosLog.info(setup ? "Firmware Setup Mode: enabled" : "Firmware Setup Mode: disabled");
+		for name in ["PK", "KEK", "db"] {
+			string state = SecureBootManager.dbBytes(dbs, name).isEmpty ? "absent" : (self.owns(dbs, report, name) ? "our certificate" : "foreign or mixed certificates");
+			NixosLog.info(f"{name}: {state}");
+		}
+		if (enforced && SecureBootManager.dbBytes(dbs, "PK").isEmpty) {
+			NixosLog.info("PK removal awaits a reboot; current enforcement has not changed");
+		}
+		if (!enforced && !SecureBootManager.dbBytes(dbs, "PK").isEmpty) {
+			NixosLog.info("PK is enrolled; reboot and check firmware policy before claiming enforcement");
+		}
+		if (report == null) {
+			NixosLog.info("Local signing keys: absent");
+		} else {
+			Console.print(JSON.stringify(report, sortKeys = true, indent = 2));
+		}
+	}
+
+	public bool status() {
+		Map<string, MemoryRange<u8>> dbs = self.databases();
+		JSONValue? report = self.keys(false);
+		self.describe(dbs, report);
+		if (report == null) {
+			NixosLog.info("Signed artifacts: not prepared");
+			return true;
+		}
+		return self.verify();
+	}
 }

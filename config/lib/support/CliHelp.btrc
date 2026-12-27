@@ -1,0 +1,49 @@
+//! Formatted CLI help text builder for NixOS management tools.
+
+/// Formats aligned CLI usage sections and option descriptions.
+public class CliHelp {
+	private Vector<string> lines = [];
+
+	public CliHelp() {}
+
+	public CliHelp line(string text) {
+		self.lines.push(text);
+		return self;
+	}
+
+	public CliHelp blank() {
+		self.lines.push("");
+		return self;
+	}
+
+	public CliHelp section(string heading) {
+		if (!self.lines.isEmpty) {
+			self.lines.push("");
+		}
+		self.lines.push(f"{heading}:");
+		return self;
+	}
+
+	public CliHelp item(string syntax, string description) {
+		if (description.isEmpty) {
+			self.lines.push(f"  {syntax}");
+		} else {
+			self.lines.push(f"  {syntax}");
+			self.lines.push(f"      {description}");
+		}
+		return self;
+	}
+
+	public CliHelp continuation(string text) {
+		self.lines.push(f"      {text}");
+		return self;
+	}
+
+	public string render() {
+		return string.join(self.lines, "\n");
+	}
+
+	public void show() {
+		Console.print(self.render());
+	}
+}

@@ -1,0 +1,36 @@
+//! Entrypoint for the Gaming Mode sleep-lock controller daemon and systemd sleep hooks.
+
+import Library.Core.Data.JSON;
+import Library.System.{File, Process};
+import NixosSleep.{Controller, State};
+import NixosSupport.ProcessControl;
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (Process.effectiveUid() != 0 || Process.uid() != 0) {
+			throw Error("Session locking requires root");
+		}
+		ProcessControl.setUmask(0o077);
+		if (arguments.length < 3) {
+			throw Error("Invalid sleep-lock operation");
+		}
+		SleepController controller = SleepController(JSON.read(File.readText(arguments[1])));
+		if (arguments.length == 3 && arguments[2] == "run") {
+			controller.run();
+		} else if (arguments.length == 4 && SleepState.sleepUnits().contains(arguments[3])) {
+			if (arguments[2] == "prepare") {
+				controller.prepare(arguments[3]);
+			} else if (arguments[2] == "resume") {
+				controller.resume(arguments[3]);
+			} else {
+				throw Error("Invalid sleep-lock operation");
+			}
+		} else {
+			throw Error("Invalid sleep-lock operation");
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(f"Sleep lock failed: {error.message()}");
+		return 1;
+	}
+}

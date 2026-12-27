@@ -1,0 +1,7 @@
+[package]
+name = "NixosSleepBin"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosSleep = { path = "../.." }
+NixosSupport = { path = "../../../../../lib/support" }

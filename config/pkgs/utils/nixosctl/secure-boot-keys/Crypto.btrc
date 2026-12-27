@@ -1,48 +1,86 @@
+//! Validates sbctl owner GUIDs and OpenSSL PK/KEK/db key-certificate pairs with a CPU deadline.
 
-class KeyCrypto {
-    class void limitVerification(int seconds = 10) {
-        if (!secureBootVerificationDeadline(seconds)) { throw "Could not enforce key verification deadline"; }
-    }
+import Library.Core.Data.JSON;
+import NixosSupport.ByteCheck;
+import SecureBootKeys.RawCrypto;
 
-    class string guid(Bytes bytes) {
-        if (!bytes.isNulFreeUtf8()) { throw "Invalid sbctl owner GUID"; }
-        var text = bytes.toString().trim().toLower();
-        if (text.startsWith("urn:uuid:")) { text = text.substring(9, text.length - 9); }
-        if (text.startsWith("{") && text.endsWith("}")) { text = text.substring(1, text.length - 2); }
-        text = text.replace("-", "");
-        if (text.length != 32) { throw "Invalid sbctl owner GUID"; }
-        for (int index = 0; index < text.length; index++) {
-            if (!((text[index] >= '0' && text[index] <= '9') || (text[index] >= 'a' && text[index] <= 'f'))) { throw "Invalid sbctl owner GUID"; }
-        }
-        return f"{text.substring(0, 8)}-{text.substring(8, 4)}-{text.substring(12, 4)}-{text.substring(16, 4)}-{text.substring(20, 12)}";
-    }
+/// Verifies Secure Boot private keys, certificates, and owner GUIDs.
+public class KeyCrypto {
+	public static void limitVerification(i32 seconds = 10) {
+		if (!secureBootVerificationDeadline(seconds)) {
+			throw Error("Could not enforce key verification deadline");
+		}
+	}
 
-    class string verifyPair(Bytes privateBytes, Bytes certificateBytes) {
-        // Untrusted key parameters must not make root spend unbounded CPU time.
-        KeyCrypto.limitVerification();
-        try {
-            var key = secureBootPrivateKeyRead(privateBytes.toHex());
-            if (key == null) { throw "Invalid Secure Boot private key"; }
-            if (!secureBootPrivateKeyValid(key)) { throw "Invalid Secure Boot private key"; }
-            var certificate = secureBootCertificateRead(certificateBytes.toHex());
-            if (certificate == null) { throw "Invalid Secure Boot certificate"; }
-            if (!secureBootKeyMatches(key, certificate)) { throw "Secure Boot private key does not match its certificate"; }
-            var fingerprint = secureBootCertificateFingerprint(certificate);
-            if (fingerprint == null) { throw "Could not fingerprint Secure Boot certificate"; }
-            return fingerprint;
-        } finally {
-            secureBootVerificationFinished();
-        }
-    }
+	public static string guid(const MemoryRange<u8> bytes) {
+		if (!ByteCheck.isNulFreeUtf8(bytes)) {
+			throw Error("Invalid sbctl owner GUID");
+		}
+		string text = string.fromBytes(bytes).trim().toLowerASCII();
+		if (text.startsWith("urn:uuid:")) {
+			text = text.sliceFrom(9);
+		}
+		if (text.startsWith("{") && text.endsWith("}")) {
+			text = text.slice(1, text.length - 1);
+		}
+		text = text.replace("-", "");
+		if (text.length != 32) {
+			throw Error("Invalid sbctl owner GUID");
+		}
+		for (i64 index = 0; index < text.length; index += 1) {
+			u8 ch = text.byteAt(index);
+			if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) {
+				throw Error("Invalid sbctl owner GUID");
+			}
+		}
+		return f"{text.slice(0, 8)}-{text.slice(8, 12)}-{text.slice(12, 16)}-{text.slice(16, 20)}-{text.sliceFrom(20)}";
+	}
 
-    class JSONValue verify(Map<string, Bytes> files) {
-        var report = JSONValue.makeObject();
-        report.set("guid", JSONValue.makeString(KeyCrypto.guid(files.get("GUID"))));
-        var fingerprints = JSONValue.makeObject();
-        for name in ["PK", "KEK", "db"] {
-            fingerprints.set(name, JSONValue.makeString(KeyCrypto.verifyPair(files.get(f"keys/{name}/{name}.key"), files.get(f"keys/{name}/{name}.pem"))));
-        }
-        report.set("certificateSha256", fingerprints);
-        return report;
-    }
+	public static string verifyPair(const MemoryRange<u8> privateBytes, const MemoryRange<u8> certificateBytes) {
+		// Untrusted key parameters must not make root spend unbounded CPU time.
+		KeyCrypto.limitVerification();
+		try {
+			SecureBootPrivateKey? key = secureBootPrivateKeyRead(privateBytes);
+			if (key == null) {
+				throw Error("Invalid Secure Boot private key");
+			}
+			if (!secureBootPrivateKeyValid(key)) {
+				throw Error("Invalid Secure Boot private key");
+			}
+			SecureBootCertificate? certificate = secureBootCertificateRead(certificateBytes);
+			if (certificate == null) {
+				throw Error("Invalid Secure Boot certificate");
+			}
+			if (!secureBootKeyMatches(key, certificate)) {
+				throw Error("Secure Boot private key does not match its certificate");
+			}
+			string? fingerprint = secureBootCertificateFingerprint(certificate);
+			if (fingerprint == null) {
+				throw Error("Could not fingerprint Secure Boot certificate");
+			}
+			return fingerprint;
+		} finally {
+			secureBootVerificationFinished();
+		}
+	}
+
+	public static JSONValue verify(Map<string, MemoryRange<u8>> files) {
+		MemoryRange<u8>? guidBytes = files["GUID"];
+		if (guidBytes == null) {
+			throw Error("Missing sbctl owner GUID");
+		}
+		Map<string, JSONValue> fingerprints = {};
+		for name in ["PK", "KEK", "db"] {
+			MemoryRange<u8>? priv = files[f"keys/{name}/{name}.key"];
+			MemoryRange<u8>? cert = files[f"keys/{name}/{name}.pem"];
+			if (priv == null || cert == null) {
+				throw Error(f"Missing Secure Boot {name} key or certificate");
+			}
+			fingerprints[name] = JSONValue.Text(KeyCrypto.verifyPair(priv, cert));
+		}
+		Map<string, JSONValue> report = {};
+		report["guid"] = JSONValue.Text(KeyCrypto.guid(guidBytes));
+		report["certificateSha256"] = JSONValue.Object(fingerprints);
+		return JSONValue.Object(report);
+	}
 }

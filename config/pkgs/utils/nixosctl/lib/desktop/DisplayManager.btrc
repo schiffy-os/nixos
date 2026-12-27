@@ -1,202 +1,211 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import Library.System.Process;
-import ../core/NixosLog.btrc;
-import ./HardwareConfig.btrc;
+//! Lists, enables, disables, prioritizes, and positions KDE displays via `kscreen-doctor`.
 
-class DisplayOutput {
-    public string name;
-    public string label;
-    public string kind;
-    public int priority;
-    public int x;
-    public int y;
-    public int width;
-    public int height;
-    public bool enabled;
-    public bool connected;
+import Library.Core.Data.JSON;
+import Library.System.{Path, ShellWords};
+import NixosCtlLib.core.NixosLog;
+import NixosCtlLib.desktop.HardwareConfig;
+import NixosSupport.Shell;
 
-    public DisplayOutput() {
-        self.name = "";
-        self.label = "";
-        self.kind = "";
-        self.priority = 999;
-        self.x = 0;
-        self.y = 0;
-        self.width = 0;
-        self.height = 0;
-        self.enabled = false;
-        self.connected = false;
-    }
+/// One display output parsed from `kscreen-doctor -o`.
+public class DisplayOutput {
+	public string name = "";
+	public string label = "";
+	public string kind = "";
+	public i64 priority = 999;
+	public i64 x = 0;
+	public i64 y = 0;
+	public i64 width = 0;
+	public i64 height = 0;
+	public bool enabled = false;
+	public bool connected = false;
 
-    public string toJson() {
-        var json = JSONValue.makeObject();
-        json.set("name", JSONValue.makeString(self.name));
-        json.set("label", JSONValue.makeString(self.label));
-        json.set("type", JSONValue.makeString(self.kind));
-        json.set("enabled", JSONValue.makeBool(self.enabled));
-        json.set("connected", JSONValue.makeBool(self.connected));
-        json.set("priority", JSONValue.makeInt(self.priority));
-        var geometry = JSONValue.makeObject();
-        geometry.set("x", JSONValue.makeInt(self.x));
-        geometry.set("y", JSONValue.makeInt(self.y));
-        geometry.set("w", JSONValue.makeInt(self.width));
-        geometry.set("h", JSONValue.makeInt(self.height));
-        json.set("geometry", geometry);
-        var encoded = json.stringify();
-        return encoded;
-    }
+	public DisplayOutput() {}
+
+	public string toJson() {
+		Map<string, JSONValue> geometry = {};
+		geometry["x"] = JSONValue.Int(self.x);
+		geometry["y"] = JSONValue.Int(self.y);
+		geometry["w"] = JSONValue.Int(self.width);
+		geometry["h"] = JSONValue.Int(self.height);
+		Map<string, JSONValue> obj = {};
+		obj["name"] = JSONValue.Text(self.name);
+		obj["label"] = JSONValue.Text(self.label);
+		obj["type"] = JSONValue.Text(self.kind);
+		obj["enabled"] = JSONValue.Bool(self.enabled);
+		obj["connected"] = JSONValue.Bool(self.connected);
+		obj["priority"] = JSONValue.Int(self.priority);
+		obj["geometry"] = JSONValue.Object(geometry);
+		return JSON.stringify(JSONValue.Object(obj));
+	}
 }
 
-class DisplayManager {
-    public UnixShell shell;
-    public HardwareConfig hardware;
+/// Manages display state and declarative layout via `kscreen-doctor`.
+public class DisplayManager {
+	public HardwareConfig hardware;
 
-    public DisplayManager() {
-        self.shell = UnixShell();
-        self.hardware = HardwareConfig();
-    }
+	public DisplayManager() {
+		self.hardware = HardwareConfig();
+	}
 
-    public string kscreen() {
-        var result = self.shell.run("kscreen-doctor -o | sed -E 's/\\x1b\\[[0-9;]*m//g'", logFailure=false);
-        return result.stdout();
-    }
+	public string kscreen() {
+		return Shell.run("kscreen-doctor -o | sed -E 's/\\x1b\\[[0-9;]*m//g'").stdout;
+	}
 
-    public bool drmConnected(string name) {
-        var status = PathTools.join(PathTools.join("/sys/class/drm", f"card*-{name}"), "status");
-        var result = self.shell.run(f"cat {status} 2>/dev/null | head -n 1", logFailure=false);
-        return result.trimmed() == "connected";
-    }
+	public bool drmConnected(string name) {
+		string status = Path.join(Path.join("/sys/class/drm", f"card*-{name}"), "status");
+		return Shell.run(f"cat {status} 2>/dev/null | head -n 1").trimmed() == "connected";
+	}
 
-    public string lineValue(string block, string prefix) {
-        for line in Strings.split(block, "\n") {
-            var trimmed = line.trim();
-            if (trimmed.startsWith(prefix)) {
-                return trimmed.substring(prefix.length, trimmed.length - prefix.length).trim();
-            }
-        }
-        return "";
-    }
+	public string lineValue(string block, string prefix) {
+		for line in block.split("\n") {
+			string trimmed = line.trim();
+			if (trimmed.startsWith(prefix)) {
+				return trimmed.sliceFrom(prefix.length).trim();
+			}
+		}
+		return "";
+	}
 
-    public DisplayOutput parseBlock(string block) {
-        var output = DisplayOutput();
-        var lines = Strings.split(block, "\n");
-        if (lines.length == 0) { return output; }
-        var header = lines.get(0).trim();
-        var headerParts = Strings.split(header, " ");
-        if (headerParts.length < 2) { return output; }
-        output.name = headerParts.get(1);
-        output.label = self.hardware.displayLabel(output.name);
-        output.enabled = block.contains("\tenabled");
-        output.connected = block.contains("\tconnected") || self.drmConnected(output.name);
-        var priority = self.lineValue(block, "priority ");
-        if (!priority.isEmpty()) { output.priority = Strings.toInt(priority); }
-        for kind in ["HDMI", "DisplayPort", "VGA", "DVI", "Panel", "TV", "Unknown"] {
-            var marker = f"\t{kind}";
-            if (block.contains(marker)) { output.kind = kind; }
-        }
-        self.applyGeometry(output, block);
-        return output;
-    }
+	public DisplayOutput parseBlock(string block) {
+		DisplayOutput output = DisplayOutput();
+		Vector<string> lines = block.split("\n");
+		if (lines.isEmpty) {
+			return output;
+		}
+		Vector<string> headerParts = lines[0].trim().split(" ");
+		if (headerParts.length < 2) {
+			return output;
+		}
+		output.name = headerParts[1];
+		output.label = self.hardware.displayLabel(output.name);
+		output.enabled = block.contains("\tenabled");
+		output.connected = block.contains("\tconnected") || self.drmConnected(output.name);
+		string priority = self.lineValue(block, "priority ");
+		if (!priority.isEmpty) {
+			output.priority = priority.parseI64() || 999;
+		}
+		for kind in ["HDMI", "DisplayPort", "VGA", "DVI", "Panel", "TV", "Unknown"] {
+			if (block.contains(f"\t{kind}")) {
+				output.kind = kind;
+			}
+		}
+		self.applyGeometry(output, block);
+		return output;
+	}
 
-    public void applyGeometry(DisplayOutput output, string block) {
-        var geometry = self.lineValue(block, "Geometry: ");
-        if (geometry.isEmpty()) { return; }
-        var parts = Strings.split(geometry, " ");
-        if (parts.length < 2) { return; }
-        var xy = Strings.split(parts.get(0), ",");
-        var wh = Strings.split(parts.get(1), "x");
-        if (xy.length >= 2) {
-            output.x = Strings.toInt(xy.get(0));
-            output.y = Strings.toInt(xy.get(1));
-        }
-        if (wh.length >= 2) {
-            output.width = Strings.toInt(wh.get(0));
-            output.height = Strings.toInt(wh.get(1));
-        }
-    }
+	public void applyGeometry(DisplayOutput output, string block) {
+		string geometry = self.lineValue(block, "Geometry: ");
+		if (geometry.isEmpty) {
+			return;
+		}
+		Vector<string> parts = geometry.split(" ");
+		if (parts.length < 2) {
+			return;
+		}
+		Vector<string> xy = parts[0].split(",");
+		Vector<string> wh = parts[1].split("x");
+		if (xy.length >= 2) {
+			output.x = xy[0].parseI64() || 0;
+			output.y = xy[1].parseI64() || 0;
+		}
+		if (wh.length >= 2) {
+			output.width = wh[0].parseI64() || 0;
+			output.height = wh[1].parseI64() || 0;
+		}
+	}
 
-    public Vector<DisplayOutput> outputs() {
-        Vector<DisplayOutput> result = [];
-        for block in Strings.split(self.kscreen(), "Output: ") {
-            var trimmed = block.trim();
-            if (trimmed.isEmpty()) { continue; }
-            var output = self.parseBlock(trimmed);
-            if (!output.name.isEmpty() && (output.connected || output.enabled)) {
-                result.push(output);
-            }
-        }
-        return result;
-    }
+	public Vector<DisplayOutput> outputs() {
+		Vector<DisplayOutput> result = [];
+		for block in self.kscreen().split("Output: ") {
+			string trimmed = block.trim();
+			if (trimmed.isEmpty) {
+				continue;
+			}
+			DisplayOutput output = self.parseBlock(trimmed);
+			if (!output.name.isEmpty && (output.connected || output.enabled)) {
+				result.push(output);
+			}
+		}
+		return result;
+	}
 
-    public DisplayOutput findOutput(string name, Vector<DisplayOutput> outputs) {
-        for output in outputs {
-            if (output.name == name) { return output; }
-        }
-        return DisplayOutput();
-    }
+	public DisplayOutput findOutput(string name, Vector<DisplayOutput> outputs) {
+		for output in outputs {
+			if (output.name == name) {
+				return output;
+			}
+		}
+		return DisplayOutput();
+	}
 
-    public void run(string argument) {
-        var result = self.shell.run(f"kscreen-doctor {ShellWords.quote(argument)}", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        if (!result.ok()) {
-            NixosLog.fatal(f"kscreen-doctor {argument} failed");
-        }
-    }
+	public void run(string argument) {
+		ShellResult result = Shell.run(f"kscreen-doctor {ShellWords.quote(argument)}", stream = true);
+		if (!result.isOk) {
+			NixosLog.fatal(f"kscreen-doctor {argument} failed");
+		}
+	}
 
-    public void enable(string name) {
-        self.run(f"output.{name}.enable");
-        self.applyLayout(name);
-    }
+	public void enable(string name) {
+		self.run(f"output.{name}.enable");
+		self.applyLayout(name);
+	}
 
-    public void disable(string name) {
-        self.run(f"output.{name}.disable");
-    }
+	public void disable(string name) {
+		self.run(f"output.{name}.disable");
+	}
 
-    public void primary(string name) {
-        self.run(f"output.{name}.priority.1");
-    }
+	public void primary(string name) {
+		self.run(f"output.{name}.priority.1");
+	}
 
-    public void dpms(string state) {
-        var result = self.shell.run(f"kscreen-doctor --dpms {ShellWords.quote(state)}", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        if (!result.ok()) {
-            NixosLog.fatal(f"kscreen-doctor --dpms {state} failed");
-        }
-    }
+	public void dpms(string state) {
+		ShellResult result = Shell.run(f"kscreen-doctor --dpms {ShellWords.quote(state)}", stream = true);
+		if (!result.isOk) {
+			NixosLog.fatal(f"kscreen-doctor --dpms {state} failed");
+		}
+	}
 
-    public void layout() {
-        var rules = self.hardware.layoutRules();
-        for rule in rules {
-            self.applyLayout(rule.display);
-        }
-    }
+	public void layout() {
+		for rule in self.hardware.layoutRules() {
+			self.applyLayout(rule.display);
+		}
+	}
 
-    public void applyLayout(string name) {
-        var selected = DisplayLayoutRule();
-        var rules = self.hardware.layoutRules();
-        for rule in rules {
-            if (rule.display == name) { selected = rule; }
-        }
-        if (selected.display.isEmpty()) { return; }
-        var all = self.outputs();
-        var display = self.findOutput(selected.display, all);
-        var anchor = self.findOutput(selected.relativeTo, all);
-        if (display.name.isEmpty() || anchor.name.isEmpty() || !display.enabled) { return; }
-        var px = anchor.x;
-        var py = anchor.y;
-        if (selected.position == "left-of") { px = anchor.x - display.width; }
-        else if (selected.position == "right-of") { px = anchor.x + anchor.width; }
-        else if (selected.position == "above") { py = anchor.y - display.height; }
-        else if (selected.position == "below") { py = anchor.y + anchor.height; }
-        self.run(f"output.{display.name}.position.{px},{py}");
-    }
+	public void applyLayout(string name) {
+		DisplayLayoutRule selected = DisplayLayoutRule();
+		for rule in self.hardware.layoutRules() {
+			if (rule.display == name) {
+				selected = rule;
+			}
+		}
+		if (selected.display.isEmpty) {
+			return;
+		}
+		Vector<DisplayOutput> all = self.outputs();
+		DisplayOutput display = self.findOutput(selected.display, all);
+		DisplayOutput anchor = self.findOutput(selected.relativeTo, all);
+		if (display.name.isEmpty || anchor.name.isEmpty || !display.enabled) {
+			return;
+		}
+		i64 px = anchor.x;
+		i64 py = anchor.y;
+		if (selected.position == "left-of") {
+			px = anchor.x - display.width;
+		} else if (selected.position == "right-of") {
+			px = anchor.x + anchor.width;
+		} else if (selected.position == "above") {
+			py = anchor.y - display.height;
+		} else if (selected.position == "below") {
+			py = anchor.y + anchor.height;
+		}
+		self.run(f"output.{display.name}.position.{px},{py}");
+	}
 
-    public void list() {
-        Vector<string> rows = [];
-        var all = self.outputs();
-        for output in all {
-            rows.push(output.toJson());
-        }
-        var json = rows.join(",");
-        Console.log(f"[{json}]");
-    }
+	public void list() {
+		Vector<string> rows = [];
+		for output in self.outputs() {
+			rows.push(output.toJson());
+		}
+		Console.print(f"[{string.join(rows, ",")}]");
+	}
 }

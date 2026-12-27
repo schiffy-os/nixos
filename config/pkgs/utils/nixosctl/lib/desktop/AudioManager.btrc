@@ -1,118 +1,120 @@
-import Library.System.Terminal.Console;
-import Library.System.Process;
-import ../core/NixosLog.btrc;
-import ./HardwareConfig.btrc;
+//! Lists and switches PipeWire/PulseAudio sinks and declared hardware audio presets.
 
-class AudioSink {
-    public string name;
-    public string description;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.ShellWords;
+import NixosCtlLib.core.NixosLog;
+import NixosCtlLib.desktop.HardwareConfig;
+import NixosSupport.Shell;
 
-    public AudioSink() {
-        self.name = "";
-        self.description = "";
-    }
+/// One PipeWire/PulseAudio output sink.
+public class AudioSink {
+	public string name = "";
+	public string description = "";
+
+	public AudioSink() {}
 }
 
-class AudioManager {
-    public UnixShell shell;
-    public HardwareConfig hardware;
+/// Manages audio output selection via `pactl`.
+public class AudioManager {
+	public HardwareConfig hardware;
 
-    public AudioManager() {
-        self.shell = UnixShell();
-        self.hardware = HardwareConfig();
-    }
+	public AudioManager() {
+		self.hardware = HardwareConfig();
+	}
 
-    public string current() {
-        var result = self.shell.run("pactl get-default-sink", logFailure=false);
-        return result.trimmed();
-    }
+	public string current() {
+		return Shell.run("pactl get-default-sink").trimmed();
+	}
 
-    public Vector<AudioSink> sinks() {
-        Vector<AudioSink> result = [];
-        var listed = self.shell.run("pactl -f json list sinks", logFailure=false);
-        var sinks = JSONValue.parse(listed.stdout());
-        if (!sinks.isArray()) { return result; }
-        for sinkJson in sinks.elements() {
-            if (!sinkJson.has("name")) { continue; }
-            var name = sinkJson.get("name").asString();
-            if (name.isEmpty()) { continue; }
-            var sink = AudioSink();
-            sink.name = name;
-            sink.description = sinkJson.has("description") ? sinkJson.get("description").asString() : "";
-            result.push(sink);
-        }
-        return result;
-    }
+	public Vector<AudioSink> sinks() {
+		Vector<AudioSink> result = [];
+		ShellResult listed = Shell.run("pactl -f json list sinks");
+		if (!listed.isOk || listed.stdout.trim().isEmpty) {
+			return result;
+		}
+		JSONNode parsed = JSON.read(listed.stdout);
+		if (parsed.kind != JSONTapeKind.Array) {
+			return result;
+		}
+		for sinkJson in parsed.items {
+			string name = sinkJson["name"].textOr("");
+			if (name.isEmpty) {
+				continue;
+			}
+			AudioSink sink = AudioSink();
+			sink.name = name;
+			sink.description = sinkJson["description"].textOr("");
+			result.push(sink);
+		}
+		return result;
+	}
 
-    public string entryJson(string name, string label, string description, bool isDefault) {
-        var json = JSONValue.makeObject();
-        json.set("name", JSONValue.makeString(name));
-        json.set("label", JSONValue.makeString(label));
-        if (!description.isEmpty()) {
-            json.set("description", JSONValue.makeString(description));
-        }
-        json.set("default", JSONValue.makeBool(isDefault));
-        var encoded = json.stringify();
-        return encoded;
-    }
+	public string entryJson(string name, string label, string description, bool isDefault) {
+		Map<string, JSONValue> obj = {};
+		obj["name"] = JSONValue.Text(name);
+		obj["label"] = JSONValue.Text(label);
+		if (!description.isEmpty) {
+			obj["description"] = JSONValue.Text(description);
+		}
+		obj["default"] = JSONValue.Bool(isDefault);
+		return JSON.stringify(JSONValue.Object(obj));
+	}
 
-    public void list() {
-        var currentSink = self.current();
-        Vector<string> entries = [];
-        Vector<string> covered = [];
-        var presets = self.hardware.audioPresets();
-        for preset in presets {
-            var name = preset.sink.isEmpty() ? preset.label : preset.sink;
-            var label = preset.label.isEmpty() ? name : preset.label;
-            entries.push(self.entryJson(name, label, "", !preset.sink.isEmpty() && preset.sink == currentSink));
-            if (!preset.sink.isEmpty()) { covered.push(preset.sink); }
-        }
-        var allSinks = self.sinks();
-        for sink in allSinks {
-            if (!covered.contains(sink.name)) {
-                var label = sink.description.isEmpty() ? sink.name : sink.description;
-                entries.push(self.entryJson(sink.name, label, sink.description, sink.name == currentSink));
-            }
-        }
-        var json = entries.join(",");
-        Console.log(f"[{json}]");
-    }
+	public void list() {
+		string currentSink = self.current();
+		Vector<string> entries = [];
+		Vector<string> covered = [];
+		for preset in self.hardware.audioPresets() {
+			string name = preset.sink.isEmpty ? preset.label : preset.sink;
+			string label = preset.label.isEmpty ? name : preset.label;
+			entries.push(self.entryJson(name, label, "", !preset.sink.isEmpty && preset.sink == currentSink));
+			if (!preset.sink.isEmpty) {
+				covered.push(preset.sink);
+			}
+		}
+		for sink in self.sinks() {
+			if (!covered.contains(sink.name)) {
+				string label = sink.description.isEmpty ? sink.name : sink.description;
+				entries.push(self.entryJson(sink.name, label, sink.description, sink.name == currentSink));
+			}
+		}
+		Console.print(f"[{string.join(entries, ",")}]");
+	}
 
-    public AudioPreset findPreset(string selector) {
-        var presets = self.hardware.audioPresets();
-        for preset in presets {
-            if (selector == preset.label || selector == preset.sink) {
-                return preset;
-            }
-        }
-        return AudioPreset();
-    }
+	public AudioPreset findPreset(string selector) {
+		for preset in self.hardware.audioPresets() {
+			if (selector == preset.label || selector == preset.sink) {
+				return preset;
+			}
+		}
+		return AudioPreset();
+	}
 
-    public void runPactl(string action, string arguments) {
-        var result = self.shell.run(f"pactl {action} {arguments}", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        if (!result.ok()) {
-            NixosLog.fatal(f"pactl {action} failed");
-        }
-    }
+	public void runPactl(string action, string arguments) {
+		ShellResult result = Shell.run(f"pactl {action} {arguments}", stream = true);
+		if (!result.isOk) {
+			NixosLog.fatal(f"pactl {action} failed");
+		}
+	}
 
-    public void applyPreset(AudioPreset preset) {
-        if (!preset.card.isEmpty() && !preset.profile.isEmpty()) {
-            self.runPactl("set-card-profile", f"{ShellWords.quote(preset.card)} {ShellWords.quote(preset.profile)}");
-        }
-        if (!preset.sink.isEmpty()) {
-            self.runPactl("set-default-sink", ShellWords.quote(preset.sink));
-        }
-        if (!preset.sink.isEmpty() && !preset.volume.isEmpty()) {
-            self.runPactl("set-sink-volume", f"{ShellWords.quote(preset.sink)} {ShellWords.quote(preset.volume)}");
-        }
-    }
+	public void applyPreset(AudioPreset preset) {
+		if (!preset.card.isEmpty && !preset.profile.isEmpty) {
+			self.runPactl("set-card-profile", f"{ShellWords.quote(preset.card)} {ShellWords.quote(preset.profile)}");
+		}
+		if (!preset.sink.isEmpty) {
+			self.runPactl("set-default-sink", ShellWords.quote(preset.sink));
+		}
+		if (!preset.sink.isEmpty && !preset.volume.isEmpty) {
+			self.runPactl("set-sink-volume", f"{ShellWords.quote(preset.sink)} {ShellWords.quote(preset.volume)}");
+		}
+	}
 
-    public void set(string selector) {
-        var preset = self.findPreset(selector);
-        if (!preset.sink.isEmpty() || !preset.label.isEmpty()) {
-            self.applyPreset(preset);
-            return;
-        }
-        self.runPactl("set-default-sink", ShellWords.quote(selector));
-    }
+	public void set(string selector) {
+		AudioPreset preset = self.findPreset(selector);
+		if (!preset.sink.isEmpty || !preset.label.isEmpty) {
+			self.applyPreset(preset);
+			return;
+		}
+		self.runPactl("set-default-sink", ShellWords.quote(selector));
+	}
 }

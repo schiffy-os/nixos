@@ -15,7 +15,6 @@
 #include <string.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
-#include <sys/random.h>
 #endif
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -33,36 +32,26 @@ static inline void keyFilesZero(void *memory, size_t size) {
 typedef struct KeySignalGuardStorage {
     sigset_t previous;
     bool active;
-} *KeySignalGuardHandle;
+} KeySignalGuardStorage;
 
-typedef struct KeyBytesStorage {
-    unsigned char *bytes;
-    int length;
-    int errorCode;
-} *KeyBytesHandle;
-
-typedef struct KeyTextStorage {
-    char text[64];
-} *KeyTextHandle;
-
-static inline void keySignalGuardClose(KeySignalGuardHandle guard) {
+static inline void keySignalGuardClose(KeySignalGuardStorage *guard) {
     if (!guard || !guard->active) return;
     guard->active = false;
     sigprocmask(SIG_SETMASK, &guard->previous, NULL);
 }
 
-static inline void keySignalGuardRelease(KeySignalGuardHandle guard) {
+static inline void keySignalGuardRelease(KeySignalGuardStorage *guard) {
     if (!guard) return;
     keySignalGuardClose(guard);
     free(guard);
 }
 
-static inline KeySignalGuardHandle keySignalGuardAcquire(void) {
+static inline KeySignalGuardStorage *keySignalGuardAcquire(void) {
     sigset_t blocked;
     sigemptyset(&blocked);
     sigaddset(&blocked, SIGINT);
     sigaddset(&blocked, SIGTERM);
-    KeySignalGuardHandle guard = calloc(1, sizeof(*guard));
+    KeySignalGuardStorage *guard = (KeySignalGuardStorage *)calloc(1, sizeof(*guard));
     if (!guard) return NULL;
     if (sigprocmask(SIG_BLOCK, &blocked, &guard->previous) != 0) {
         free(guard);
@@ -79,10 +68,6 @@ static inline bool keyFilesDisableDumps(void) {
 #else
     return setrlimit(RLIMIT_CORE, &noCore) == 0;
 #endif
-}
-
-static inline bool keyFilesStdinIsTty(void) {
-    return isatty(STDIN_FILENO) != 0;
 }
 
 static inline bool keyFilesDirectoryValid(int descriptor) {
@@ -123,158 +108,84 @@ static inline void keyFilesCloseDescriptor(int descriptor) {
     if (descriptor >= 0) close(descriptor);
 }
 
-static inline void keyBytesRelease(KeyBytesHandle handle) {
-    if (!handle) return;
-    if (handle->bytes && handle->length > 0) keyFilesZero(handle->bytes, (size_t)handle->length);
-    free(handle->bytes);
-    free(handle);
-}
-
-static inline const unsigned char *keyBytesData(KeyBytesHandle handle) {
-    return handle ? handle->bytes : NULL;
-}
-
-static inline int keyBytesLength(KeyBytesHandle handle) {
-    return handle && handle->length > 0 ? handle->length : 0;
-}
-
-static inline int keyBytesError(KeyBytesHandle handle) {
-    return handle ? handle->errorCode : -1;
-}
-
-static inline KeyBytesHandle keyFilesReadFd(int descriptor, int limit) {
-    KeyBytesHandle result = calloc(1, sizeof(*result));
-    if (!result) return NULL;
-    if (descriptor < 0 || limit <= 0) {
-        result->errorCode = 1;
-        return result;
+static inline int keyFilesReadFd(int descriptor, unsigned char *out, int limit, int *outError) {
+    if (outError) *outError = 0;
+    if (descriptor < 0 || !out || limit <= 0) {
+        if (outError) *outError = 1;
+        return -1;
     }
-    result->bytes = malloc((size_t)limit);
-    if (!result->bytes) {
-        free(result);
-        return NULL;
-    }
+    int total = 0;
     unsigned char chunk[8192];
     while (true) {
         ssize_t count = read(descriptor, chunk, sizeof(chunk));
         if (count < 0) {
             if (errno == EINTR) continue;
-            result->errorCode = 1;
-            return result;
+            keyFilesZero(chunk, sizeof(chunk));
+            if (outError) *outError = 1;
+            return -1;
         }
         if (count == 0) break;
-        if (result->length > limit - (int)count) {
-            result->errorCode = 2;
-            return result;
+        if (total > limit - (int)count) {
+            keyFilesZero(chunk, sizeof(chunk));
+            if (outError) *outError = 2;
+            return -1;
         }
-        memcpy(result->bytes + result->length, chunk, (size_t)count);
-        result->length += (int)count;
+        memcpy(out + total, chunk, (size_t)count);
+        total += (int)count;
     }
     keyFilesZero(chunk, sizeof(chunk));
-    return result;
+    return total;
 }
 
-static inline KeyBytesHandle keyFilesReadStdin(int limit) {
-    return keyFilesReadFd(STDIN_FILENO, limit);
+static inline int keyFilesReadStdin(unsigned char *out, int limit, int *outError) {
+    return keyFilesReadFd(STDIN_FILENO, out, limit, outError);
 }
 
-static inline KeyBytesHandle keyFilesReadMember(int parent, const char *name, bool privateOnly, int limit) {
-    if (parent < 0 || !name) return NULL;
+static inline int keyFilesReadMember(int parent, const char *name, bool privateOnly, unsigned char *out, int limit, int *outError) {
+    if (outError) *outError = 0;
+    if (parent < 0 || !name || !out || limit <= 0) {
+        if (outError) *outError = 10;
+        return -1;
+    }
     int descriptor = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     struct stat info;
     if (descriptor < 0 || fstat(descriptor, &info) != 0) {
         if (descriptor >= 0) close(descriptor);
-        KeyBytesHandle failed = calloc(1, sizeof(*failed));
-        if (failed) failed->errorCode = 10;
-        return failed;
+        if (outError) *outError = 10;
+        return -1;
     }
     int mode = (int)(info.st_mode & 07777);
     bool permitted = mode == 0400 || mode == 0600 || (!privateOnly && (mode == 0444 || mode == 0644));
     if (!S_ISREG(info.st_mode) || info.st_uid != 0 || info.st_nlink != 1 || !permitted) {
         close(descriptor);
-        KeyBytesHandle unsafe = calloc(1, sizeof(*unsafe));
-        if (unsafe) unsafe->errorCode = 11;
-        return unsafe;
+        if (outError) *outError = 11;
+        return -1;
     }
-    KeyBytesHandle readResult = keyFilesReadFd(descriptor, limit);
+    int readCount = keyFilesReadFd(descriptor, out, limit, outError);
     close(descriptor);
-    if (readResult && readResult->errorCode == 0 && readResult->length == 0) {
-        readResult->errorCode = 12;
+    if (readCount == 0 && (!outError || *outError == 0)) {
+        if (outError) *outError = 12;
+        return -1;
     }
-    return readResult;
+    return readCount;
 }
 
-static inline int keyFilesHexNibble(char digit) {
-    if (digit >= '0' && digit <= '9') return digit - '0';
-    if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
-    if (digit >= 'A' && digit <= 'F') return digit - 'A' + 10;
-    return -1;
-}
-
-static inline bool keyFilesWriteFdHex(int descriptor, const char *hex) {
-    if (descriptor < 0 || !hex) return false;
-    size_t hexLength = strlen(hex);
-    if ((hexLength % 2) != 0) return false;
-    size_t byteLength = hexLength / 2;
-    unsigned char *decoded = malloc(byteLength > 0 ? byteLength : 1);
-    if (!decoded) return false;
-    for (size_t index = 0; index < byteLength; index++) {
-        int high = keyFilesHexNibble(hex[index * 2]);
-        int low = keyFilesHexNibble(hex[index * 2 + 1]);
-        if (high < 0 || low < 0) {
-            keyFilesZero(decoded, byteLength);
-            free(decoded);
-            return false;
-        }
-        decoded[index] = (unsigned char)((high << 4) | low);
-    }
-    size_t offset = 0;
-    while (offset < byteLength) {
-        ssize_t count = write(descriptor, decoded + offset, byteLength - offset);
+static inline bool keyFilesWriteFd(int descriptor, const unsigned char *data, int length) {
+    if (descriptor < 0 || (!data && length > 0) || length < 0) return false;
+    int offset = 0;
+    while (offset < length) {
+        ssize_t count = write(descriptor, data + offset, (size_t)(length - offset));
         if (count <= 0) {
             if (count < 0 && errno == EINTR) continue;
-            keyFilesZero(decoded, byteLength);
-            free(decoded);
             return false;
         }
-        offset += (size_t)count;
+        offset += (int)count;
     }
-    keyFilesZero(decoded, byteLength);
-    free(decoded);
     return true;
 }
 
-static inline bool keyFilesWriteStdoutHex(const char *hex) {
-    return keyFilesWriteFdHex(STDOUT_FILENO, hex);
-}
-
-static inline void keyTextRelease(KeyTextHandle handle) {
-    free(handle);
-}
-
-static inline const char *keyTextValue(KeyTextHandle handle) {
-    return handle ? handle->text : NULL;
-}
-
-static inline KeyTextHandle keyFilesStagingName(void) {
-    unsigned char randomBytes[16];
-#if defined(__linux__)
-    if (getrandom(randomBytes, sizeof(randomBytes), 0) != (ssize_t)sizeof(randomBytes)) return NULL;
-#elif defined(__APPLE__)
-    arc4random_buf(randomBytes, sizeof(randomBytes));
-#else
-    return NULL;
-#endif
-    KeyTextHandle handle = calloc(1, sizeof(*handle));
-    if (!handle) return NULL;
-    memcpy(handle->text, ".secure-boot-keys-", 18);
-    static const char digits[] = "0123456789abcdef";
-    for (int index = 0; index < 16; index++) {
-        handle->text[18 + index * 2] = digits[randomBytes[index] / 16];
-        handle->text[18 + index * 2 + 1] = digits[randomBytes[index] % 16];
-    }
-    handle->text[50] = '\0';
-    return handle;
+static inline bool keyFilesWriteStdout(const unsigned char *data, int length) {
+    return keyFilesWriteFd(STDOUT_FILENO, data, length);
 }
 
 static inline bool keyFilesDestinationAbsent(int parent, const char *name) {
@@ -286,11 +197,11 @@ static inline bool keyFilesCreateStagingRoot(int parent, const char *staged) {
     return parent >= 0 && staged && mkdirat(parent, staged, 0700) == 0;
 }
 
-static inline int keyFilesWriteStagedMemberHex(int directory, const char *name, const char *hex) {
-    if (directory < 0 || !name || !hex) return -1;
+static inline int keyFilesWriteStagedMember(int directory, const char *name, const unsigned char *data, int length) {
+    if (directory < 0 || !name) return -1;
     int descriptor = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (descriptor < 0) return -1;
-    if (!keyFilesWriteFdHex(descriptor, hex)) {
+    if (!keyFilesWriteFd(descriptor, data, length)) {
         close(descriptor);
         return -2;
     }

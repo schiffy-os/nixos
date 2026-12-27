@@ -1,0 +1,265 @@
+//! Declarative E2E scenario execution graph parser, topological traversal, reporting, and CLI helpers.
+
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{File, Path};
+
+/// One node in an E2E scenario execution graph.
+public class GraphNode {
+	public string id;
+	public string specPath;
+	public Vector<string> after = [];
+	public Map<string, string> args = {};
+	public string disabled = "";
+
+	public GraphNode(string id, string specPath) {
+		self.id = id;
+		self.specPath = specPath;
+	}
+
+	public bool enabled() {
+		return self.disabled.isEmpty;
+	}
+}
+
+/// Parsed E2E execution graph describing scenarios, dependencies, defaults, and required sets.
+public class ExecutionGraph {
+	public string name;
+	public string path;
+	public string workspaceRoot;
+	public Vector<string> defaults = [];
+	public Vector<string> required = [];
+	public Vector<GraphNode> nodes = [];
+
+	public ExecutionGraph(string name, string path, string workspaceRoot) {
+		self.name = name;
+		self.path = path;
+		self.workspaceRoot = workspaceRoot;
+	}
+
+	public string baseDir() {
+		string parent = Path.parent(self.path);
+		return parent.isEmpty ? "." : parent;
+	}
+
+	public string resolvedWorkspaceRoot() {
+		if (self.workspaceRoot.startsWith("/")) {
+			return self.workspaceRoot;
+		}
+		return Path.join(self.baseDir(), self.workspaceRoot);
+	}
+
+	public string resolvedSpecPath(GraphNode node) {
+		if (node.specPath.startsWith("/")) {
+			return node.specPath;
+		}
+		return Path.join(self.baseDir(), node.specPath);
+	}
+
+	public GraphNode node(string id) {
+		for entry in self.nodes {
+			if (entry.id == id) {
+				return entry;
+			}
+		}
+		throw Error(f"Unknown graph node: {id}");
+	}
+
+	public GraphNode? findNode(string id) {
+		for entry in self.nodes {
+			if (entry.id == id) {
+				return entry;
+			}
+		}
+		return null;
+	}
+
+	public Vector<string> defaultTargets() {
+		if (!self.defaults.isEmpty) {
+			return self.defaults.clone();
+		}
+		Vector<string> all = [];
+		for entry in self.nodes {
+			all.push(entry.id);
+		}
+		return all;
+	}
+
+	public Vector<string> enabledTargets(Vector<string> targets) {
+		Vector<string> result = [];
+		for id in targets {
+			GraphNode? found = self.findNode(id);
+			if (found == null || found.enabled()) {
+				result.push(id);
+			}
+		}
+		return result;
+	}
+}
+
+/// Parses `graph.json` files into an `ExecutionGraph`.
+public class GraphParser {
+	static Vector<string> stringArray(JSONNode node) {
+		Vector<string> result = [];
+		if (node.kind != JSONTapeKind.Array) {
+			return result;
+		}
+		for item in node.items {
+			if (item.kind == JSONTapeKind.Text) {
+				result.push(item.text);
+			}
+		}
+		return result;
+	}
+
+	public static ExecutionGraph readFile(string path) {
+		JSONNode root = JSON.read(File.readText(path));
+		if (root.kind != JSONTapeKind.Object) {
+			throw Error(f"{path}: graph must be a JSON object");
+		}
+		string name = root["name"].textOr("graph");
+		string workspaceRoot = root["workspaceRoot"].textOr(".");
+		ExecutionGraph graph = ExecutionGraph(name, path, workspaceRoot);
+		graph.defaults = GraphParser.stringArray(root["default"]);
+		graph.required = GraphParser.stringArray(root["required"]);
+		JSONNode nodesNode = root["nodes"];
+		if (nodesNode.kind != JSONTapeKind.Array) {
+			throw Error(f"{path}: graph is missing nodes array");
+		}
+		for entry in nodesNode.items {
+			if (entry.kind != JSONTapeKind.Object) {
+				throw Error(f"{path}: graph node must be an object");
+			}
+			string id = entry["id"].textOr("");
+			string spec = entry["spec"].textOr("");
+			if (id.isEmpty || spec.isEmpty) {
+				throw Error(f"{path}: graph node requires id and spec");
+			}
+			GraphNode node = GraphNode(id, spec);
+			node.after = GraphParser.stringArray(entry["after"]);
+			node.disabled = entry["disabled"].textOr("");
+			JSONNode argsNode = entry["args"];
+			if (argsNode.kind == JSONTapeKind.Object) {
+				for field in argsNode.fields {
+					if (field.value.kind == JSONTapeKind.Text) {
+						node.args[field.key] = field.value.text;
+					} else {
+						node.args[field.key] = JSON.stringify(field.value.value);
+					}
+				}
+			}
+			graph.nodes.push(node);
+		}
+		return graph;
+	}
+}
+
+/// Depth-first topological ordering with missing-node and cycle detection.
+public class GraphTraversal {
+	private ExecutionGraph graph;
+	public string error = "";
+
+	public GraphTraversal(ExecutionGraph graph) {
+		self.graph = graph;
+	}
+
+	public bool ok() {
+		return self.error.isEmpty;
+	}
+
+	private void visit(string id, Set<string> visiting, Set<string> visited, Vector<string> out) {
+		if (!self.error.isEmpty || visited.has(id)) {
+			return;
+		}
+		if (visiting.has(id)) {
+			self.error = f"Cycle in execution graph at node: {id}";
+			return;
+		}
+		GraphNode? found = self.graph.findNode(id);
+		if (found == null) {
+			self.error = f"Unknown execution graph node: {id}";
+			return;
+		}
+		visiting.add(id);
+		for dep in found.after {
+			self.visit(dep, visiting, visited, out);
+		}
+		visiting.remove(id);
+		visited.add(id);
+		out.push(id);
+	}
+
+	public Vector<string> order(Vector<string> targets) {
+		self.error = "";
+		Set<string> visiting = Set<string>();
+		Set<string> visited = Set<string>();
+		Vector<string> out = [];
+		for id in targets {
+			self.visit(id, visiting, visited, out);
+			if (!self.error.isEmpty) {
+				return [];
+			}
+		}
+		return out;
+	}
+}
+
+/// Human-readable listing of graph nodes and dependencies.
+public class GraphReport {
+	public static void list(ExecutionGraph graph) {
+		for node in graph.nodes {
+			string deps = node.after.isEmpty ? "-" : string.join(node.after, ",");
+			string status = node.enabled() ? "" : f" [disabled: {node.disabled}]";
+			Console.print(f"{node.id} ({node.specPath}) after={deps}{status}");
+		}
+	}
+}
+
+/// Parses `--arg key=value` overrides and positional node targets from CLI arguments.
+public class GraphCLI {
+	public static Map<string, string> args(Vector<string> cliArgs, i64 startIndex) {
+		Map<string, string> result = {};
+		i64 i = startIndex;
+		while (i < cliArgs.length) {
+			string token = cliArgs[i];
+			if (token == "--arg" && i + 1 < cliArgs.length) {
+				string pair = cliArgs[i + 1];
+				i64 eq = pair.indexOf("=");
+				if (eq > 0) {
+					result[pair.slice(0, eq)] = pair.sliceFrom(eq + 1);
+				}
+				i += 2;
+				continue;
+			}
+			if (token.startsWith("--arg=")) {
+				string pair = token.sliceFrom(6);
+				i64 eq = pair.indexOf("=");
+				if (eq > 0) {
+					result[pair.slice(0, eq)] = pair.sliceFrom(eq + 1);
+				}
+				i += 1;
+				continue;
+			}
+			i += 1;
+		}
+		return result;
+	}
+
+	public static Vector<string> targets(Vector<string> cliArgs, i64 startIndex) {
+		Vector<string> result = [];
+		i64 i = startIndex;
+		while (i < cliArgs.length) {
+			string token = cliArgs[i];
+			if (token == "--arg") {
+				i += 2;
+				continue;
+			}
+			if (token.startsWith("--")) {
+				i += 1;
+				continue;
+			}
+			result.push(token);
+			i += 1;
+		}
+		return result;
+	}
+}

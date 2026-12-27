@@ -1,76 +1,117 @@
-import Library.System.FileSystem;
-import Library.System.Platform;
-import Library.UI.Native.Tray;
-import ../lib/core/NixosPaths.btrc;
-import ../lib/desktop/PowerManager.btrc;
+//! `nixosctl-tray` system tray icon for quick rebuilds, caffeine, power profiles, and module actions.
 
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{Env, File};
+import NixosCtlLib.core.NixosPaths;
+import NixosCtlLib.desktop.PowerManager;
+import NixosCtlTray.StatusNotifier;
+
+/// Loads declarative tray menu and status entries from JSON files.
 class TrayMenu {
-    class void add(Tray menu, string label, JSONValue node) {
-        if (!node.has("run")) {
-            var submenu = Tray(label);
-            for key in node.keys().sorted() { TrayMenu.add(submenu, key, node.get(key)); }
-            if (submenu.items.length > 0) { menu.submenu(label, submenu); }
-            return;
-        }
-        var run = node.get("run").asString();
-        var kind = "item";
-        if (node.has("kind")) { kind = node.get("kind").asString(); }
-        var status = "";
-        if (node.has("status")) { status = node.get("status").asString(); }
-        if (kind == "radio") { menu.radioItem(label, run, status); return; }
-        if (kind == "check") { menu.checkItem(label, run, status); return; }
-        menu.item(label, run);
-    }
+	static Vector<string> sortedKeys(JSONNode object) {
+		Vector<string> keys = [];
+		for field in object.fields {
+			keys.push(field.key);
+		}
+		keys.sort();
+		return keys;
+	}
 
-    class void addStatus(SystemTray tray, string path) {  // label -> { run, attention }
-        if (path.isEmpty() || !FileSystem.isFile(path)) { return; }
-        var root = Path.readJSON(path);
-        if (!root.isObject()) { return; }
-        for label in root.keys().sorted() {
-            var line = root.get(label);
-            var attention = line.has("attention") && line.get("attention").isString() ? line.get("attention").asString() : "";
-            tray.status(label, line.get("run").asString(), attention);
-        }
-    }
+	@exclusive static TrayEntry? buildEntry(string label, JSONNode node) {
+		if (node.kind != JSONTapeKind.Object) {
+			return null;
+		}
+		if (!node["run"].exists) {
+			TrayEntry group = TrayEntry(TrayItemKind.Submenu, label);
+			for key in TrayMenu.sortedKeys(node) {
+				TrayEntry? child = TrayMenu.buildEntry(key, node[key]);
+				if (child != null) {
+					group.addChild(child);
+				}
+			}
+			return group.children.isEmpty ? null : group;
+		}
+		string run = node["run"].textOr("");
+		string kind = node["kind"].textOr("item");
+		string status = node["status"].textOr("");
+		if (kind == "radio") {
+			return TrayEntry(TrayItemKind.Radio, label, run, status);
+		}
+		if (kind == "check") {
+			return TrayEntry(TrayItemKind.Check, label, run, status);
+		}
+		return TrayEntry(TrayItemKind.Action, label, run);
+	}
 
-    class void addFile(Tray menu, string path) {
-        if (path.isEmpty() || !FileSystem.isFile(path)) { return; }
-        var root = Path.readJSON(path);
-        if (!root.isObject()) { return; }
-        for key in root.keys().sorted() { TrayMenu.add(menu, key, root.get(key)); }
-    }
+	public static void addStatus(StatusNotifierTray tray, string path) { // label -> { run, attention }
+		if (path.isEmpty || !File.exists(path) || !File.info(path).isFile) {
+			return;
+		}
+		JSONNode root = JSON.read(File.readText(path));
+		if (root.kind != JSONTapeKind.Object) {
+			return;
+		}
+		for label in TrayMenu.sortedKeys(root) {
+			JSONNode line = root[label];
+			if (line.kind != JSONTapeKind.Object) {
+				continue;
+			}
+			string attention = line["attention"].kind == JSONTapeKind.Text ? line["attention"].text : "";
+			tray.status(label, line["run"].textOr(""), attention);
+		}
+	}
+
+	public static void addFile(StatusNotifierTray tray, string path) {
+		if (path.isEmpty || !File.exists(path) || !File.info(path).isFile) {
+			return;
+		}
+		JSONNode root = JSON.read(File.readText(path));
+		if (root.kind != JSONTapeKind.Object) {
+			return;
+		}
+		for key in TrayMenu.sortedKeys(root) {
+			TrayEntry? entry = TrayMenu.buildEntry(key, root[key]);
+			if (entry != null) {
+				tray.submenu(entry);
+			}
+		}
+	}
 }
 
-int main() {
-    var iconPath = NixosPaths.trayIconPathFromEnv();
-    var tray = SystemTray("NixOS");
-    if (!iconPath.isEmpty()) {
-        tray.icon(iconPath);
-    }
-    tray.tip("NixOS management");
-    TrayMenu.addStatus(tray, Environment.get("NIXOSCTL_TRAY_STATUS", ""));  // host and module status lines
-    tray.item("Rebuild (switch)", "konsole -e sudo nixosctl update")
-        .item("Upgrade & rebuild", "konsole -e sudo nixosctl update --upgrade")
-        .item("Show changed files", "konsole -e nixosctl diff")
-        .checkItem("Caffeine", "nixosctl caffeine toggle", "nixosctl caffeine status");
-    var cpu = Tray("CPU");
-    var profiles = PowerManager().profiles();
-    for profile in ["performance", "balanced", "power-saver"] {
-        if (!profiles.contains(profile)) { continue; }
-        cpu.radioItem(PowerManager.label(profile),
-            f"nixosctl power set {profile}", f"nixosctl power is {profile}");
-    }
-    if (cpu.items.length > 0) { tray.submenu("CPU", cpu); }
-    TrayMenu.addFile(tray.model, Environment.get("NIXOSCTL_TRAY_MENU", ""));  // host and module entries
-    tray.item("Open /etc/nixos", "xdg-open /etc/nixos")
-        .item("Quit tray", TraySignal.quit());
+i32 main() {
+	string iconPath = NixosPaths.trayIconPathFromEnv();
+	StatusNotifierTray tray = StatusNotifierTray("NixOS");
+	if (!iconPath.isEmpty) {
+		tray.icon(iconPath);
+	}
+	tray.tip("NixOS management");
+	TrayMenu.addStatus(tray, Env.get("NIXOSCTL_TRAY_STATUS") || ""); // host and module status lines
+	tray.item("Rebuild (switch)", "konsole -e sudo nixosctl update").item("Upgrade & rebuild", "konsole -e sudo nixosctl update --upgrade").item("Show changed files", "konsole -e nixosctl diff").checkItem("Caffeine", "nixosctl caffeine toggle", "nixosctl caffeine status");
+	TrayEntry cpu = TrayEntry(TrayItemKind.Submenu, "CPU");
+	Vector<string> profiles = PowerManager().profiles();
+	for profile in ["performance", "balanced", "power-saver"] {
+		if (!profiles.contains(profile)) {
+			continue;
+		}
+		cpu.addChild(TrayEntry(
+			TrayItemKind.Radio,
+			PowerManager.label(profile),
+			f"nixosctl power set {profile}",
+			f"nixosctl power is {profile}",
+		));
+	}
+	if (!cpu.children.isEmpty) {
+		tray.submenu(cpu);
+	}
+	TrayMenu.addFile(tray, Env.get("NIXOSCTL_TRAY_MENU") || ""); // host and module entries
+	tray.item("Open /etc/nixos", "xdg-open /etc/nixos").item("Quit tray", StatusNotifierTray.quitCommand());
 
-    try {
-        tray.show();
-    } catch (string error) {  // headless session or no StatusNotifierWatcher
-        print("nixosctl-tray: no native tray available (" + error + ").");
-        return 0;
-    }
-    tray.run();
-    return 0;
+	try {
+		tray.show();
+	} catch (IError error) { // headless session or no StatusNotifierWatcher
+		Console.print(f"nixosctl-tray: no native tray available ({error.message()}).");
+		return 0;
+	}
+	tray.run();
+	return 0;
 }

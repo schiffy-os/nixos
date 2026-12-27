@@ -1,221 +1,245 @@
-import Library.System.FileSystem;
-import Library.System.Process;
-import ./core/NixosLog.btrc;
-import ./core/NixosPaths.btrc;
+//! Evaluates host NixOS flake attributes with per-invocation caching and manages `config.json`.
 
-class NixEvalCache {
-    public Map<string, string> values;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{Directory, File, Path, ShellWords};
+import NixosCtlLib.core.{NixosLog, NixosPaths};
+import NixosSupport.Shell;
 
-    public NixEvalCache() {
-        self.values = {};
-    }
+/// In-memory cache of `nix eval` results keyed by flake ref and attribute.
+public class NixEvalCache {
+	public Map<string, string> values = {};
 
-    public bool has(string key) {
-        return self.values.has(key);
-    }
+	public NixEvalCache() {}
 
-    public string get(string key) {
-        return self.values.get(key);
-    }
+	public bool has(string key) {
+		return self.values.has(key);
+	}
 
-    public void put(string key, string value) {
-        self.values.put(key, value);
-    }
+	public string get(string key) {
+		return self.values[key] || "";
+	}
+
+	public void put(string key, string value) {
+		self.values[key] = value;
+	}
 }
 
-class NixosConfig {
-    public NixosPaths paths;
-    public LocalConfigFile local;
-    public UnixShell shell;
-    public NixEvalCache cache;
+/// Resolves the active host, boot target, and evaluated NixOS configuration attributes.
+public class NixosConfig {
+	public NixosPaths paths;
+	public LocalConfigFile local;
+	public NixEvalCache cache;
 
-    public NixosConfig(string root = "/etc/nixos") {
-        self.paths = NixosPaths(root);
-        self.local = LocalConfigFile(self.paths.configPath());
-        self.shell = UnixShell();
-        self.cache = NixEvalCache();
-    }
+	public NixosConfig(string root = "/etc/nixos") {
+		NixosPaths paths = NixosPaths(root);
+		self.paths = paths;
+		self.local = LocalConfigFile(paths.configPath());
+		self.cache = NixEvalCache();
+	}
 
-    public bool exists() {
-        return self.local.exists();
-    }
+	public bool exists() {
+		return self.local.exists();
+	}
 
-    public string hostPath() {
-        return self.local.getString("host_path", "");
-    }
+	public string hostPath() {
+		return self.local.getString("host_path", "");
+	}
 
-    public string target() {
-        return self.local.getString("target", "Standard-Boot");
-    }
+	public string target() {
+		return self.local.getString("target", "Standard-Boot");
+	}
 
-    public void reset(string hostPath, string target) {
-        var data = JSONValue.makeObject();
-        data.set("host_path", JSONValue.makeString(hostPath));
-        data.set("target", JSONValue.makeString(target));
-        self.local.overwrite(data);
-    }
+	public void reset(string hostPath, string target) {
+		Map<string, JSONValue> data = {};
+		data["host_path"] = JSONValue.Text(hostPath);
+		data["target"] = JSONValue.Text(target);
+		self.local.overwrite(data);
+	}
 
-    class string hostOf(string hostPath) {
-        if (PathTools.basename(hostPath) == "default.nix") {
-            return PathTools.basename(PathTools.dirname(hostPath));
-        }
-        return Strings.replace(PathTools.basename(hostPath), ".nix", "");
-    }
+	public static string hostOf(string hostPath) {
+		if (Path.fileName(hostPath) == "default.nix") {
+			return Path.fileName(Path.parent(hostPath));
+		}
+		return Path.fileName(hostPath).replace(".nix", "");
+	}
 
-    /* Keep accepting saved host paths from earlier repository layouts. */
-    class string architectureOf(string hostPath) {
-        var parent = PathTools.dirname(hostPath);
-        var hostDir = PathTools.basename(parent);
-        if (hostDir == NixosConfig.hostOf(hostPath)) {
-            return PathTools.basename(PathTools.dirname(parent));
-        }
-        return hostDir;
-    }
+	// Keep accepting saved host paths from earlier repository layouts.
+	public static string architectureOf(string hostPath) {
+		string parent = Path.parent(hostPath);
+		string hostDir = Path.fileName(parent);
+		if (hostDir == NixosConfig.hostOf(hostPath)) {
+			return Path.fileName(Path.parent(parent));
+		}
+		return hostDir;
+	}
 
-    class string outputNameOf(string hostsPath, string hostPath) {
-        var name = NixosConfig.hostOf(hostPath);
-        var declarations = 0;
-        for architecture in FileSystem.listDir(hostsPath) {
-            var directory = PathTools.join(hostsPath, architecture);
-            if (!FileSystem.isDir(directory)) { continue; }
-            if (FileSystem.exists(PathTools.join(directory, f"{name}.nix"))
-                || FileSystem.exists(PathTools.join(directory, f"{name}/{name}.nix"))
-                || FileSystem.exists(PathTools.join(directory, f"{name}/default.nix"))) {
-                declarations = declarations + 1;
-            }
-        }
-        if (declarations > 1) { return f"{name}-{NixosConfig.architectureOf(hostPath)}"; }
-        return name;
-    }
+	public static string outputNameOf(string hostsPath, string hostPath) {
+		string name = NixosConfig.hostOf(hostPath);
+		i64 declarations = 0;
+		for entry in Directory.list(hostsPath) {
+			if (!entry.isDirectory) {
+				continue;
+			}
+			string directory = entry.path;
+			if (File.exists(Path.join(directory, f"{name}.nix")) || File.exists(Path.join(directory, f"{name}/{name}.nix")) || File.exists(Path.join(directory, f"{name}/default.nix"))) {
+				declarations += 1;
+			}
+		}
+		if (declarations > 1) {
+			return f"{name}-{NixosConfig.architectureOf(hostPath)}";
+		}
+		return name;
+	}
 
-    public string host() {
-        return NixosConfig.outputNameOf(self.paths.hostsPath(), self.hostPath());
-    }
+	public string host() {
+		return NixosConfig.outputNameOf(self.paths.hostsPath(), self.hostPath());
+	}
 
-    public string architecture() {
-        return NixosConfig.architectureOf(self.hostPath());
-    }
+	public string architecture() {
+		return NixosConfig.architectureOf(self.hostPath());
+	}
 
-    public string flakeRef() {
-        return f"{self.paths.root}#{self.host()}-{self.target()}";
-    }
+	public string flakeRef() {
+		return f"{self.paths.root}#{self.host()}-{self.target()}";
+	}
 
-    public string nixCommand() {
-        return "nix --extra-experimental-features nix-command --extra-experimental-features flakes";
-    }
+	public string nixCommand() {
+		return "nix --extra-experimental-features nix-command --extra-experimental-features flakes";
+	}
 
-    public string inputLockedRev(string inputName) {
-        var lockPath = PathTools.join(self.paths.root, "flake.lock");
-        if (!FileSystem.exists(lockPath)) {
-            NixosLog.fatal(f"Missing flake lock: {lockPath}");
-        }
-        var node = Path.readJSON(lockPath).get("nodes").get(inputName).get("locked");
-        var rev = node.has("rev") ? node.get("rev").asString() : "";
-        if (rev.isEmpty()) {
-            NixosLog.fatal(f"flake.lock is missing locked rev for input: {inputName}");
-        }
-        return rev;
-    }
+	public string inputLockedRev(string inputName) {
+		string lockPath = Path.join(self.paths.root, "flake.lock");
+		if (!File.exists(lockPath)) {
+			NixosLog.fatal(f"Missing flake lock: {lockPath}");
+		}
+		string rev = JSON.read(File.readText(lockPath))["nodes"][inputName]["locked"]["rev"].textOr("");
+		if (rev.isEmpty) {
+			NixosLog.fatal(f"flake.lock is missing locked rev for input: {inputName}");
+		}
+		return rev;
+	}
 
-    public Vector<string> linuxInputs() {
-        var lock = Path.readAll(PathTools.join(self.paths.root, "flake.lock"));
-        var inputs = JSONValue.parse(lock).get("nodes").get("root").get("inputs");
-        Vector<string> names = [];
-        for name in inputs.keys() {
-            if (!name.contains("darwin")) { names.push(name); }
-        }
-        return names;
-    }
+	public Vector<string> linuxInputs() {
+		string lock = File.readText(Path.join(self.paths.root, "flake.lock"));
+		JSONNode inputs = JSON.read(lock)["nodes"]["root"]["inputs"];
+		Vector<string> names = [];
+		for field in inputs.fields {
+			if (!field.key.contains("darwin")) {
+				names.push(field.key);
+			}
+		}
+		return names;
+	}
 
-    public string evalRaw(string attribute) {
-        var key = f"{self.flakeRef()}:{attribute}";
-        if (self.cache.has(key)) {
-            return self.cache.get(key);
-        }
-        var flake = ShellWords.quote(f"{self.paths.root}#nixosConfigurations.{self.host()}-{self.target()}.{attribute}");
-        var result = self.shell.run(f"{self.nixCommand()} eval {flake}", stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) {
-            NixosLog.fatal(f"nix eval failed for {attribute}");
-        }
-        var value = result.trimmed();
-        self.cache.put(key, value);
-        return value;
-    }
+	public string evalRaw(string attribute) {
+		string key = f"{self.flakeRef()}:{attribute}";
+		if (self.cache.has(key)) {
+			return self.cache.get(key);
+		}
+		string flake = ShellWords.quote(f"{self.paths.root}#nixosConfigurations.{self.host()}-{self.target()}.{attribute}");
+		ShellResult result = Shell.run(f"{self.nixCommand()} eval {flake}");
+		if (!result.isOk) {
+			if (!result.stderr.trim().isEmpty) {
+				Console.printError(result.stderr.trim());
+			}
+			NixosLog.fatal(f"nix eval failed for {attribute}");
+		}
+		string value = result.trimmed();
+		self.cache.put(key, value);
+		return value;
+	}
 
-    public string evalString(string attribute) {
-        var key = f"{self.flakeRef()}:{attribute}:raw-string";
-        if (self.cache.has(key)) {
-            return self.cache.get(key);
-        }
-        var flake = ShellWords.quote(f"{self.paths.root}#nixosConfigurations.{self.host()}-{self.target()}.{attribute}");
-        var result = self.shell.run(f"{self.nixCommand()} eval --raw {flake}", stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) {
-            NixosLog.fatal(f"nix eval --raw failed for {attribute}");
-        }
-        var value = result.trimmed();
-        self.cache.put(key, value);
-        return value;
-    }
+	public string evalString(string attribute) {
+		string key = f"{self.flakeRef()}:{attribute}:raw-string";
+		if (self.cache.has(key)) {
+			return self.cache.get(key);
+		}
+		string flake = ShellWords.quote(f"{self.paths.root}#nixosConfigurations.{self.host()}-{self.target()}.{attribute}");
+		ShellResult result = Shell.run(f"{self.nixCommand()} eval --raw {flake}");
+		if (!result.isOk) {
+			if (!result.stderr.trim().isEmpty) {
+				Console.printError(result.stderr.trim());
+			}
+			NixosLog.fatal(f"nix eval --raw failed for {attribute}");
+		}
+		string value = result.trimmed();
+		self.cache.put(key, value);
+		return value;
+	}
 
-    public string evalJson(string attribute) {
-        var key = f"{self.flakeRef()}:{attribute}:json";
-        if (self.cache.has(key)) {
-            return self.cache.get(key);
-        }
-        var flake = ShellWords.quote(f"{self.paths.root}#nixosConfigurations.{self.host()}-{self.target()}.{attribute}");
-        var result = self.shell.run(f"{self.nixCommand()} eval --json {flake}", stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) {
-            NixosLog.fatal(f"nix eval --json failed for {attribute}");
-        }
-        var value = result.trimmed();
-        self.cache.put(key, value);
-        return value;
-    }
+	public string evalJson(string attribute) {
+		string key = f"{self.flakeRef()}:{attribute}:json";
+		if (self.cache.has(key)) {
+			return self.cache.get(key);
+		}
+		string flake = ShellWords.quote(f"{self.paths.root}#nixosConfigurations.{self.host()}-{self.target()}.{attribute}");
+		ShellResult result = Shell.run(f"{self.nixCommand()} eval --json {flake}");
+		if (!result.isOk) {
+			if (!result.stderr.trim().isEmpty) {
+				Console.printError(result.stderr.trim());
+			}
+			NixosLog.fatal(f"nix eval --json failed for {attribute}");
+		}
+		string value = result.trimmed();
+		self.cache.put(key, value);
+		return value;
+	}
 
-    public Vector<string> evalStringList(string attribute) {
-        Vector<string> values = [];
-        var parsed = JSONValue.parse(self.evalJson(attribute));
-        if (!parsed.isArray()) { return values; }
-        for element in parsed.elements() {
-            if (element.isString()) { values.push(Strings.copy(element.asString())); }
-        }
-        return values;
-    }
+	public Vector<string> evalStringList(string attribute) {
+		Vector<string> values = [];
+		JSONNode parsed = JSON.read(self.evalJson(attribute));
+		if (parsed.kind != JSONTapeKind.Array) {
+			return values;
+		}
+		for element in parsed.items {
+			if (element.kind == JSONTapeKind.Text) {
+				values.push(element.text);
+			}
+		}
+		return values;
+	}
 
-    public bool evalBool(string attribute) {
-        var value = self.evalJson(attribute);
-        return value == "true";
-    }
+	public bool evalBool(string attribute) {
+		return self.evalJson(attribute) == "true";
+	}
 
-    public string standardTarget() { return "Standard-Boot"; }
-    public string secureBootTarget() { return "Secure-Boot"; }
-    public string diskOperationTarget() { return "Disk-Operation"; }
+	public string standardTarget() {
+		return "Standard-Boot";
+	}
 
-    public string username() {
-        return self.evalString("config.settings.users.admin.username");
-    }
+	public string secureBootTarget() {
+		return "Secure-Boot";
+	}
 
-    public string secretsPath() {
-        return self.evalString("config.settings.secrets.path");
-    }
+	public string diskOperationTarget() {
+		return "Disk-Operation";
+	}
 
-    public string hashedPasswordPath() {
-        return self.evalString("config.settings.users.admin.hashedPasswordFile");
-    }
+	public string username() {
+		return self.evalString("config.settings.users.admin.username");
+	}
 
-    public string diskDevice() {
-        return self.evalString("config.settings.disk.device");
-    }
+	public string secretsPath() {
+		return self.evalString("config.settings.secrets.path");
+	}
 
-    public string rootPartLabelPath() {
-        return self.evalString("config.settings.disk.by.partlabel.root");
-    }
+	public string hashedPasswordPath() {
+		return self.evalString("config.settings.users.admin.hashedPasswordFile");
+	}
 
-    public string tpmDevice() {
-        return self.evalString("config.settings.tpm.device");
-    }
+	public string diskDevice() {
+		return self.evalString("config.settings.disk.device");
+	}
 
-    public string tpmVersionPath() {
-        return self.evalString("config.settings.tpm.versionPath");
-    }
+	public string rootPartLabelPath() {
+		return self.evalString("config.settings.disk.by.partlabel.root");
+	}
+
+	public string tpmDevice() {
+		return self.evalString("config.settings.tpm.device");
+	}
+
+	public string tpmVersionPath() {
+		return self.evalString("config.settings.tpm.versionPath");
+	}
 }

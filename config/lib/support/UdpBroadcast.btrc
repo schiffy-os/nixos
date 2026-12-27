@@ -1,0 +1,13 @@
+//! UDP broadcast datagram helper for Wake-on-LAN.
+
+import NixosSupport.RawPosix;
+
+/// Sends a single UDP broadcast packet to an IPv4 address and port.
+public class UdpBroadcast {
+	public static bool send(string ipv4, i64 port, const MemoryRange<u8> data) {
+		if (port <= 0 || port > 65535 || data.isEmpty) {
+			return false;
+		}
+		return nixosSendUdpBroadcast(ipv4, i32(port), data);
+	}
+}

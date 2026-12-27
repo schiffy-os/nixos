@@ -1,134 +1,93 @@
-manifest-version = 1
-
 [package]
-name = "nixos_secure_boot_keys"
-exports = ["Archive", "Files", "Crypto"]
+name = "SecureBootKeys"
+stdlib = ["Library.Core", "Library.Crypto", "Library.System"]
 
-[[native.defines]]
-name = "_GNU_SOURCE"
-value = "1"
-modules = ["Files", "Main"]
+[dependencies]
+NixosSupport = { path = "../../../../lib/support" }
+
+[[native.libraries]]
 os = ["linux"]
+pkg-config = "libcrypto"
+modules = ["SecureBootKeys.RawCrypto"]
 
 [[native.bindings]]
-module = "Main"
-header = "files.h"
-language = "c"
-standard = "c11"
-symbols = ["keyFilesDisableDumps"]
-
-[[native.bindings]]
-module = "Files"
-header = "files.h"
-language = "c"
-standard = "c11"
+module = "SecureBootKeys.RawCrypto"
+os = ["linux"]
+header = ["crypto.h"]
 symbols = [
-    "KeySignalGuardHandle",
-    "KeyBytesHandle",
-    "KeyTextHandle",
-    "keySignalGuardAcquire",
-    "keySignalGuardClose",
-    "keySignalGuardRelease",
-    "keyFilesStdinIsTty",
-    "keyFilesOpenInitialDirectory",
-    "keyFilesStepDirectory",
-    "keyFilesCloseDescriptor",
-    "keyBytesRelease",
-    "keyBytesData",
-    "keyBytesLength",
-    "keyBytesError",
-    "keyFilesReadStdin",
-    "keyFilesReadMember",
-    "keyFilesWriteStdoutHex",
-    "keyTextRelease",
-    "keyTextValue",
-    "keyFilesStagingName",
-    "keyFilesDestinationAbsent",
-    "keyFilesCreateStagingRoot",
-    "keyFilesWriteStagedMemberHex",
-    "keyFilesPublishStaged",
-    "keyFilesSyncDirectory",
-    "keyFilesRemoveStagedFile",
-    "keyFilesRemoveStagedDirectory"
+	"secureBootVerificationDeadline",
+	"secureBootVerificationFinished",
+	"secureBootPrivateKeyRead",
+	"secureBootPrivateKeyRelease",
+	"secureBootPrivateKeyValid",
+	"secureBootCertificateRead",
+	"secureBootCertificateRelease",
+	"secureBootKeyMatches",
+	"secureBootCertificateFingerprint",
 ]
-owned-results = [
-    "keySignalGuardAcquire",
-    "keyFilesReadStdin",
-    "keyFilesReadMember",
-    "keyFilesStagingName"
-]
-read-only-borrows = [
-    "keyFilesStepDirectory.part",
-    "keyFilesReadMember.name",
-    "keyFilesWriteStdoutHex.hex",
-    "keyFilesDestinationAbsent.name",
-    "keyFilesCreateStagingRoot.staged",
-    "keyFilesWriteStagedMemberHex.name",
-    "keyFilesWriteStagedMemberHex.hex",
-    "keyFilesPublishStaged.staged",
-    "keyFilesPublishStaged.name",
-    "keyFilesRemoveStagedFile.member",
-    "keyFilesRemoveStagedDirectory.directory"
-]
-borrowed-parameters = [
-    "keySignalGuardClose.guard",
-    "keyBytesData.handle",
-    "keyBytesLength.handle",
-    "keyBytesError.handle",
-    "keyTextValue.handle"
-]
-
-[native.bindings.resources.KeySignalGuardHandle]
-ownership = "unique"
-release = "keySignalGuardRelease"
-
-[native.bindings.resources.KeyBytesHandle]
-ownership = "unique"
-release = "keyBytesRelease"
-
-[native.bindings.resources.KeyTextHandle]
-ownership = "unique"
-release = "keyTextRelease"
-
-[native.bindings.copied-results.keyBytesData]
-kind = "bytes"
-owner = "handle"
-length-function = "keyBytesLength"
-length-arguments = ["handle"]
-length-preserves-result = true
-
-[native.bindings.copied-results.keyTextValue]
-kind = "string"
-owner = "handle"
-
-[[native.pkg-config]]
-name = "libcrypto"
-modules = ["Crypto"]
-
-[[native.defines]]
-name = "_POSIX_C_SOURCE"
-value = "200809L"
-modules = ["Crypto"]
-os = ["linux"]
-
-[[native.bindings]]
-module = "Crypto"
-header = "crypto.h"
-language = "c"
-standard = "c11"
-symbols = ["SecureBootPrivateKey", "SecureBootCertificate", "secureBootVerificationDeadline", "secureBootVerificationFinished", "secureBootPrivateKeyRead", "secureBootPrivateKeyRelease", "secureBootPrivateKeyValid", "secureBootCertificateRead", "secureBootCertificateRelease", "secureBootKeyMatches", "secureBootCertificateFingerprint"]
-owned-results = ["secureBootPrivateKeyRead", "secureBootCertificateRead"]
-read-only-borrows = ["secureBootPrivateKeyRead.hex", "secureBootCertificateRead.hex"]
-borrowed-parameters = ["secureBootPrivateKeyValid.key", "secureBootKeyMatches.key", "secureBootKeyMatches.certificate", "secureBootCertificateFingerprint.certificate"]
 
 [native.bindings.resources.SecureBootPrivateKey]
-ownership = "unique"
+types = ["SecureBootPrivateKeyStorage"]
 release = "secureBootPrivateKeyRelease"
+nullable = true
 
 [native.bindings.resources.SecureBootCertificate]
-ownership = "unique"
+types = ["SecureBootCertificateStorage"]
 release = "secureBootCertificateRelease"
+nullable = true
 
-[native.bindings.copied-results.secureBootCertificateFingerprint]
-kind = "string"
-owner = "certificate"
+[native.bindings.overrides]
+secureBootVerificationDeadline = { status = "none" }
+secureBootVerificationFinished = { status = "none" }
+secureBootPrivateKeyRead = { status = "none", result = "nullable_handle:SecureBootPrivateKey", parameters = { raw = "buffer:rawLength" } }
+secureBootPrivateKeyValid = { status = "none" }
+secureBootCertificateRead = { status = "none", result = "nullable_handle:SecureBootCertificate", parameters = { raw = "buffer:rawLength" } }
+secureBootKeyMatches = { status = "none" }
+secureBootCertificateFingerprint = { status = "none", result = "text" }
+
+[[native.bindings]]
+module = "SecureBootKeys.RawFiles"
+os = ["macos", "linux"]
+header = ["files.h"]
+symbols = [
+	"keySignalGuardAcquire",
+	"keySignalGuardClose",
+	"keySignalGuardRelease",
+	"keyFilesDisableDumps",
+	"keyFilesOpenInitialDirectory",
+	"keyFilesStepDirectory",
+	"keyFilesCloseDescriptor",
+	"keyFilesReadStdin",
+	"keyFilesReadMember",
+	"keyFilesWriteStdout",
+	"keyFilesDestinationAbsent",
+	"keyFilesCreateStagingRoot",
+	"keyFilesWriteStagedMember",
+	"keyFilesPublishStaged",
+	"keyFilesSyncDirectory",
+	"keyFilesRemoveStagedFile",
+	"keyFilesRemoveStagedDirectory",
+]
+
+[native.bindings.resources.KeySignalGuard]
+types = ["KeySignalGuardStorage"]
+release = "keySignalGuardRelease"
+nullable = true
+
+[native.bindings.overrides]
+keySignalGuardAcquire = { status = "none", result = "nullable_handle:KeySignalGuard" }
+keySignalGuardClose = { status = "none" }
+keyFilesDisableDumps = { status = "none" }
+keyFilesOpenInitialDirectory = { status = "none" }
+keyFilesStepDirectory = { status = "none", parameters = { part = "text" } }
+keyFilesCloseDescriptor = { status = "none" }
+keyFilesReadStdin = { status = "none", parameters = { out = "buffer:limit", outError = "out" } }
+keyFilesReadMember = { status = "none", parameters = { name = "text", out = "buffer:limit", outError = "out" } }
+keyFilesWriteStdout = { status = "none", parameters = { data = "buffer:length" } }
+keyFilesDestinationAbsent = { status = "none", parameters = { name = "text" } }
+keyFilesCreateStagingRoot = { status = "none", parameters = { staged = "text" } }
+keyFilesWriteStagedMember = { status = "none", parameters = { name = "text", data = "buffer:length" } }
+keyFilesPublishStaged = { status = "none", parameters = { staged = "text", name = "text" } }
+keyFilesSyncDirectory = { status = "none" }
+keyFilesRemoveStagedFile = { status = "none", parameters = { member = "text" } }
+keyFilesRemoveStagedDirectory = { status = "none", parameters = { directory = "text" } }

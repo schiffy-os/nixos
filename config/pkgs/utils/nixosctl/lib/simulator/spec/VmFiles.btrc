@@ -1,8 +1,32 @@
-import Library.System.FileSystem;
+//! Recursive file and directory removal helper for VM working trees.
 
-class VmFiles {
-    class int remove(string path) {
-        var parent = FileSystem.realPath(PathTools.dirname(path));
-        return FileSystem.removeRecursive(parent.isEmpty() ? path : PathTools.join(parent, PathTools.basename(path)));
-    }
+import Library.System.{Directory, File, Path};
+
+/// Safe removal of VM work files, symlinks, and directories.
+public class VmFiles {
+	public static i32 remove(string path) {
+		string target = path;
+		string parent = Path.parent(path);
+		if (!parent.isEmpty) {
+			try {
+				string resolved = File.realPath(parent);
+				if (!resolved.isEmpty) {
+					target = Path.join(resolved, Path.fileName(path));
+				}
+			} catch (IError ignored) {}
+		}
+		try {
+			FileInfo info = File.linkInfo(target);
+			if (info.isDirectory && !info.isSymlink) {
+				Directory.removeAll(target);
+			} else {
+				File.remove(target);
+			}
+			return 0;
+		} catch (PlatformError error) {
+			return error.kind == ErrorKind.NotFound ? 0 : 1;
+		} catch (IError ignored) {
+			return 1;
+		}
+	}
 }

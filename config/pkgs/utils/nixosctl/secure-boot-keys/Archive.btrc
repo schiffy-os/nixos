@@ -1,98 +1,137 @@
+//! Fixed-format USTAR encoder and validator for Secure Boot key bundle transfers.
+
+import Library.Core.Bytes.ByteWriter;
+import NixosSupport.ByteCheck;
 
 // The transfer format is deliberately a fixed USTAR bundle, not an extractor.
-class KeyArchive {
-    class Vector<string> members() {
-        return ["GUID", "keys/PK/PK.key", "keys/PK/PK.pem", "keys/KEK/KEK.key", "keys/KEK/KEK.pem", "keys/db/db.key", "keys/db/db.pem"];
-    }
+public class KeyArchive {
+	public static Vector<string> members() {
+		return ["GUID", "keys/PK/PK.key", "keys/PK/PK.pem", "keys/KEK/KEK.key", "keys/KEK/KEK.pem", "keys/db/db.key", "keys/db/db.pem"];
+	}
 
-    class bool zero(Bytes bytes, int start, int end) {
-        for (int index = start; index < end; index++) { if (bytes.get(index) != 0) { return false; } }
-        return true;
-    }
+	static bool zero(const MemoryRange<u8> bytes, i64 start, i64 end) {
+		for (i64 index = start; index < end; index += 1) {
+			if (bytes[index] != 0) {
+				return false;
+			}
+		}
+		return true;
+	}
 
-    class string text(Bytes bytes, int offset, int length) {
-        var end = offset;
-        while (end < offset + length && bytes.get(end) != 0) { end++; }
-        var value = bytes.slice(offset, end);
-        if (!value.isNulFreeUtf8()) { throw "Invalid key archive header"; }
-        return value.toString();
-    }
+	static string text(const MemoryRange<u8> bytes, i64 offset, i64 length) {
+		i64 end = offset;
+		while (end < offset + length && bytes[end] != 0) {
+			end += 1;
+		}
+		MemoryRange<u8> value = bytes.subrange(offset, end - offset);
+		if (!ByteCheck.isNulFreeUtf8(value)) {
+			throw Error("Invalid key archive header");
+		}
+		return string.fromBytes(value);
+	}
 
-    class int octal(Bytes bytes, int offset, int length) {
-        var value = KeyArchive.text(bytes, offset, length).trim();
-        if (value.isEmpty()) { return 0; }
-        var number = 0;
-        for (int index = 0; index < value.length; index++) {
-            if (value[index] < '0' || value[index] > '7' || number > 1048576) { throw "Invalid key archive number"; }
-            number = number * 8 + (int)(value[index] - '0');
-        }
-        return number;
-    }
+	static i64 octal(const MemoryRange<u8> bytes, i64 offset, i64 length) {
+		string value = KeyArchive.text(bytes, offset, length).trim();
+		if (value.isEmpty) {
+			return 0;
+		}
+		i64 number = 0;
+		for (i64 index = 0; index < value.length; index += 1) {
+			u8 ch = value.byteAt(index);
+			if (ch < '0' || ch > '7' || number > 1048576) {
+				throw Error("Invalid key archive number");
+			}
+			number = number * 8 + i64(ch - '0');
+		}
+		return number;
+	}
 
-    class Map<string, Bytes> decode(Bytes archive) {
-        if (archive.length < 1024 || archive.length > 1048576 || archive.length % 512 != 0 || !KeyArchive.zero(archive, archive.length - 1024, archive.length)) {
-            throw "Incomplete or oversized key archive";
-        }
-        Map<string, Bytes> files = {};
-        var offset = 0;
-        while (offset + 512 <= archive.length && !KeyArchive.zero(archive, offset, offset + 512)) {
-            var name = KeyArchive.text(archive, offset, 100);
-            if (!KeyArchive.members().contains(name) || files.has(name) || archive.get(offset + 156) != (int)'0'
-                || !KeyArchive.zero(archive, offset + 345, offset + 500)
-                || KeyArchive.text(archive, offset + 257, 6) != "ustar") {
-                throw "Key archive must contain exactly the seven regular sbctl bundle files";
-            }
-            var checksum = 0;
-            for (int index = 0; index < 512; index++) { checksum = checksum + (index >= 148 && index < 156 ? 32 : archive.get(offset + index)); }
-            if (checksum != KeyArchive.octal(archive, offset + 148, 8)) { throw "Invalid key archive checksum"; }
-            var size = KeyArchive.octal(archive, offset + 124, 12);
-            if (size <= 0 || size > 65536) { throw "Empty or oversized archive member"; }
-            var end = offset + 512 + ((size + 511) / 512) * 512;
-            if (end > archive.length - 1024) { throw "Incomplete archive member"; }
-            files.put(name, archive.slice(offset + 512, offset + 512 + size));
-            offset = end;
-        }
-        if (!KeyArchive.zero(archive, offset, archive.length)) { throw "Unexpected trailing data in key archive"; }
-        if (files.length != KeyArchive.members().length) { throw "Incomplete key bundle"; }
-        return files;
-    }
+	public static Map<string, MemoryRange<u8>> decode(const MemoryRange<u8> archive) {
+		if (archive.length < 1024 || archive.length > 1048576 || archive.length % 512 != 0 || !KeyArchive.zero(archive, archive.length - 1024, archive.length)) {
+			throw Error("Incomplete or oversized key archive");
+		}
+		Map<string, MemoryRange<u8>> files = {};
+		Vector<string> expected = KeyArchive.members();
+		i64 offset = 0;
+		while (offset + 512 <= archive.length && !KeyArchive.zero(archive, offset, offset + 512)) {
+			string name = KeyArchive.text(archive, offset, 100);
+			if (!expected.contains(name) || files.has(name) || archive[offset + 156] != '0' || !KeyArchive.zero(archive, offset + 345, offset + 500) || KeyArchive.text(archive, offset + 257, 6) != "ustar") {
+				throw Error("Key archive must contain exactly the seven regular sbctl bundle files");
+			}
+			i64 checksum = 0;
+			for (i64 index = 0; index < 512; index += 1) {
+				checksum += index >= 148 && index < 156 ? 32 : i64(archive[offset + index]);
+			}
+			if (checksum != KeyArchive.octal(archive, offset + 148, 8)) {
+				throw Error("Invalid key archive checksum");
+			}
+			i64 size = KeyArchive.octal(archive, offset + 124, 12);
+			if (size <= 0 || size > 65536) {
+				throw Error("Empty or oversized archive member");
+			}
+			i64 end = offset + 512 + ((size + 511) / 512) * 512;
+			if (end > archive.length - 1024) {
+				throw Error("Incomplete archive member");
+			}
+			files[name] = archive.subrange(offset + 512, size).clone();
+			offset = end;
+		}
+		if (!KeyArchive.zero(archive, offset, archive.length)) {
+			throw Error("Unexpected trailing data in key archive");
+		}
+		if (files.length != expected.length) {
+			throw Error("Incomplete key bundle");
+		}
+		return files;
+	}
 
-    class void field(Bytes header, int offset, string text) {
-        for (int index = 0; index < text.length; index++) { header.set(offset + index, (int)text[index]); }
-    }
+	static void field(MemoryRange<u8> header, i64 offset, string text) {
+		for (i64 index = 0; index < text.length; index += 1) {
+			header[offset + index] = text.byteAt(index);
+		}
+	}
 
-    class void number(Bytes header, int offset, int length, int value) {
-        for (int index = offset + length - 2; index >= offset; index--) {
-            header.set(index, (int)'0' + value % 8);
-            value = value / 8;
-        }
-    }
+	static void number(MemoryRange<u8> header, i64 offset, i64 length, i64 value) {
+		i64 current = value;
+		for (i64 index = offset + length - 2; index >= offset; index -= 1) {
+			header[index] = u8('0' + (current % 8));
+			current = current / 8;
+		}
+	}
 
-    class Bytes encode(Map<string, Bytes> files) {
-        var archive = Bytes();
-        for name in KeyArchive.members() {
-            if (!files.has(name) || files.get(name).length < 1 || files.get(name).length > 65536) { throw "Invalid key bundle file"; }
-            var header = Bytes();
-            for (int index = 0; index < 512; index++) { header.append(0); }
-            KeyArchive.field(header, 0, name);
-            KeyArchive.number(header, 100, 8, 0o600);
-            KeyArchive.number(header, 108, 8, 0);
-            KeyArchive.number(header, 116, 8, 0);
-            KeyArchive.number(header, 124, 12, files.get(name).length);
-            KeyArchive.number(header, 136, 12, 0);
-            KeyArchive.field(header, 148, "        ");
-            KeyArchive.field(header, 156, "0");
-            KeyArchive.field(header, 257, "ustar");
-            KeyArchive.field(header, 263, "00");
-            var checksum = 0;
-            for (int index = 0; index < 512; index++) { checksum = checksum + header.get(index); }
-            KeyArchive.number(header, 148, 7, checksum);
-            header.set(154, 0);
-            archive.appendBytes(header);
-            archive.appendBytes(files.get(name));
-            while (archive.length % 512 != 0) { archive.append(0); }
-        }
-        for (int index = 0; index < 1024; index++) { archive.append(0); }
-        return archive;
-    }
+	public static MemoryRange<u8> encode(Map<string, MemoryRange<u8>> files) {
+		ByteWriter archive = ByteWriter(16384);
+		for name in KeyArchive.members() {
+			MemoryRange<u8>? member = files[name];
+			if (member == null || member.length < 1 || member.length > 65536) {
+				throw Error("Invalid key bundle file");
+			}
+			MemoryRange<u8> header = MemoryRange.allocate<u8>(512);
+			KeyArchive.field(header, 0, name);
+			KeyArchive.number(header, 100, 8, 0o600);
+			KeyArchive.number(header, 108, 8, 0);
+			KeyArchive.number(header, 116, 8, 0);
+			KeyArchive.number(header, 124, 12, member.length);
+			KeyArchive.number(header, 136, 12, 0);
+			KeyArchive.field(header, 148, "        ");
+			KeyArchive.field(header, 156, "0");
+			KeyArchive.field(header, 257, "ustar");
+			KeyArchive.field(header, 263, "00");
+			i64 checksum = 0;
+			for (i64 index = 0; index < 512; index += 1) {
+				checksum += i64(header[index]);
+			}
+			KeyArchive.number(header, 148, 7, checksum);
+			header[154] = 0;
+			archive.writeBytes(header);
+			archive.writeBytes(member);
+			while (archive.length % 512 != 0) {
+				archive.writeU8(0);
+			}
+		}
+		for (i64 index = 0; index < 1024; index += 1) {
+			archive.writeU8(0);
+		}
+		return archive.toMemoryRange();
+	}
 }

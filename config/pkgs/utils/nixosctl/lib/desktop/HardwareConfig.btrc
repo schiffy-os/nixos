@@ -1,71 +1,118 @@
-import Library.System.FileSystem.IO;
+//! Parses per-host `nixosctl.toml` display labels, layout rules, and audio presets.
+
 import Library.Core.Data.TOML;
-import ../core/NixosPaths.btrc;
+import Library.System.File;
+import NixosCtlLib.core.NixosPaths;
 
-class DisplayLayoutRule {
-    public string display;
-    public string position;
-    public string relativeTo;
+/// Declarative relative display placement rule.
+public class DisplayLayoutRule {
+	public string display = "";
+	public string position = "";
+	public string relativeTo = "";
 
-    public DisplayLayoutRule() {
-        self.display = "";
-        self.position = "";
-        self.relativeTo = "";
-    }
+	public DisplayLayoutRule() {}
 }
 
-class AudioPreset {
-    public string label;
-    public string card;
-    public string profile;
-    public string sink;
-    public string volume;
+/// Declarative PipeWire/PulseAudio sink preset.
+public class AudioPreset {
+	public string label = "";
+	public string card = "";
+	public string profile = "";
+	public string sink = "";
+	public string volume = "";
 
-    public AudioPreset() {
-        self.label = "";
-        self.card = "";
-        self.profile = "";
-        self.sink = "";
-        self.volume = "";
-    }
+	public AudioPreset() {}
 }
 
-class HardwareConfig {
-    public string path;
-    public string content;
+/// Reads optional host hardware configuration from `$NIXOS_CONFIG`.
+public class HardwareConfig {
+	public string path;
+	public string content;
+	private Map<string, TOMLValue> root;
 
-    public HardwareConfig() {
-        self.path = NixosPaths.hardwareConfigPathFromEnv();
-        self.content = self.path.isEmpty() ? "" : Path.readAll(self.path);
-    }
+	public HardwareConfig() {
+		string configPath = NixosPaths.hardwareConfigPathFromEnv();
+		string text = !configPath.isEmpty && File.exists(configPath) ? File.readText(configPath) : "";
+		Map<string, TOMLValue> parsed = {};
+		if (!text.trim().isEmpty) {
+			parsed = TOML.parse(text);
+		}
+		self.path = configPath;
+		self.content = text;
+		self.root = parsed;
+	}
 
-    public string displayLabel(string name) {
-        return TOML.sectionMap(self.content, "displays").getOrDefault(name, name);
-    }
+	static string tableString(Map<string, TOMLValue> table, string key, string fallback = "") {
+		TOMLValue? value = table[key];
+		if (value == null) {
+			return fallback;
+		}
+		return TOML.asString(value) || fallback;
+	}
 
-    public Vector<DisplayLayoutRule> layoutRules() {
-        Vector<DisplayLayoutRule> result = [];
-        for block in TOML.tableArrayBlocks(self.content, "layout") {
-            var rule = DisplayLayoutRule();
-            rule.display = block.getOrDefault("display", "");
-            rule.position = block.getOrDefault("position", "");
-            rule.relativeTo = block.getOrDefault("relative_to", "");
-            if (!rule.display.isEmpty()) { result.push(rule); }
-        }
-        return result;
-    }
+	public string displayLabel(string name) {
+		TOMLValue? section = self.root["displays"];
+		if (section == null) {
+			return name;
+		}
+		Map<string, TOMLValue>? table = TOML.asTable(section);
+		if (table == null) {
+			return name;
+		}
+		return HardwareConfig.tableString(table, name, name);
+	}
 
-    public Vector<AudioPreset> audioPresets() {
-        Vector<AudioPreset> result = [];
-        for block in TOML.tableArrayBlocks(self.content, "audio") {
-            var preset = AudioPreset();
-            preset.label = block.getOrDefault("label", "");
-            preset.card = block.getOrDefault("card", "");
-            preset.profile = block.getOrDefault("profile", "");
-            preset.sink = block.getOrDefault("sink", "");
-            preset.volume = block.getOrDefault("volume", "");
-            if (!preset.sink.isEmpty() || !preset.label.isEmpty()) { result.push(preset); }
-        }
-        return result;
-    }
+	public Vector<DisplayLayoutRule> layoutRules() {
+		Vector<DisplayLayoutRule> result = [];
+		TOMLValue? value = self.root["layout"];
+		if (value == null) {
+			return result;
+		}
+		Vector<TOMLValue>? items = TOML.asArray(value);
+		if (items == null) {
+			return result;
+		}
+		for item in items {
+			Map<string, TOMLValue>? block = TOML.asTable(item);
+			if (block == null) {
+				continue;
+			}
+			DisplayLayoutRule rule = DisplayLayoutRule();
+			rule.display = HardwareConfig.tableString(block, "display");
+			rule.position = HardwareConfig.tableString(block, "position");
+			rule.relativeTo = HardwareConfig.tableString(block, "relative_to");
+			if (!rule.display.isEmpty) {
+				result.push(rule);
+			}
+		}
+		return result;
+	}
+
+	public Vector<AudioPreset> audioPresets() {
+		Vector<AudioPreset> result = [];
+		TOMLValue? value = self.root["audio"];
+		if (value == null) {
+			return result;
+		}
+		Vector<TOMLValue>? items = TOML.asArray(value);
+		if (items == null) {
+			return result;
+		}
+		for item in items {
+			Map<string, TOMLValue>? block = TOML.asTable(item);
+			if (block == null) {
+				continue;
+			}
+			AudioPreset preset = AudioPreset();
+			preset.label = HardwareConfig.tableString(block, "label");
+			preset.card = HardwareConfig.tableString(block, "card");
+			preset.profile = HardwareConfig.tableString(block, "profile");
+			preset.sink = HardwareConfig.tableString(block, "sink");
+			preset.volume = HardwareConfig.tableString(block, "volume");
+			if (!preset.sink.isEmpty || !preset.label.isEmpty) {
+				result.push(preset);
+			}
+		}
+		return result;
+	}
 }

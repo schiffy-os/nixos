@@ -1,24 +1,33 @@
-class UserAccount {
-    public string name;
-    public string homeDirectory;
-    public bool current;
-    public int uid;
-    public int gid;
+//! NSS user account lookup via `getpwnam_r`.
 
-    private UserAccount(string name, string homeDirectory, bool current, int uid, int gid) {
-        self.name = name;
-        self.homeDirectory = homeDirectory;
-        self.current = current;
-        self.uid = uid;
-        self.gid = gid;
-    }
+import NixosCtlLib.RawAccounts;
 
-    class UserAccount? find(string name) {
-        var record = userAccountFind(name);
-        if (record == null) { return null; }
-        var accountName = userAccountName(record);
-        var homeDirectory = userAccountHome(record);
-        if (accountName == null || homeDirectory == null) { return null; }
-        return UserAccount(accountName, homeDirectory, userAccountIsCurrent(record), userAccountUid(record), userAccountGid(record));
-    }
+/// Snapshot of a POSIX user account record.
+public class UserAccount {
+	public const string name;
+	public const string homeDirectory;
+	public const bool current;
+	public const i32 uid;
+	public const i32 gid;
+
+	private UserAccount(string name, string homeDirectory, bool current, i32 uid, i32 gid) {
+		self.name = name;
+		self.homeDirectory = homeDirectory;
+		self.current = current;
+		self.uid = uid;
+		self.gid = gid;
+	}
+
+	public static UserAccount? find(string name) {
+		UserAccountNative? record = userAccountFind(name);
+		if (record == null) {
+			return null;
+		}
+		string? accountName = userAccountName(record);
+		string? homeDirectory = userAccountHome(record);
+		if (accountName == null || homeDirectory == null) {
+			return null;
+		}
+		return UserAccount(accountName, homeDirectory, userAccountIsCurrent(record), userAccountUid(record), userAccountGid(record));
+	}
 }

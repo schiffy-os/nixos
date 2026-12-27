@@ -1,0 +1,88 @@
+//! `nixosctl-lab` CLI entrypoint for the QEMU VM test lab (`vm`, `e2e`, `graph`).
+
+import Library.System.{Env, Path, ShellWords};
+import NixosCtlLab.E2eCli;
+import NixosCtlLib.NixosConfig;
+import NixosCtlLib.core.{NixosLog, NixosPaths};
+import NixosSupport.{CliHelp, Shell};
+
+// The VM lab: `vm`, `e2e` and `graph`. It is a program of its own so that the tool every machine and
+// every test guest carries does not contain the test harness: an edit to the harness then changes no
+// system, and the scenarios keyed on those systems keep their recorded results.
+class NixosLab {
+	public NixosConfig config;
+
+	public NixosLab() {
+		self.config = NixosConfig(NixosPaths.rootFromEnv());
+	}
+
+	public void usage() {
+		CliHelp help = CliHelp();
+		help.line("Usage: nixosctl <vm|e2e|graph> ...   (the VM lab; `nixosctl` hands these three to this program)");
+		help.item("vm <build|run> [--target Standard-Boot|Secure-Boot]", "Boot the host config in a QEMU VM.");
+		help.item("e2e <spec.json> [--arg key=value]...", "Run one scenario spec.");
+		help.item("graph <graph.json> <command> [targets...]", "Run, list or collect the scenario graph.");
+		help.show();
+	}
+
+	public bool needsTestShell(Vector<string> args) {
+		if ((Env.get("NIXOS_BTRC_TEST_SHELL") || "") == "1") {
+			return false;
+		}
+		if (args.isEmpty) {
+			return false;
+		}
+		string command = args[0];
+		if (command == "vm") {
+			return args.length >= 3;
+		}
+		if (command == "e2e") {
+			return args.length >= 2;
+		}
+		if (command == "graph") {
+			return args.length >= 3;
+		}
+		return false;
+	}
+
+	public i32 nixShellSelf(string program, Vector<string> args) {
+		string shellPath = Path.join(self.config.paths.root, "tests/shell.nix");
+		string runCmd = f"export NIXOS_BTRC_TEST_SHELL=1 && exec {ShellWords.quote(program)}";
+		for value in args {
+			runCmd = f"{runCmd} {ShellWords.quote(value)}";
+		}
+		NixosLog.info(f"nixosctl {args[0]}: entering tests/shell.nix (qemu/swtpm/socat). First entry can take a minute.");
+		string command = f"nix-shell {ShellWords.quote(shellPath)} --run {ShellWords.quote(runCmd)}";
+		// the inner run prompts on the tty
+		return Shell.run(command, stream = true, foreground = true).code;
+	}
+
+	public i32 run(string program, Vector<string> args) {
+		string command = args.isEmpty ? "" : args[0];
+		if (command != "vm" && command != "e2e" && command != "graph") {
+			self.usage();
+			return command == "help" || command == "--help" || command == "-h" ? 0 : 1;
+		}
+		if (self.needsTestShell(args)) {
+			return self.nixShellSelf(program, args);
+		}
+		if (command == "vm") {
+			return E2eCli().runVm(args);
+		}
+		if (command == "e2e") {
+			return E2eCli().runE2e(args);
+		}
+		return E2eCli().runGraph(args);
+	}
+}
+
+i32 main(Vector<string> arguments) {
+	try {
+		string program = arguments.isEmpty ? "nixosctl-lab" : arguments[0];
+		Vector<string> cliArgs = arguments.length > 1 ? arguments.sliceFrom(1) : [];
+		return NixosLab().run(program, cliArgs);
+	} catch (IError error) {
+		NixosLog.error(error.message());
+		return 1;
+	}
+}

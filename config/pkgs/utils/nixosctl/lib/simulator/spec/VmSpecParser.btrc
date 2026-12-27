@@ -1,245 +1,378 @@
-import Library.System.FileSystem;
-import Library.Core.Data.TOML;
-import ../../core/NixosLog.btrc;
-import ./VmSpecArgs.btrc;
-import ./VmOperation.btrc;
-import ./VmTestSpec.btrc;
-import ./ShellStatements.btrc;
+//! Parses JSON, TOML, and simple YAML VM test specifications and validates shell safety.
 
-class VmSpecParser {
-    class string stringField(JSONValue object, string key, string fallback = "") {
-        if (!object.has(key)) { return fallback; }
-        var value = object.get(key);
-        if (!value.isString()) { throw f"Spec field {key} must be a string"; }
-        return value.asString();
-    }
+import Library.Core.Data.{JSON, JSONNode, JSONTape, TOML};
+import Library.System.File;
+import NixosCtlLab.spec.{ShellStatements, VmOperation, VmSpecArgs, VmTestSpec};
 
-    class int integerField(JSONValue object, string key, int fallback) {
-        if (!object.has(key)) { return fallback; }
-        var value = object.get(key);
-        if (!value.isInt() || value.asInt() <= 0) { throw f"Spec field {key} must be a positive integer"; }
-        return value.asInt();
-    }
+/// Parses and validates `VmTestSpec` documents.
+public class VmSpecParser {
+	static string stringField(JSONNode object, string key, string fallback = "") {
+		JSONNode field = object[key];
+		if (!field.exists) {
+			return fallback;
+		}
+		if (field.kind != JSONTapeKind.Text) {
+			throw Error(f"Spec field {key} must be a string");
+		}
+		return field.text;
+	}
 
-    class VmOperation operation(JSONValue object) {
-        if (!object.isObject()) { throw "Spec operation must be an object"; }
-        var op = VmOperation();
-        op.kind = VmSpecParser.stringField(object, "op");
-        if (op.kind.isEmpty()) { throw "Spec operation is missing op"; }
-        op.command = VmSpecParser.stringField(object, "command");
-        op.expect = VmSpecParser.stringField(object, "expect");
-        op.name = VmSpecParser.stringField(object, "name");
-        op.localPath = VmSpecParser.stringField(object, "local");
-        op.remotePath = VmSpecParser.stringField(object, "remote");
-        op.timeout = VmSpecParser.integerField(object, "timeout", 120);
-        return op;
-    }
+	static i64 integerField(JSONNode object, string key, i64 fallback) {
+		JSONNode field = object[key];
+		if (!field.exists) {
+			return fallback;
+		}
+		if (field.kind != JSONTapeKind.Int || field.integer <= 0) {
+			throw Error(f"Spec field {key} must be a positive integer");
+		}
+		return field.integer;
+	}
 
-    class Vector<VmOperation> operations(JSONValue array) {
-        if (!array.isArray() || array.length == 0) { throw "Spec needs a nonempty operations array"; }
-        Vector<VmOperation> result = [];
-        for object in array.elements() {
-            result.push(VmSpecParser.operation(object));
-        }
-        return result;
-    }
+	static VmOperation operation(JSONNode object) {
+		if (object.kind != JSONTapeKind.Object) {
+			throw Error("Spec operation must be an object");
+		}
+		VmOperation op = VmOperation();
+		op.kind = VmSpecParser.stringField(object, "op");
+		if (op.kind.isEmpty) {
+			throw Error("Spec operation is missing op");
+		}
+		op.command = VmSpecParser.stringField(object, "command");
+		op.expect = VmSpecParser.stringField(object, "expect");
+		op.name = VmSpecParser.stringField(object, "name");
+		op.localPath = VmSpecParser.stringField(object, "local");
+		op.remotePath = VmSpecParser.stringField(object, "remote");
+		op.timeout = VmSpecParser.integerField(object, "timeout", 120);
+		return op;
+	}
 
-    class void normalize(VmTestSpec spec, bool hasState, bool hasWorkDir, bool hasIso, bool hasIsoUrl) {
-        if (!hasState) { spec.state = spec.name; }
-        if (!hasWorkDir) { spec.workDir = ".vm/e2e/" + spec.name; }
-        if (!hasIso) { spec.iso = VmSpecArgs.defaultIso(spec.arch); }
-        if (!hasIsoUrl) { spec.isoUrl = VmSpecArgs.defaultIsoUrl(spec.arch); }
-    }
+	static Vector<VmOperation> operations(JSONNode array) {
+		if (array.kind != JSONTapeKind.Array) {
+			throw Error("Spec needs a nonempty operations array");
+		}
+		Vector<VmOperation> result = [];
+		for object in array.items {
+			result.push(VmSpecParser.operation(object));
+		}
+		if (result.isEmpty) {
+			throw Error("Spec needs a nonempty operations array");
+		}
+		return result;
+	}
 
-    class VmTestSpec parse(string text) {
-        var object = JSONValue.parse(text);
-        if (!object.isObject()) { throw "Spec must be a valid JSON object"; }
-        var spec = VmTestSpec();
-        spec.name = VmSpecParser.stringField(object, "name", spec.name);
-        spec.arch = VmSpecParser.stringField(object, "arch", spec.arch);
-        spec.state = VmSpecParser.stringField(object, "state", spec.state);
-        spec.parentState = VmSpecParser.stringField(object, "parentState", spec.parentState);
-        spec.stateRoot = VmSpecParser.stringField(object, "stateRoot", spec.stateRoot);
-        spec.stateMaterial = VmSpecParser.stringField(object, "stateMaterial", spec.stateMaterial);
-        spec.derivation = VmSpecParser.stringField(object, "derivation", spec.derivation);
-        spec.closure = VmSpecParser.stringField(object, "closure", spec.closure);
-        spec.inputs = VmSpecParser.stringField(object, "inputs", spec.inputs);
-        spec.workDir = VmSpecParser.stringField(object, "workDir", spec.workDir);
-        spec.iso = VmSpecParser.stringField(object, "iso", spec.iso);
-        spec.isoUrl = VmSpecParser.stringField(object, "isoUrl", spec.isoUrl);
-        spec.diskSize = VmSpecParser.stringField(object, "diskSize", spec.diskSize);
-        spec.diskInterface = VmSpecParser.stringField(object, "diskInterface", spec.diskInterface);
-        spec.graphics = VmSpecParser.stringField(object, "graphics", spec.graphics);
-        spec.memory = VmSpecParser.stringField(object, "memory", spec.memory);
-        spec.cpus = VmSpecParser.integerField(object, "cpus", spec.cpus);
-        spec.sshPort = VmSpecParser.integerField(object, "sshPort", spec.sshPort);
-        if (object.has("args")) {
-            var args = object.get("args");
-            if (!args.isObject()) { throw "Spec args must be an object"; }
-            for key in args.keys() {
-                var value = args.get(key);
-                if (!value.isString() && !value.isNumber() && !value.isBool()) { throw f"Invalid spec argument: {key}"; }
-                spec.args.put(key, value.isString() ? value.asString() : value.stringify());
-            }
-        }
-        spec.operations = VmSpecParser.operations(object.get("operations"));
-        VmSpecParser.normalize(spec, object.has("state"), object.has("workDir"), object.has("iso"), object.has("isoUrl"));
-        return spec;
-    }
+	static void normalize(VmTestSpec spec, bool hasState, bool hasWorkDir, bool hasIso, bool hasIsoUrl) {
+		if (!hasState) {
+			spec.state = spec.name;
+		}
+		if (!hasWorkDir) {
+			spec.workDir = ".vm/e2e/" + spec.name;
+		}
+		if (!hasIso) {
+			spec.iso = VmSpecArgs.defaultIso(spec.arch);
+		}
+		if (!hasIsoUrl) {
+			spec.isoUrl = VmSpecArgs.defaultIsoUrl(spec.arch);
+		}
+	}
 
-    class void applySpecField(VmTestSpec spec, string key, string value) {
-        if (key == "name") { spec.name = value; return; }
-        if (key == "state") { spec.state = value; return; }
-        if (key == "parentState") { spec.parentState = value; return; }
-        if (key == "stateRoot") { spec.stateRoot = value; return; }
-        if (key == "stateMaterial") { spec.stateMaterial = value; return; }
-        if (key == "derivation") { spec.derivation = value; return; }
-        if (key == "closure") { spec.closure = value; return; }
-        if (key == "inputs") { spec.inputs = value; return; }
-        if (key == "workDir") { spec.workDir = value; return; }
-        if (key == "arch") { spec.arch = value; return; }
-        if (key == "iso") { spec.iso = value; return; }
-        if (key == "isoUrl") { spec.isoUrl = value; return; }
-        if (key == "diskSize") { spec.diskSize = value; return; }
-        if (key == "memory") { spec.memory = value; return; }
-        if (key == "cpus") { spec.cpus = Strings.toInt(value); return; }
-        if (key == "diskInterface") { spec.diskInterface = value; return; }
-        if (key == "graphics") { spec.graphics = value; return; }
-        if (key == "sshPort") { spec.sshPort = Strings.toInt(value); return; }
-    }
+	public static VmTestSpec parse(string text) {
+		JSONNode object = JSON.read(text);
+		if (object.kind != JSONTapeKind.Object) {
+			throw Error("Spec must be a valid JSON object");
+		}
+		VmTestSpec spec = VmTestSpec();
+		spec.name = VmSpecParser.stringField(object, "name", spec.name);
+		spec.arch = VmSpecParser.stringField(object, "arch", spec.arch);
+		spec.state = VmSpecParser.stringField(object, "state", spec.state);
+		spec.parentState = VmSpecParser.stringField(object, "parentState", spec.parentState);
+		spec.stateRoot = VmSpecParser.stringField(object, "stateRoot", spec.stateRoot);
+		spec.stateMaterial = VmSpecParser.stringField(object, "stateMaterial", spec.stateMaterial);
+		spec.derivation = VmSpecParser.stringField(object, "derivation", spec.derivation);
+		spec.closure = VmSpecParser.stringField(object, "closure", spec.closure);
+		spec.inputs = VmSpecParser.stringField(object, "inputs", spec.inputs);
+		spec.workDir = VmSpecParser.stringField(object, "workDir", spec.workDir);
+		spec.iso = VmSpecParser.stringField(object, "iso", spec.iso);
+		spec.isoUrl = VmSpecParser.stringField(object, "isoUrl", spec.isoUrl);
+		spec.diskSize = VmSpecParser.stringField(object, "diskSize", spec.diskSize);
+		spec.diskInterface = VmSpecParser.stringField(object, "diskInterface", spec.diskInterface);
+		spec.graphics = VmSpecParser.stringField(object, "graphics", spec.graphics);
+		spec.memory = VmSpecParser.stringField(object, "memory", spec.memory);
+		spec.cpus = VmSpecParser.integerField(object, "cpus", spec.cpus);
+		spec.sshPort = VmSpecParser.integerField(object, "sshPort", spec.sshPort);
+		JSONNode argsNode = object["args"];
+		if (argsNode.exists) {
+			if (argsNode.kind != JSONTapeKind.Object) {
+				throw Error("Spec args must be an object");
+			}
+			for field in argsNode.fields {
+				JSONTapeKind? kind = field.value.kind;
+				if (kind == JSONTapeKind.Text) {
+					spec.args[field.key] = field.value.text;
+				} else if (kind == JSONTapeKind.Int || kind == JSONTapeKind.Number || kind == JSONTapeKind.Bool) {
+					spec.args[field.key] = JSON.stringify(field.value.value);
+				} else {
+					throw Error(f"Invalid spec argument: {field.key}");
+				}
+			}
+		}
+		spec.operations = VmSpecParser.operations(object["operations"]);
+		VmSpecParser.normalize(spec, object["state"].exists, object["workDir"].exists, object["iso"].exists, object["isoUrl"].exists);
+		return spec;
+	}
 
-    class void applyOperationField(VmOperation op, string key, string value) {
-        if (key == "op") { op.kind = value; return; }
-        if (key == "kind") { op.kind = value; return; }
-        if (key == "command") { op.command = value; return; }
-        if (key == "expect") { op.expect = value; return; }
-        if (key == "name") { op.name = value; return; }
-        if (key == "local") { op.localPath = value; return; }
-        if (key == "remote") { op.remotePath = value; return; }
-        if (key == "timeout") { op.timeout = Strings.toInt(value); return; }
-    }
+	static void applySpecField(VmTestSpec spec, string key, string value) {
+		if (key == "name") {
+			spec.name = value;
+		} else if (key == "state") {
+			spec.state = value;
+		} else if (key == "parentState") {
+			spec.parentState = value;
+		} else if (key == "stateRoot") {
+			spec.stateRoot = value;
+		} else if (key == "stateMaterial") {
+			spec.stateMaterial = value;
+		} else if (key == "derivation") {
+			spec.derivation = value;
+		} else if (key == "closure") {
+			spec.closure = value;
+		} else if (key == "inputs") {
+			spec.inputs = value;
+		} else if (key == "workDir") {
+			spec.workDir = value;
+		} else if (key == "arch") {
+			spec.arch = value;
+		} else if (key == "iso") {
+			spec.iso = value;
+		} else if (key == "isoUrl") {
+			spec.isoUrl = value;
+		} else if (key == "diskSize") {
+			spec.diskSize = value;
+		} else if (key == "memory") {
+			spec.memory = value;
+		} else if (key == "cpus") {
+			spec.cpus = value.parseI64() || spec.cpus;
+		} else if (key == "diskInterface") {
+			spec.diskInterface = value;
+		} else if (key == "graphics") {
+			spec.graphics = value;
+		} else if (key == "sshPort") {
+			spec.sshPort = value.parseI64() || spec.sshPort;
+		}
+	}
 
-    class bool hasOperation(VmOperation op) {
-        return !op.kind.isEmpty() || !op.command.isEmpty() || !op.name.isEmpty();
-    }
+	static void applyOperationField(VmOperation op, string key, string value) {
+		if (key == "op" || key == "kind") {
+			op.kind = value;
+		} else if (key == "command") {
+			op.command = value;
+		} else if (key == "expect") {
+			op.expect = value;
+		} else if (key == "name") {
+			op.name = value;
+		} else if (key == "local") {
+			op.localPath = value;
+		} else if (key == "remote") {
+			op.remotePath = value;
+		} else if (key == "timeout") {
+			op.timeout = value.parseI64() || op.timeout;
+		}
+	}
 
-    class Map<string, string> tomlRootMap(string text) {
-        Map<string, string> result = {};
-        for line in Strings.split(text, "\n") {
-            var cleaned = TOML.stripInlineComment(line);
-            if (cleaned.isEmpty()) { continue; }
-            if (!TOML.sectionName(cleaned).isEmpty() || !TOML.tableArrayName(cleaned).isEmpty()) {
-                break;
-            }
-            var key = TOML.key(cleaned);
-            if (!key.isEmpty()) {
-                result.put(key, TOML.value(cleaned));
-            }
-        }
-        return result;
-    }
+	static bool hasOperation(VmOperation op) {
+		return !op.kind.isEmpty || !op.command.isEmpty || !op.name.isEmpty;
+	}
 
-    class string yamlKey(string line) {
-        var pos = Strings.find(line, ":", 0);
-        if (pos < 0) { return ""; }
-        return TOML.unquote(line.substring(0, pos).trim());
-    }
+	static string tomlScalar(TOMLValue value) {
+		switch (value) {
+			case TOMLValue.Text(s):
+				return s;
+			case TOMLValue.Int(i):
+				return f"{i}";
+			case TOMLValue.Bool(b):
+				return b ? "true" : "false";
+			case TOMLValue.Float(n):
+				return f"{n}";
+			default:
+				return "";
+		}
+	}
 
-    class string yamlValue(string line) {
-        var pos = Strings.find(line, ":", 0);
-        if (pos < 0) { return ""; }
-        return TOML.unquote(TOML.stripInlineComment(line.substring(pos + 1, line.length - pos - 1)).trim());
-    }
+	public static VmTestSpec parseToml(string text) {
+		VmTestSpec spec = VmTestSpec();
+		Map<string, TOMLValue> root = TOML.parse(text);
+		for key, value in root {
+			if (key == "args" || key == "operations") {
+				continue;
+			}
+			string scalar = VmSpecParser.tomlScalar(value);
+			if (!scalar.isEmpty) {
+				VmSpecParser.applySpecField(spec, key, scalar);
+			}
+		}
+		TOMLValue? argsValue = root["args"];
+		Map<string, TOMLValue>? argsTable = argsValue == null ? null : TOML.asTable(argsValue);
+		if (argsTable != null) {
+			for key, value in argsTable {
+				spec.args[key] = VmSpecParser.tomlScalar(value);
+			}
+		}
+		TOMLValue? opsValue = root["operations"];
+		Vector<TOMLValue>? opsArray = opsValue == null ? null : TOML.asArray(opsValue);
+		if (opsArray != null) {
+			for item in opsArray {
+				Map<string, TOMLValue>? fields = TOML.asTable(item);
+				if (fields == null) {
+					continue;
+				}
+				VmOperation op = VmOperation();
+				for key, value in fields {
+					VmSpecParser.applyOperationField(op, key, VmSpecParser.tomlScalar(value));
+				}
+				if (VmSpecParser.hasOperation(op)) {
+					spec.operations.push(op);
+				}
+			}
+		}
+		VmSpecParser.normalize(spec, root.has("state"), root.has("workDir"), root.has("iso"), root.has("isoUrl"));
+		return spec;
+	}
 
-    class VmTestSpec parseToml(string text) {
-        var spec = VmTestSpec();
-        var root = VmSpecParser.tomlRootMap(text);
-        for key, value in root {
-            VmSpecParser.applySpecField(spec, key, value);
-        }
-        for key, value in TOML.sectionMap(text, "args") {
-            spec.args.put(key, value);
-        }
-        for fields in TOML.tableArrayBlocks(text, "operations") {
-            var op = VmOperation();
-            for key, value in fields {
-                VmSpecParser.applyOperationField(op, key, value);
-            }
-            if (VmSpecParser.hasOperation(op)) { spec.operations.push(op); }
-        }
-        VmSpecParser.normalize(spec, root.has("state"), root.has("workDir"), root.has("iso"), root.has("isoUrl"));
-        return spec;
-    }
+	static string stripInlineComment(string line) {
+		u8 quote = 0;
+		for (i64 i = 0; i < line.length; i += 1) {
+			u8 ch = line.byteAt(i);
+			if (quote != 0) {
+				if (ch == '\\' && quote == '"') {
+					i += 1;
+					continue;
+				}
+				if (ch == quote) {
+					quote = 0;
+				}
+				continue;
+			}
+			if (ch == '\'' || ch == '"') {
+				quote = ch;
+				continue;
+			}
+			if (ch == '#') {
+				return line.slice(0, i);
+			}
+		}
+		return line;
+	}
 
-    class VmTestSpec parseYaml(string text) {
-        var spec = VmTestSpec();
-        var hasState = false;
-        var hasWorkDir = false;
-        var hasIso = false;
-        var hasIsoUrl = false;
-        var section = "root";
-        var op = VmOperation();
-        var lines = Strings.split(text, "\n");
-        for raw in lines {
-            var line = TOML.stripInlineComment(raw);
-            if (line.trim().isEmpty()) { continue; }
-            var trimmed = line.trim();
-            if (trimmed == "args:") {
-                if (VmSpecParser.hasOperation(op)) {
-                    spec.operations.push(op);
-                    op = VmOperation();
-                }
-                section = "args";
-                continue;
-            }
-            if (trimmed == "operations:") {
-                section = "operations";
-                continue;
-            }
-            if (trimmed.startsWith("- ")) {
-                if (VmSpecParser.hasOperation(op)) { spec.operations.push(op); }
-                op = VmOperation();
-                section = "operations";
-                var rest = trimmed.substring(2, trimmed.length - 2).trim();
-                if (!rest.isEmpty()) {
-                    VmSpecParser.applyOperationField(op, VmSpecParser.yamlKey(rest), VmSpecParser.yamlValue(rest));
-                }
-                continue;
-            }
-            var key = VmSpecParser.yamlKey(trimmed);
-            if (key.isEmpty()) { continue; }
-            var value = VmSpecParser.yamlValue(trimmed);
-            if (section == "args") {
-                spec.args.put(key, value);
-                continue;
-            }
-            if (section == "operations") {
-                VmSpecParser.applyOperationField(op, key, value);
-                continue;
-            }
-            if (key == "state") { hasState = true; }
-            if (key == "workDir") { hasWorkDir = true; }
-            if (key == "iso") { hasIso = true; }
-            if (key == "isoUrl") { hasIsoUrl = true; }
-            VmSpecParser.applySpecField(spec, key, value);
-        }
-        if (VmSpecParser.hasOperation(op)) { spec.operations.push(op); }
-        VmSpecParser.normalize(spec, hasState, hasWorkDir, hasIso, hasIsoUrl);
-        return spec;
-    }
+	static string unquote(string value) {
+		string trimmed = value.trim();
+		if (trimmed.length >= 2 && ((trimmed.startsWith("\"") && trimmed.endsWith("\"")) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+			return trimmed.slice(1, trimmed.length - 1);
+		}
+		return trimmed;
+	}
 
-    class VmTestSpec checked(VmTestSpec spec, string origin) {
-        for op in spec.operations {
-            string swallowed = ShellStatements.bareNegation(op.command) ?? "";
-            if (!swallowed.isEmpty()) { throw f"{origin}: `{swallowed}` does not stop the step; write it as `if ...; then exit 1; fi`"; }
-        }
-        return spec;
-    }
+	static string yamlKey(string line) {
+		i64 pos = line.indexOf(":");
+		if (pos < 0) {
+			return "";
+		}
+		return VmSpecParser.unquote(line.slice(0, pos).trim());
+	}
 
-    class VmTestSpec readFile(string path) {
-        var text = Path.readAll(path);
-        if (path.endsWith(".toml")) { return VmSpecParser.checked(VmSpecParser.parseToml(text), path); }
-        if (path.endsWith(".yaml") || path.endsWith(".yml")) { return VmSpecParser.checked(VmSpecParser.parseYaml(text), path); }
-        return VmSpecParser.checked(VmSpecParser.parse(text), path);
-    }
+	static string yamlValue(string line) {
+		i64 pos = line.indexOf(":");
+		if (pos < 0) {
+			return "";
+		}
+		return VmSpecParser.unquote(VmSpecParser.stripInlineComment(line.sliceFrom(pos + 1)).trim());
+	}
+
+	public static VmTestSpec parseYaml(string text) {
+		VmTestSpec spec = VmTestSpec();
+		bool hasState = false;
+		bool hasWorkDir = false;
+		bool hasIso = false;
+		bool hasIsoUrl = false;
+		string section = "root";
+		VmOperation op = VmOperation();
+		for raw in text.split("\n") {
+			string line = VmSpecParser.stripInlineComment(raw);
+			string trimmed = line.trim();
+			if (trimmed.isEmpty) {
+				continue;
+			}
+			if (trimmed == "args:") {
+				if (VmSpecParser.hasOperation(op)) {
+					spec.operations.push(op);
+					op = VmOperation();
+				}
+				section = "args";
+				continue;
+			}
+			if (trimmed == "operations:") {
+				section = "operations";
+				continue;
+			}
+			if (trimmed.startsWith("- ")) {
+				if (VmSpecParser.hasOperation(op)) {
+					spec.operations.push(op);
+				}
+				op = VmOperation();
+				section = "operations";
+				string rest = trimmed.sliceFrom(2).trim();
+				if (!rest.isEmpty) {
+					VmSpecParser.applyOperationField(op, VmSpecParser.yamlKey(rest), VmSpecParser.yamlValue(rest));
+				}
+				continue;
+			}
+			string key = VmSpecParser.yamlKey(trimmed);
+			if (key.isEmpty) {
+				continue;
+			}
+			string value = VmSpecParser.yamlValue(trimmed);
+			if (section == "args") {
+				spec.args[key] = value;
+				continue;
+			}
+			if (section == "operations") {
+				VmSpecParser.applyOperationField(op, key, value);
+				continue;
+			}
+			if (key == "state") {
+				hasState = true;
+			} else if (key == "workDir") {
+				hasWorkDir = true;
+			} else if (key == "iso") {
+				hasIso = true;
+			} else if (key == "isoUrl") {
+				hasIsoUrl = true;
+			}
+			VmSpecParser.applySpecField(spec, key, value);
+		}
+		if (VmSpecParser.hasOperation(op)) {
+			spec.operations.push(op);
+		}
+		VmSpecParser.normalize(spec, hasState, hasWorkDir, hasIso, hasIsoUrl);
+		return spec;
+	}
+
+	public static VmTestSpec checked(VmTestSpec spec, string origin) {
+		for op in spec.operations {
+			string? swallowed = ShellStatements.bareNegation(op.command);
+			if (swallowed != null && !swallowed.isEmpty) {
+				throw Error(f"{origin}: `{swallowed}` does not stop the step; write it as `if ...; then exit 1; fi`");
+			}
+		}
+		return spec;
+	}
+
+	public static VmTestSpec readFile(string path) {
+		string text = File.readText(path);
+		if (path.endsWith(".toml")) {
+			return VmSpecParser.checked(VmSpecParser.parseToml(text), path);
+		}
+		if (path.endsWith(".yaml") || path.endsWith(".yml")) {
+			return VmSpecParser.checked(VmSpecParser.parseYaml(text), path);
+		}
+		return VmSpecParser.checked(VmSpecParser.parse(text), path);
+	}
 }

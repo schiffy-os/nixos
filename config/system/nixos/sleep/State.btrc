@@ -1,97 +1,179 @@
+//! Persistent sleep-lock state machine and strict JSON state validation.
 
-enum SleepPhase { SLEEP_ACQUIRING, SLEEP_LOCKED, SLEEP_AUTHENTICATED };
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+
+/// Lock acquisition and unlock authentication phase.
+public enum SleepPhase {
+	Acquiring,
+	Locked,
+	Authenticated,
+}
 
 // JSON is only the on-disk representation. Holds and authentication belong to
 // one lock attempt; a new attempt cannot reuse a previous password result.
-class SleepState {
-    public int uid;
-    public int vt;
-    public int sysrq;
-    public bool ready;
-    public string epoch;
-    public Vector<string> holds;
-    public Vector<string> sunshine;
-    public bool streamsCaptured;
-    private SleepPhase phase;
+public class SleepState {
+	public i64 uid;
+	public i64 vt;
+	public i64 sysrq;
+	public bool ready = false;
+	public string epoch = "";
+	public Vector<string> holds = [];
+	public Vector<string> sunshine = [];
+	public bool streamsCaptured = false;
+	private SleepPhase phase = SleepPhase.Acquiring;
 
-    public SleepState(int uid, int vt, int sysrq) {
-        self.uid = uid; self.vt = vt; self.sysrq = sysrq;
-        self.ready = false; self.epoch = ""; self.holds = [];
-        self.sunshine = []; self.streamsCaptured = false; self.phase = SLEEP_ACQUIRING;
-    }
+	public SleepState(i64 uid, i64 vt, i64 sysrq) {
+		self.uid = uid;
+		self.vt = vt;
+		self.sysrq = sysrq;
+	}
 
-    class Vector<string> sleepUnits() { return ["systemd-suspend.service", "systemd-hibernate.service", "systemd-hybrid-sleep.service", "systemd-suspend-then-hibernate.service"]; }
-    class Vector<string> streamUnits() { return ["sunshine.service", "app-dev.lizardbyte.app.Sunshine.service"]; }
+	public static Vector<string> sleepUnits() {
+		return ["systemd-suspend.service", "systemd-hibernate.service", "systemd-hybrid-sleep.service", "systemd-suspend-then-hibernate.service"];
+	}
 
-    class bool allowedArray(JSONValue value, Vector<string> allowed) {
-        if (!value.isArray()) { return false; }
-        for item in value.elements() { if (!item.isString() || !allowed.contains(item.asString())) { return false; } }
-        return true;
-    }
+	public static Vector<string> streamUnits() {
+		return ["sunshine.service", "app-dev.lizardbyte.app.Sunshine.service"];
+	}
 
-    class void validate(JSONValue state, int uid) {
-        if (!state.isObject() || state.keys().sorted().join(",") != "epoch,holds,phase,ready,sunshine,sysrq,uid,vt"
-            || !state.get("uid").isInt() || state.get("uid").asInt() < 0
-            || !state.get("vt").isInt() || state.get("vt").asInt() < 1 || state.get("vt").asInt() >= 63
-            || !state.get("sysrq").isInt() || state.get("sysrq").asInt() < 0
-            || !state.get("ready").isBool()
-            || !state.get("epoch").isString() || state.get("epoch").asString().length != 32
-            || !SleepState.allowedArray(state.get("holds"), SleepState.sleepUnits())
-            || (!state.get("sunshine").isNull() && !SleepState.allowedArray(state.get("sunshine"), SleepState.streamUnits()))
-            || !state.get("phase").isString() || !["acquiring", "locked", "authenticated"].contains(state.get("phase").asString())) { throw "Invalid sleep-lock state"; }
-        if (state.get("uid").asInt() != uid) { throw "The configured password account changed"; }
-    }
+	static bool allowedArray(JSONNode value, Vector<string> allowed) {
+		if (value.kind != JSONTapeKind.Array) {
+			return false;
+		}
+		for item in value.items {
+			if (item.kind != JSONTapeKind.Text || !allowed.contains(item.text)) {
+				return false;
+			}
+		}
+		return true;
+	}
 
-    class SleepState decode(JSONValue value, int uid) {
-        SleepState.validate(value, uid);
-        var state = SleepState(uid, value.get("vt").asInt(), value.get("sysrq").asInt());
-        state.ready = value.get("ready").asBool(); state.epoch = value.get("epoch").asString();
-        for unit in value.get("holds").elements() { state.holds.push(unit.asString()); }
-        if (!value.get("sunshine").isNull()) {
-            state.streamsCaptured = true;
-            for unit in value.get("sunshine").elements() { state.sunshine.push(unit.asString()); }
-        }
-        var phase = value.get("phase").asString();
-        if (phase == "locked") { state.phase = SLEEP_LOCKED; }
-        if (phase == "authenticated") { state.phase = SLEEP_AUTHENTICATED; }
-        return state;
-    }
+	public static void validate(JSONNode state, i64 uid) {
+		if (state.kind != JSONTapeKind.Object) {
+			throw Error("Invalid sleep-lock state");
+		}
+		Vector<string> keys = [];
+		for entry in state.fields {
+			keys.push(entry.key);
+		}
+		keys.sort();
+		if (string.join(keys, ",") != "epoch,holds,phase,ready,sunshine,sysrq,uid,vt" || state["uid"].kind != JSONTapeKind.Int || state["uid"].integer < 0 || state["vt"].kind != JSONTapeKind.Int || state["vt"].integer < 1 || state["vt"].integer >= 63 || state["sysrq"].kind != JSONTapeKind.Int || state["sysrq"].integer < 0 || state["ready"].kind != JSONTapeKind.Bool || state["epoch"].kind != JSONTapeKind.Text || state["epoch"].text.length != 32 || !SleepState.allowedArray(state["holds"], SleepState.sleepUnits()) || (!state["sunshine"].isNull && !SleepState.allowedArray(state["sunshine"], SleepState.streamUnits())) || state["phase"].kind != JSONTapeKind.Text || !["acquiring", "locked", "authenticated"].contains(state["phase"].text)) {
+			throw Error("Invalid sleep-lock state");
+		}
+		if (state["uid"].integer != uid) {
+			throw Error("The configured password account changed");
+		}
+	}
 
-    public JSONValue encode() {
-        var value = JSONValue.makeObject();
-        value.set("uid", JSONValue.makeInt(self.uid)); value.set("vt", JSONValue.makeInt(self.vt));
-        value.set("sysrq", JSONValue.makeInt(self.sysrq)); value.set("ready", JSONValue.makeBool(self.ready));
-        value.set("epoch", JSONValue.makeString(self.epoch));
-        value.set("phase", JSONValue.makeString(self.locked() ? "locked" : (self.authenticated() ? "authenticated" : "acquiring")));
-        var holds = JSONValue.makeArray();
-        for unit in self.holds { holds.push(JSONValue.makeString(unit)); }
-        value.set("holds", holds);
-        var sunshine = JSONValue.makeNull();
-        if (self.streamsCaptured) {
-            sunshine = JSONValue.makeArray();
-            for unit in self.sunshine { sunshine.push(JSONValue.makeString(unit)); }
-        }
-        value.set("sunshine", sunshine);
-        return value;
-    }
+	public static SleepState decode(JSONNode value, i64 uid) {
+		SleepState.validate(value, uid);
+		SleepState state = SleepState(uid, value["vt"].integer, value["sysrq"].integer);
+		state.ready = value["ready"].boolean;
+		state.epoch = value["epoch"].text;
+		for unit in value["holds"].items {
+			state.holds.push(unit.text);
+		}
+		if (!value["sunshine"].isNull) {
+			state.streamsCaptured = true;
+			for unit in value["sunshine"].items {
+				state.sunshine.push(unit.text);
+			}
+		}
+		string phase = value["phase"].text;
+		if (phase == "locked") {
+			state.phase = SleepPhase.Locked;
+		}
+		if (phase == "authenticated") {
+			state.phase = SleepPhase.Authenticated;
+		}
+		return state;
+	}
 
-    public void hold(string unit, bool pending) {
-        if (!SleepState.sleepUnits().contains(unit)) { throw "Invalid sleep-lock operation"; }
-        Vector<string> holds = [];
-        for old in self.holds { if (old != unit) { holds.push(old); } }
-        if (pending) { holds.push(unit); }
-        self.holds = holds.distinct().sorted();
-    }
+	public JSONValue encode() {
+		Map<string, JSONValue> value = {};
+		value["uid"] = JSONValue.Int(self.uid);
+		value["vt"] = JSONValue.Int(self.vt);
+		value["sysrq"] = JSONValue.Int(self.sysrq);
+		value["ready"] = JSONValue.Bool(self.ready);
+		value["epoch"] = JSONValue.Text(self.epoch);
+		value["phase"] = JSONValue.Text(self.locked() ? "locked" : (self.authenticated() ? "authenticated" : "acquiring"));
+		Vector<JSONValue> holds = [];
+		for unit in self.holds {
+			holds.push(JSONValue.Text(unit));
+		}
+		value["holds"] = JSONValue.Array(holds);
+		if (self.streamsCaptured) {
+			Vector<JSONValue> sunshine = [];
+			for unit in self.sunshine {
+				sunshine.push(JSONValue.Text(unit));
+			}
+			value["sunshine"] = JSONValue.Array(sunshine);
+		} else {
+			value["sunshine"] = JSONValue.Null;
+		}
+		return JSONValue.Object(value);
+	}
 
-    public bool hasHold(string unit) { return self.holds.contains(unit); }
-    public bool pending() { return !self.holds.isEmpty(); }
-    public bool locked() { return self.phase == SLEEP_LOCKED; }
-    public bool acquiring() { return self.phase == SLEEP_ACQUIRING; }
-    public bool authenticated() { return self.phase == SLEEP_AUTHENTICATED; }
-    public void markLocked() { self.phase = SLEEP_LOCKED; }
-    public void markAuthenticated() { self.phase = SLEEP_AUTHENTICATED; }
-    public void invalidate(string epoch) { self.epoch = epoch; self.ready = false; }
-    public void recover(string epoch) { self.phase = SLEEP_ACQUIRING; self.invalidate(epoch); }
-    public bool sameAttempt(string epoch) { return self.locked() && self.epoch == epoch; }
-    public bool releaseAllowed() { return self.authenticated() && !self.pending(); }
+	public void hold(string unit, bool pending) {
+		if (!SleepState.sleepUnits().contains(unit)) {
+			throw Error("Invalid sleep-lock operation");
+		}
+		Vector<string> next = [];
+		for old in self.holds {
+			if (old != unit && !next.contains(old)) {
+				next.push(old);
+			}
+		}
+		if (pending && !next.contains(unit)) {
+			next.push(unit);
+		}
+		next.sort();
+		self.holds = next;
+	}
+
+	public bool hasHold(string unit) {
+		return self.holds.contains(unit);
+	}
+
+	public bool pending() {
+		return !self.holds.isEmpty;
+	}
+
+	public bool locked() {
+		return self.phase == SleepPhase.Locked;
+	}
+
+	public bool acquiring() {
+		return self.phase == SleepPhase.Acquiring;
+	}
+
+	public bool authenticated() {
+		return self.phase == SleepPhase.Authenticated;
+	}
+
+	public void markLocked() {
+		self.phase = SleepPhase.Locked;
+	}
+
+	public void markAuthenticated() {
+		self.phase = SleepPhase.Authenticated;
+	}
+
+	public void invalidate(string epoch) {
+		self.epoch = epoch;
+		self.ready = false;
+	}
+
+	public void recover(string epoch) {
+		self.phase = SleepPhase.Acquiring;
+		self.invalidate(epoch);
+	}
+
+	public bool sameAttempt(string epoch) {
+		return self.locked() && self.epoch == epoch;
+	}
+
+	public bool releaseAllowed() {
+		return self.authenticated() && !self.pending();
+	}
 }

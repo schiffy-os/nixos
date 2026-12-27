@@ -1,252 +1,313 @@
-import Library.System.FileSystem;
-import Library.System.Process;
-import ./core/Interactive.btrc;
-import ./core/NixosLog.btrc;
-import ./core/NixosPaths.btrc;
-import ./NixosConfig.btrc;
-import ./SecretsManager.btrc;
-import ./PasswordHashFile.btrc;
-import ./PermissionsManager.btrc;
-import ./NixosRebuilder.btrc;
-import ./hardware/SecureBootManager.btrc;
-import ./hardware/Tpm2Manager.btrc;
+//! Formats or mounts disks via disko, installs NixOS, copies offline sources, and takes CLEAN snapshots.
 
-class Installer {
-    public NixosConfig config;
-    public UnixShell shell;
-    public Interactive interactive;
-    public string mountPoint;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{Directory, File, Path, ShellWords};
+import NixosCtlLib.{NixosConfig, PasswordHashFile, PermissionsManager};
+import NixosCtlLib.core.{Interactive, NixosLog, NixosPaths};
+import NixosSupport.Shell;
 
-    public Installer(NixosConfig config) {
-        self.config = config;
-        self.shell = UnixShell();
-        self.interactive = Interactive();
-        self.mountPoint = "/mnt";
-    }
+/// Orchestrates disk partitioning, `nixos-install`, permissions, and initial immutability snapshots.
+public class Installer {
+	public NixosConfig config;
+	public Interactive interactive;
+	public string mountPoint = "/mnt";
 
-    public ExecResult runDisko(string mode, string extraArgs) {
-        var rev = self.config.inputLockedRev("disko");
-        var flake = ShellWords.quote(f"{self.config.paths.root}#{self.config.host()}-{self.config.diskOperationTarget()}");
-        var quotedMode = ShellWords.quote(mode);
-        var quotedMountPoint = ShellWords.quote(self.mountPoint);
-        var fallback = f"nix --extra-experimental-features nix-command --extra-experimental-features flakes run github:nix-community/disko/{rev} --verbose -- --show-trace --flake {flake} --mode {quotedMode} --root-mountpoint {quotedMountPoint} {extraArgs}";
-        var command = Installer.diskoCommandFor(self.prebuiltEntry(mode == "mount" ? "mount" : "disko"), fallback);
-        return self.shell.run(command, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-    }
+	public Installer(NixosConfig config) {
+		self.config = config;
+		self.interactive = Interactive();
+	}
 
-    public ExecResult mountDisk() {
-        return self.runDisko("mount", "");
-    }
+	public ShellResult runDisko(string mode, string extraArgs) {
+		string rev = self.config.inputLockedRev("disko");
+		string flake = ShellWords.quote(f"{self.config.paths.root}#{self.config.host()}-{self.config.diskOperationTarget()}");
+		string quotedMode = ShellWords.quote(mode);
+		string quotedMountPoint = ShellWords.quote(self.mountPoint);
+		string fallback = f"nix --extra-experimental-features nix-command --extra-experimental-features flakes run github:nix-community/disko/{rev} --verbose -- --show-trace --flake {flake} --mode {quotedMode} --root-mountpoint {quotedMountPoint} {extraArgs}";
+		string command = Installer.diskoCommandFor(self.prebuiltEntry(mode == "mount" ? "mount" : "disko"), fallback);
+		return Shell.run(command, stream = true);
+	}
 
-    public ExecResult eraseAndMountDisk() {
-        return self.runDisko("destroy,format,mount", "--yes-wipe-all-disks");
-    }
+	public ShellResult mountDisk() {
+		return self.runDisko("mount", "");
+	}
 
-    public ExecResult prepareDisk(bool format) {
-        if (format) {
-            return self.eraseAndMountDisk();
-        }
-        return self.mountDisk();
-    }
+	public ShellResult eraseAndMountDisk() {
+		return self.runDisko("destroy,format,mount", "--yes-wipe-all-disks");
+	}
 
-    public Vector<string> swapFiles() {
-        Vector<string> files = [];
-        var attribute = ShellWords.quote(f"{self.config.paths.root}#nixosConfigurations.{self.config.host()}-{self.config.target()}.config.swapDevices");
-        var evaluated = self.shell.run(f"{self.config.nixCommand()} eval --json {attribute}", logFailure=false);
-        if (!evaluated.ok()) { return files; }
-        var parsed = JSONValue.parse(evaluated.trimmed());
-        if (!parsed.isArray()) { return files; }
-        for element in parsed.elements() {
-            if (element.isObject() && element.has("device")) {
-                files.push(NixosPaths.join(self.mountPoint, Strings.copy(element.get("device").asString())));
-            }
-        }
-        return files;
-    }
+	public ShellResult prepareDisk(bool format) {
+		if (format) {
+			return self.eraseAndMountDisk();
+		}
+		return self.mountDisk();
+	}
 
-    public Vector<string> activateSwap() {
-        Vector<string> activated = [];
-        for file in self.swapFiles() {
-            if (!FileSystem.exists(file)) { continue; }  /* disko only creates it when formatting */
-            if (self.shell.run(f"swapon {ShellWords.quote(file)}", logFailure=false).ok()) { activated.push(file); }
-        }
-        return activated;
-    }
+	public Vector<string> swapFiles() {
+		Vector<string> files = [];
+		string attribute = ShellWords.quote(f"{self.config.paths.root}#nixosConfigurations.{self.config.host()}-{self.config.target()}.config.swapDevices");
+		ShellResult evaluated = Shell.run(f"{self.config.nixCommand()} eval --json {attribute}");
+		if (!evaluated.isOk) {
+			return files;
+		}
+		JSONNode parsed = JSON.read(evaluated.trimmed());
+		if (parsed.kind != JSONTapeKind.Array) {
+			return files;
+		}
+		for element in parsed.items {
+			if (element.kind == JSONTapeKind.Object && element["device"].kind == JSONTapeKind.Text) {
+				files.push(NixosPaths.join(self.mountPoint, element["device"].text));
+			}
+		}
+		return files;
+	}
 
-    public void deactivateSwap(Vector<string> activated) {
-        for file in activated {
-            self.shell.run(f"swapoff {ShellWords.quote(file)}", logFailure=false);  /* unmounting the subvolume needs it off */
-        }
-    }
+	public Vector<string> activateSwap() {
+		Vector<string> activated = [];
+		for file in self.swapFiles() {
+			if (!File.exists(file)) {
+				continue; // disko only creates it when formatting
+			}
+			if (Shell.run(f"swapon {ShellWords.quote(file)}").isOk) {
+				activated.push(file);
+			}
+		}
+		return activated;
+	}
 
-    class int memoryGigabytesIn(string meminfo) {
-        for line in Strings.split(meminfo, "\n") {
-            if (!line.startsWith("MemTotal:")) { continue; }
-            for field in Strings.split(line, " ") {
-                var kilobytes = Strings.toInt(field.trim());
-                if (kilobytes > 0) { return kilobytes / 1048576; }
-            }
-        }
-        return 0;
-    }
+	public void deactivateSwap(Vector<string> activated) {
+		for file in activated {
+			Shell.run(f"swapoff {ShellWords.quote(file)}"); // unmounting the subvolume needs it off
+		}
+	}
 
-    class int jobsForMemory(int gigabytes) {
-        if (gigabytes < 16) { return 1; }  /* unreadable meminfo also lands here */
-        return gigabytes / 8;
-    }
+	public static i64 memoryGigabytesIn(string meminfo) {
+		for line in meminfo.split("\n") {
+			if (!line.startsWith("MemTotal:")) {
+				continue;
+			}
+			for field in line.split(" ") {
+				i64? kilobytes = field.trim().parseI64();
+				if (kilobytes != null && kilobytes > 0) {
+					return kilobytes / 1048576;
+				}
+			}
+		}
+		return 0;
+	}
 
-    public int buildJobs() {
-        return Installer.jobsForMemory(Installer.memoryGigabytesIn(FileSystem.readText("/proc/meminfo")));
-    }
+	public static i64 jobsForMemory(i64 gigabytes) {
+		if (gigabytes < 16) {
+			return 1; // unreadable meminfo also lands here
+		}
+		return gigabytes / 8;
+	}
 
-    class string manifestPath() { return "/etc/nixos-installer/prebuilt.json"; }
+	public i64 buildJobs() {
+		if (!File.exists("/proc/meminfo")) {
+			return 1;
+		}
+		return Installer.jobsForMemory(Installer.memoryGigabytesIn(File.readText("/proc/meminfo")));
+	}
 
-    class string prebuiltEntryIn(string manifest, string host, string target, string field) {
-        var parsed = JSONValue.parse(manifest);
-        if (!parsed.isObject()) { return ""; }
-        var key = f"{host}-{target}";
-        if (!parsed.has(key)) { return ""; }
-        var entry = parsed.get(key);
-        if (!entry.isObject() || !entry.has(field)) { return ""; }
-        return Strings.copy(entry.get(field).asString());
-    }
+	public static string manifestPath() {
+		return "/etc/nixos-installer/prebuilt.json";
+	}
 
-    class string installSourceFor(string prebuilt, string quotedFlake) {
-        if (prebuilt.isEmpty()) { return f"--flake {quotedFlake}"; }
-        return f"--system {ShellWords.quote(prebuilt)}";
-    }
+	public static string prebuiltEntryIn(string manifest, string host, string target, string field) {
+		try {
+			JSONNode parsed = JSON.read(manifest);
+			if (parsed.kind != JSONTapeKind.Object) {
+				return "";
+			}
+			JSONNode entry = parsed[f"{host}-{target}"];
+			if (entry.kind != JSONTapeKind.Object) {
+				return "";
+			}
+			return entry[field].textOr("");
+		} catch (IError ignored) {
+			return "";
+		}
+	}
 
-    class string diskoCommandFor(string bakedScript, string fallback) {
-        if (bakedScript.isEmpty()) { return fallback; }
-        return ShellWords.quote(bakedScript);
-    }
+	public static string installSourceFor(string prebuilt, string quotedFlake) {
+		if (prebuilt.isEmpty) {
+			return f"--flake {quotedFlake}";
+		}
+		return f"--system {ShellWords.quote(prebuilt)}";
+	}
 
-    public string prebuiltEntry(string field) {
-        if (!FileSystem.exists(Installer.manifestPath())) { return ""; }
-        var path = Installer.prebuiltEntryIn(FileSystem.readText(Installer.manifestPath()),
-            self.config.host(), self.config.target(), field);
-        if (path.isEmpty() || !FileSystem.exists(path)) { return ""; }  /* a stale manifest must not stop the install */
-        return path;
-    }
+	public static string diskoCommandFor(string bakedScript, string fallback) {
+		if (bakedScript.isEmpty) {
+			return fallback;
+		}
+		return ShellWords.quote(bakedScript);
+	}
 
-    public string prebuiltSystemPath() { return self.prebuiltEntry("system"); }
+	public string prebuiltEntry(string field) {
+		if (!File.exists(Installer.manifestPath())) {
+			return "";
+		}
+		string path = Installer.prebuiltEntryIn(
+			File.readText(Installer.manifestPath()),
+			self.config.host(),
+			self.config.target(),
+			field,
+		);
+		if (path.isEmpty || !File.exists(path)) {
+			return ""; // a stale manifest must not stop the install
+		}
+		return path;
+	}
 
-    public void copyFlakeSources() {
-        var manifest = "/etc/nixos-installer/sources.json";
-        if (!FileSystem.exists(manifest)) { return; }
-        var parsed = JSONValue.parse(FileSystem.readText(manifest));
-        if (!parsed.isArray()) { return; }
-        Vector<string> paths = [];
-        for element in parsed.elements() {
-            if (!element.isString()) { continue; }
-            var path = Strings.copy(element.asString());
-            if (FileSystem.exists(path)) { paths.push(ShellWords.quote(path)); }
-        }
-        if (paths.isEmpty()) { return; }
-        NixosLog.info("copying flake sources so the installed system can evaluate offline");
-        self.shell.run(f"nix --extra-experimental-features nix-command --extra-experimental-features flakes copy --no-check-sigs --to {ShellWords.quote(self.mountPoint)} {paths.join(\" \")}",
-            stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-    }
+	public string prebuiltSystemPath() {
+		return self.prebuiltEntry("system");
+	}
 
-    public ExecResult installNixos(bool forceUpgrade = false) {
-        var installedRoot = NixosPaths.join(self.mountPoint, self.config.paths.root);
-        var temporaryDirectory = NixosPaths.join(self.mountPoint, "/nix/tmp");
-        FileSystem.mkdirp(temporaryDirectory);
-        FileSystem.removeRecursive(installedRoot);
-        FileSystem.mkdirp(PathTools.dirname(installedRoot));
-        self.shell.run(f"cp -r {ShellWords.quote(self.config.paths.root)} {ShellWords.quote(installedRoot)}", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
+	public void copyFlakeSources() {
+		string manifest = "/etc/nixos-installer/sources.json";
+		if (!File.exists(manifest)) {
+			return;
+		}
+		JSONNode parsed = JSON.read(File.readText(manifest));
+		if (parsed.kind != JSONTapeKind.Array) {
+			return;
+		}
+		Vector<string> paths = [];
+		for element in parsed.items {
+			if (element.kind != JSONTapeKind.Text) {
+				continue;
+			}
+			string path = element.text;
+			if (File.exists(path)) {
+				paths.push(ShellWords.quote(path));
+			}
+		}
+		if (paths.isEmpty) {
+			return;
+		}
+		NixosLog.info("copying flake sources so the installed system can evaluate offline");
+		Shell.run(
+			f"nix --extra-experimental-features nix-command --extra-experimental-features flakes copy --no-check-sigs --to {ShellWords.quote(self.mountPoint)} {string.join(paths, " ")}",
+			stream = true,
+		);
+	}
 
-        var hashPath = self.config.hashedPasswordPath();
-        var hash = PasswordHashFile(hashPath).read();
-        PasswordHashFile(NixosPaths.join(self.mountPoint, hashPath)).write(hash);
+	public ShellResult installNixos(bool forceUpgrade = false) {
+		string installedRoot = NixosPaths.join(self.mountPoint, self.config.paths.root);
+		string temporaryDirectory = NixosPaths.join(self.mountPoint, "/nix/tmp");
+		Directory.createAll(temporaryDirectory);
+		if (File.exists(installedRoot)) {
+			Directory.removeAll(installedRoot);
+		}
+		Directory.createAll(Path.parent(installedRoot));
+		Shell.run(f"cp -r {ShellWords.quote(self.config.paths.root)} {ShellWords.quote(installedRoot)}", stream = true, throwOnFailure = true);
 
-        if (forceUpgrade) {  /* the stick's closure can be stale */
-            self.shell.run(f"{self.config.nixCommand()} flake update --flake {ShellWords.quote(installedRoot)}",
-                stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
-        }
+		string hashPath = self.config.hashedPasswordPath();
+		string hash = "";
+		PasswordHashFile sourceHash = PasswordHashFile(hashPath);
+		try {
+			hash = sourceHash.read();
+		} finally {
+			sourceHash.close();
+		}
+		PasswordHashFile targetHash = PasswordHashFile(NixosPaths.join(self.mountPoint, hashPath));
+		try {
+			targetHash.write(hash);
+		} finally {
+			targetHash.close();
+		}
 
-        var activated = self.activateSwap();  /* uncached kernel and mesa builds outgrow RAM alone */
-        var prebuilt = forceUpgrade ? "" : self.prebuiltSystemPath();
-        var flake = ShellWords.quote(f"{installedRoot}#{self.config.host()}-{self.config.target()}");
-        var source = Installer.installSourceFor(prebuilt, flake);
-        if (!prebuilt.isEmpty()) { NixosLog.info(f"installing the system baked into this installer: {prebuilt}"); }
-        var result = self.shell.run(f"nixos-install {source} --root {ShellWords.quote(self.mountPoint)} --no-channel-copy --show-trace --no-root-password --max-jobs {self.buildJobs()} --cores 0",
-            stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, env=[f"TMPDIR={temporaryDirectory}"]);
-        self.deactivateSwap(activated);
-        self.syncDisk();  /* power loss must not lose CLEAN */
-        FileSystem.removeRecursive(temporaryDirectory);
-        if (result.ok()) {
-            self.copyFlakeSources();
-            self.permissionNixos();
-        }
-        return result;
-    }
+		if (forceUpgrade) { // the stick's closure can be stale
+			Shell.run(f"{self.config.nixCommand()} flake update --flake {ShellWords.quote(installedRoot)}", stream = true, throwOnFailure = true);
+		}
 
-    public void syncDisk() {
-        self.shell.run("sync", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        self.shell.run(f"btrfs filesystem sync {ShellWords.quote(self.mountPoint)}",
-            stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-    }
+		Vector<string> activated = self.activateSwap(); // uncached kernel and mesa builds outgrow RAM alone
+		string prebuilt = forceUpgrade ? "" : self.prebuiltSystemPath();
+		string flake = ShellWords.quote(f"{installedRoot}#{self.config.host()}-{self.config.target()}");
+		string source = Installer.installSourceFor(prebuilt, flake);
+		if (!prebuilt.isEmpty) {
+			NixosLog.info(f"installing the system baked into this installer: {prebuilt}");
+		}
+		Map<string, string> env = {};
+		env["TMPDIR"] = temporaryDirectory;
+		ShellResult result = Shell.run(
+			f"nixos-install {source} --root {ShellWords.quote(self.mountPoint)} --no-channel-copy --show-trace --no-root-password --max-jobs {self.buildJobs()} --cores 0",
+			env = env,
+			stream = true,
+		);
+		self.deactivateSwap(activated);
+		self.syncDisk(); // power loss must not lose CLEAN
+		if (File.exists(temporaryDirectory)) {
+			Directory.removeAll(temporaryDirectory);
+		}
+		if (result.isOk) {
+			self.copyFlakeSources();
+			self.permissionNixos();
+		}
+		return result;
+	}
 
-    public void permissionNixos() {
-        var permissions = PermissionsManager(self.config);
-        permissions.enterRoot = self.mountPoint;
-        permissions.secureTree(self.config.username());
+	public void syncDisk() {
+		Shell.run("sync", stream = true);
+		Shell.run(f"btrfs filesystem sync {ShellWords.quote(self.mountPoint)}", stream = true);
+	}
 
-        // Each reset volume's CLEAN, taken by the tool that resets from it; with an empty base it takes none.
-        var snapshots = f"immutability snapshots create --root {ShellWords.quote(self.mountPoint)}"
-            + f" --base {ShellWords.quote(self.config.evalString("config.settings.disk.immutability.base"))}"
-            + f" --snapshots-mount {ShellWords.quote(self.config.evalString("config.settings.disk.subvolumes.snapshots.mountPoint"))}"
-            + f" --clean-name {ShellWords.quote(self.config.evalString("config.settings.disk.immutability.persist.snapshots.cleanName"))}";
-        for pair in Strings.split(self.config.evalString("config.settings.disk.subvolumes.nameMountPointPairs.resetOnBoot"), " ") {
-            if (!pair.isEmpty()) { snapshots = f"{snapshots} {ShellWords.quote(pair)}"; }
-        }
-        if (!self.shell.run(snapshots, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM).ok()) { NixosLog.fatal("Could not take the CLEAN snapshots"); }
-        self.syncDisk();
-    }
+	public void permissionNixos() {
+		PermissionsManager permissions = PermissionsManager(self.config);
+		permissions.enterRoot = self.mountPoint;
+		permissions.secureTree(self.config.username());
 
-    public string plainTextPasswordPath() {
-        if (self.config.evalBool("config.settings.disk.encryption.enable")) {
-            return self.config.evalString("config.settings.disk.encryption.plainTextPasswordFile");
-        }
-        return "";
-    }
+		// Each reset volume's CLEAN, taken by the tool that resets from it; with an empty base it takes none.
+		string snapshots = f"immutability snapshots create --root {ShellWords.quote(self.mountPoint)}" + f" --base {ShellWords.quote(self.config.evalString("config.settings.disk.immutability.base"))}" + f" --snapshots-mount {ShellWords.quote(self.config.evalString("config.settings.disk.subvolumes.snapshots.mountPoint"))}" + f" --clean-name {ShellWords.quote(self.config.evalString("config.settings.disk.immutability.persist.snapshots.cleanName"))}";
+		for pair in self.config.evalString("config.settings.disk.subvolumes.nameMountPointPairs.resetOnBoot").split(" ") {
+			if (!pair.isEmpty) {
+				snapshots = f"{snapshots} {ShellWords.quote(pair)}";
+			}
+		}
+		if (!Shell.run(snapshots, stream = true).isOk) {
+			NixosLog.fatal("Could not take the CLEAN snapshots");
+		}
+		self.syncDisk();
+	}
 
-    public void bootstrapConfigIfMissing() {
-        if (self.config.exists()) { return; }
-        var hostPath = self.interactive.askHostPath(self.config.paths.hostsPath());
-        self.config.reset(hostPath, self.config.standardTarget());
-    }
+	public string plainTextPasswordPath() {
+		if (self.config.evalBool("config.settings.disk.encryption.enable")) {
+			return self.config.evalString("config.settings.disk.encryption.plainTextPasswordFile");
+		}
+		return "";
+	}
 
-    public void collectGarbage() {
-        self.shell.run("nix-collect-garbage -d", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
-    }
+	public void bootstrapConfigIfMissing() {
+		if (self.config.exists()) {
+			return;
+		}
+		string hostPath = self.interactive.askHostPath(self.config.paths.hostsPath());
+		self.config.reset(hostPath, self.config.standardTarget());
+	}
 
-    public string debugExtensionsDir() {
-        return "/tmp/vscodium-extensions";
-    }
+	public void collectGarbage() {
+		Shell.run("nix-collect-garbage -d", stream = true, throwOnFailure = true);
+	}
 
-    public void prepareDebugExtensions() {
-        var rev = self.config.inputLockedRev("btrc");
-        if (rev.isEmpty() || rev == "master") {
-            rev = "main";
-        }
-        var flake = ShellWords.quote(f"github:btr-apps/btrc/{rev}#btrc-vscode");
-        var build = self.shell.run(f"{self.config.nixCommand()} build --no-link --print-out-paths {flake}", stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
-        var source = ShellWords.quote(f"{build.trimmed()}/share/vscode/extensions/btrc-dev.btrc");
-        var directory = ShellWords.quote(self.debugExtensionsDir());
-        FileSystem.removeRecursive(self.debugExtensionsDir());
-        FileSystem.mkdirp(self.debugExtensionsDir());
-        self.shell.run(f"cp -R {source} {directory}", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
-    }
+	public string debugExtensionsDir() {
+		return "/tmp/vscodium-extensions";
+	}
 
-    public void debugShell() {
-        self.prepareDebugExtensions();
-        var extensions = ShellWords.quote(self.debugExtensionsDir());
-        var vscodium = f"{self.config.nixCommand()} run nixpkgs#vscodium -- --no-sandbox --user-data-dir /tmp/vscodium-data --extensions-dir {extensions}";
-        self.shell.run(f"{vscodium} --install-extension ms-python.python", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        self.shell.run(f"{vscodium} --install-extension rogalmic.bash-debug", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        self.shell.run(f"{vscodium} {ShellWords.quote(self.config.paths.root)}", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, logFailure=false);
-        NixosLog.fatal("Please continue in VSCodium");
-    }
+	public void prepareDebugExtensions() {
+		string directory = self.debugExtensionsDir();
+		if (File.exists(directory)) {
+			Directory.removeAll(directory);
+		}
+		Directory.createAll(directory);
+	}
+
+	public void debugShell() {
+		self.prepareDebugExtensions();
+		string extensions = ShellWords.quote(self.debugExtensionsDir());
+		string vscodium = f"{self.config.nixCommand()} run nixpkgs#vscodium -- --no-sandbox --user-data-dir /tmp/vscodium-data --extensions-dir {extensions}";
+		Shell.run(f"{vscodium} --install-extension ms-python.python", stream = true);
+		Shell.run(f"{vscodium} --install-extension rogalmic.bash-debug", stream = true);
+		Shell.run(f"{vscodium} {ShellWords.quote(self.config.paths.root)}", stream = true);
+		NixosLog.fatal("Please continue in VSCodium");
+	}
 }

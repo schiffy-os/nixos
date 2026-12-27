@@ -1,176 +1,201 @@
+//! Parses the fleet host inventory (`devices.toml`) for Wake-on-LAN and remote readiness checks.
+
 import Library.Core.Data.TOML;
-import Library.System.FileSystem;
-import Library.System.Platform;
+import Library.System.{Env, File};
 
-class FleetHost {
-    public string name;
-    public bool enabled;
-    public string tier;
-    public string sshHost;
-    public string sshUser;
-    public string adminUser;
-    public string lanIp;
-    public string meshIp;
-    public int sshPort;
-    public int initrdSshPort;
-    public string wolMac;
-    public string wolBroadcast;
-    public int wolPort;
-    public string powerHookKind;
-    public string powerHookEndpoint;
-    public Vector<string> powerHookCommand;
-    public bool sessionUnlock;
+/// Fleet peer host record loaded from `devices.toml`.
+public class FleetHost {
+	public string name;
+	public bool enabled = true;
+	public string tier = "owned";
+	public string sshHost = "";
+	public string sshUser = "agent";
+	public string adminUser = "alexanderschiffhauer";
+	public string lanIp = "";
+	public string meshIp = "";
+	public i64 sshPort = 22;
+	public i64 initrdSshPort = 0;
+	public string wolMac = "";
+	public string wolBroadcast = "";
+	public i64 wolPort = 9;
+	public string powerHookKind = "none";
+	public string powerHookEndpoint = "";
+	public Vector<string> powerHookCommand = [];
+	public bool sessionUnlock = false;
 
-    public FleetHost(string name) {
-        self.name = name;
-        self.enabled = true;
-        self.tier = "owned";
-        self.sshHost = "";
-        self.sshUser = "agent";
-        self.adminUser = "alexanderschiffhauer";
-        self.lanIp = "";
-        self.meshIp = "";
-        self.sshPort = 22;
-        self.initrdSshPort = 0;
-        self.wolMac = "";
-        self.wolBroadcast = "";
-        self.wolPort = 9;
-        self.powerHookKind = "none";
-        self.powerHookEndpoint = "";
-        self.powerHookCommand = [];
-        self.sessionUnlock = false;
-    }
+	public FleetHost(string name) {
+		self.name = name;
+	}
 
-    public Vector<string> candidateAddresses() {
-        Vector<string> result = [];
-        for candidate in [self.sshHost, self.lanIp, self.meshIp] {
-            var trimmed = candidate.trim();
-            if (!trimmed.isEmpty() && !result.contains(trimmed)) {
-                result.push(trimmed);
-            }
-        }
-        return result;
-    }
+	public Vector<string> candidateAddresses() {
+		Vector<string> result = [];
+		for candidate in [self.sshHost, self.lanIp, self.meshIp] {
+			string trimmed = candidate.trim();
+			if (!trimmed.isEmpty && !result.contains(trimmed)) {
+				result.push(trimmed);
+			}
+		}
+		return result;
+	}
 
-    public Vector<string> wolTargets() {
-        Vector<string> result = [];
-        for candidate in [self.wolBroadcast, self.lanIp] {
-            var trimmed = candidate.trim();
-            if (!trimmed.isEmpty() && !result.contains(trimmed)) {
-                result.push(trimmed);
-            }
-        }
-        return result;
-    }
+	public Vector<string> wolTargets() {
+		Vector<string> result = [];
+		for candidate in [self.wolBroadcast, self.lanIp] {
+			string trimmed = candidate.trim();
+			if (!trimmed.isEmpty && !result.contains(trimmed)) {
+				result.push(trimmed);
+			}
+		}
+		return result;
+	}
 
-    public bool hasPowerHook() {
-        return !self.powerHookKind.isEmpty() && self.powerHookKind != "none" && !self.powerHookCommand.isEmpty();
-    }
+	public bool hasPowerHook() {
+		return !self.powerHookKind.isEmpty && self.powerHookKind != "none" && !self.powerHookCommand.isEmpty;
+	}
 }
 
-class DeviceCatalog {
-    public string localHost;
-    private Vector<FleetHost> entries;
+/// Collection of fleet peer hosts loaded from `devices.toml`.
+public class DeviceCatalog {
+	public string localHost;
+	private Vector<FleetHost> entries;
 
-    public DeviceCatalog(string localHost, Vector<FleetHost> entries) {
-        self.localHost = localHost;
-        self.entries = entries;
-    }
+	public DeviceCatalog(string localHost, Vector<FleetHost> entries) {
+		self.localHost = localHost;
+		self.entries = entries;
+	}
 
-    class string defaultPath() {
-        return Environment.get("BTRCI_DEVICES", "/etc/btrci/devices.toml");
-    }
+	public static string defaultPath() {
+		return Env.get("BTRCI_DEVICES") || "/etc/btrci/devices.toml";
+	}
 
-    class Vector<string> readStringArray(TOMLTable table, string key) {
-        Vector<string> items = [];
-        TOMLArray? array = table.optionalArray(key);
-        if (array == null) { return items; }
-        for (int i = 0; i < array.length; i++) {
-            items.push(array.stringAt(i));
-        }
-        return items;
-    }
+	static string optString(Map<string, TOMLValue> table, string key, string fallback = "") {
+		TOMLValue? value = table[key];
+		if (value == null) {
+			return fallback;
+		}
+		return TOML.asString(value) || fallback;
+	}
 
-    class FleetHost parseHost(string name, TOMLTable table) {
-        var host = FleetHost(name);
-        host.enabled = table.optionalBool("enabled", true);
-        host.tier = table.optionalString("tier", "owned");
-        host.sshHost = table.optionalString("ssh_host", "");
-        host.sshUser = table.optionalString("ssh_user", "agent");
-        host.adminUser = table.optionalString("admin_user", "alexanderschiffhauer");
-        host.lanIp = table.optionalString("lan_ip", "");
-        host.meshIp = table.optionalString("mesh_ip", "");
-        host.sshPort = table.optionalInt("ssh_port", 22);
-        host.initrdSshPort = table.optionalInt("initrd_ssh_port", 0);
-        host.sessionUnlock = table.optionalBool("session_unlock", false);
+	static bool optBool(Map<string, TOMLValue> table, string key, bool fallback = false) {
+		TOMLValue? value = table[key];
+		if (value == null) {
+			return fallback;
+		}
+		bool? parsed = TOML.asBool(value);
+		return parsed != null ? parsed : fallback;
+	}
 
-        TOMLTable? wake = table.optionalTable("wake");
-        if (wake != null) {
-            host.wolMac = wake.optionalString("wol_mac", "");
-            host.wolBroadcast = wake.optionalString("wol_broadcast", "");
-            host.wolPort = wake.optionalInt("wol_port", 9);
-            host.powerHookKind = wake.optionalString("power_hook_kind", "none");
-            host.powerHookEndpoint = wake.optionalString("power_hook_endpoint", "");
-            host.powerHookCommand = DeviceCatalog.readStringArray(wake, "power_hook_command");
-        } else {
-            host.wolMac = table.optionalString("wol_mac", "");
-            host.wolBroadcast = table.optionalString("wol_broadcast", "");
-            host.wolPort = table.optionalInt("wol_port", 9);
-            host.powerHookKind = table.optionalString("power_hook_kind", "none");
-            host.powerHookEndpoint = table.optionalString("power_hook_endpoint", "");
-            host.powerHookCommand = DeviceCatalog.readStringArray(table, "power_hook_command");
-        }
-        return host;
-    }
+	static i64 optInt(Map<string, TOMLValue> table, string key, i64 fallback = 0) {
+		TOMLValue? value = table[key];
+		if (value == null) {
+			return fallback;
+		}
+		return TOML.asInt(value) || fallback;
+	}
 
-    class DeviceCatalog parse(string content, string source = "<string>") {
-        var root = TOMLDocument.parse(content, source);
-        var localHost = root.optionalString("local_host", "");
-        TOMLTable? hostsTable = root.optionalTable("hosts");
-        if (hostsTable == null) {
-            throw f"{source}: missing [hosts] table";
-        }
-        Vector<FleetHost> hosts = [];
-        for name in hostsTable.keys() {
-            var entry = hostsTable.entry(name);
-            if (entry == null) { continue; }
-            hosts.push(DeviceCatalog.parseHost(name, entry.asTable()));
-        }
-        return DeviceCatalog(localHost, hosts);
-    }
+	static Vector<string> readStringArray(Map<string, TOMLValue> table, string key) {
+		Vector<string> items = [];
+		TOMLValue? value = table[key];
+		if (value == null) {
+			return items;
+		}
+		Vector<TOMLValue>? array = TOML.asArray(value);
+		if (array == null) {
+			return items;
+		}
+		for item in array {
+			string? text = TOML.asString(item);
+			if (text != null) {
+				items.push(text);
+			}
+		}
+		return items;
+	}
 
-    class DeviceCatalog load(string path) {
-        if (!FileSystem.isFile(path)) {
-            throw f"Fleet device catalog not found at '{path}'";
-        }
-        return DeviceCatalog.parse(Path.readAll(path), path);
-    }
+	static FleetHost parseHost(string name, Map<string, TOMLValue> table) {
+		FleetHost host = FleetHost(name);
+		host.enabled = DeviceCatalog.optBool(table, "enabled", true);
+		host.tier = DeviceCatalog.optString(table, "tier", "owned");
+		host.sshHost = DeviceCatalog.optString(table, "ssh_host", "");
+		host.sshUser = DeviceCatalog.optString(table, "ssh_user", "agent");
+		host.adminUser = DeviceCatalog.optString(table, "admin_user", "alexanderschiffhauer");
+		host.lanIp = DeviceCatalog.optString(table, "lan_ip", "");
+		host.meshIp = DeviceCatalog.optString(table, "mesh_ip", "");
+		host.sshPort = DeviceCatalog.optInt(table, "ssh_port", 22);
+		host.initrdSshPort = DeviceCatalog.optInt(table, "initrd_ssh_port", 0);
+		host.sessionUnlock = DeviceCatalog.optBool(table, "session_unlock", false);
 
-    public Vector<string> hostNames() {
-        Vector<string> names = [];
-        for host in self.entries {
-            names.push(host.name);
-        }
-        return names;
-    }
+		TOMLValue? wakeValue = table["wake"];
+		Map<string, TOMLValue>? wake = wakeValue == null ? null : TOML.asTable(wakeValue);
+		Map<string, TOMLValue> source = wake != null ? wake : table;
+		host.wolMac = DeviceCatalog.optString(source, "wol_mac", "");
+		host.wolBroadcast = DeviceCatalog.optString(source, "wol_broadcast", "");
+		host.wolPort = DeviceCatalog.optInt(source, "wol_port", 9);
+		host.powerHookKind = DeviceCatalog.optString(source, "power_hook_kind", "none");
+		host.powerHookEndpoint = DeviceCatalog.optString(source, "power_hook_endpoint", "");
+		host.powerHookCommand = DeviceCatalog.readStringArray(source, "power_hook_command");
+		return host;
+	}
 
-    public FleetHost? find(string name) {
-        var target = name.trim();
-        for host in self.entries {
-            if (host.name == target) { return host; }
-        }
-        var lowered = target.toLower();
-        for host in self.entries {
-            if (host.name.toLower() == lowered) { return host; }
-        }
-        return null;
-    }
+	public static DeviceCatalog parse(string content, string source = "<string>") {
+		Map<string, TOMLValue> root = TOML.parse(content);
+		string localHost = DeviceCatalog.optString(root, "local_host", "");
+		TOMLValue? hostsValue = root["hosts"];
+		Map<string, TOMLValue>? hostsTable = hostsValue == null ? null : TOML.asTable(hostsValue);
+		if (hostsTable == null) {
+			throw Error(f"{source}: missing [hosts] table");
+		}
+		Vector<FleetHost> hosts = [];
+		for name in hostsTable.keys() {
+			TOMLValue? entry = hostsTable[name];
+			if (entry == null) {
+				continue;
+			}
+			Map<string, TOMLValue>? table = TOML.asTable(entry);
+			if (table == null) {
+				throw Error(f"{source}: host '{name}' must be a table");
+			}
+			hosts.push(DeviceCatalog.parseHost(name, table));
+		}
+		return DeviceCatalog(localHost, hosts);
+	}
 
-    public FleetHost require(string name) {
-        FleetHost? found = self.find(name);
-        if (found == null) {
-            throw f"Unknown fleet host '{name}' (known: {self.hostNames().join(", ")})";
-        }
-        return found;
-    }
+	public static DeviceCatalog load(string path) {
+		if (!File.exists(path) || !File.info(path).isFile) {
+			throw Error(f"Fleet device catalog not found at '{path}'");
+		}
+		return DeviceCatalog.parse(File.readText(path), path);
+	}
+
+	public Vector<string> hostNames() {
+		Vector<string> names = [];
+		for host in self.entries {
+			names.push(host.name);
+		}
+		return names;
+	}
+
+	public FleetHost? find(string name) {
+		string target = name.trim();
+		for host in self.entries {
+			if (host.name == target) {
+				return host;
+			}
+		}
+		string lowered = target.toLowerASCII();
+		for host in self.entries {
+			if (host.name.toLowerASCII() == lowered) {
+				return host;
+			}
+		}
+		return null;
+	}
+
+	public FleetHost require(string name) {
+		FleetHost? found = self.find(name);
+		if (found == null) {
+			throw Error(f"Unknown fleet host '{name}' (known: {string.join(self.hostNames(), ", ")})");
+		}
+		return found;
+	}
 }

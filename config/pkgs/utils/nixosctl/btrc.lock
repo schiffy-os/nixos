@@ -1,1 +1,0 @@
-{"manifest-hash":"9b8689ef533cbf93e8eb3d1c6e07cdf1499746c20ab015e109746f9cc2d101a5","packages":[{"dependencies":{},"manifest-hash":"637d0743ffa51821cec0096ca34bea80087f93c41a54bed85bb14047225676c9","name":"nixosctl","source":{"path":"."}}],"root":"nixosctl","schema":3}

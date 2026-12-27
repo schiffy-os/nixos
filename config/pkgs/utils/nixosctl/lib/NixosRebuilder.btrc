@@ -1,228 +1,230 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import Library.System.Process;
-import ./core/Interactive.btrc;
-import ./core/NixosLog.btrc;
-import ./NixosConfig.btrc;
-import ./SecretsManager.btrc;
-import ./PermissionsManager.btrc;
-import ./PendingChanges.btrc;
-import ./hardware/SecureBootVerification.btrc;
+//! Plans and executes system updates, upgrades, verification, switching, and GC.
 
-enum UpdateStep {
-    UPDATE_VERIFY_STORE,
-    UPDATE_REFRESH_PINS,
-    UPDATE_PREPARE_TREE,
-    UPDATE_BUILD,
-    UPDATE_CHECK,
-    UPDATE_SHOW_CHANGES,
-    UPDATE_SWITCH,
-    UPDATE_TRIM_GENERATIONS,
-    UPDATE_COLLECT_GARBAGE
-};
+import Library.System.{Directory, File, Path, ShellWords};
+import NixosCtlLib.{NixosConfig, PendingChanges, PermissionsManager, SecretsManager};
+import NixosCtlLib.core.{Interactive, NixosLog};
+import NixosCtlLib.hardware.SecureBootVerification;
+import NixosSupport.Shell;
 
-class RebuildOptions {
-    public bool rebuildFileSystem;
-    public bool reboot;
-    public bool promptReboot;
-    public bool clean;
-    public bool upgrade;
-
-    public RebuildOptions() {
-        self.rebuildFileSystem = false;
-        self.reboot = false;
-        self.promptReboot = true;
-        self.clean = false;
-        self.upgrade = false;
-    }
-
-    public Vector<UpdateStep> steps() {  // nothing is deleted before the new system runs
-        Vector<UpdateStep> steps = [];
-        if (self.clean || self.upgrade) { steps.push(UPDATE_VERIFY_STORE); }
-        if (self.upgrade) { steps.push(UPDATE_REFRESH_PINS); }
-        steps.push(UPDATE_PREPARE_TREE);
-        if (self.upgrade) {  // new pins are built and checked first
-            steps.push(UPDATE_BUILD);
-            steps.push(UPDATE_CHECK);
-            steps.push(UPDATE_SHOW_CHANGES);
-        }
-        steps.push(UPDATE_SWITCH);
-        if (self.clean || self.upgrade) {
-            steps.push(UPDATE_TRIM_GENERATIONS);
-            steps.push(UPDATE_COLLECT_GARBAGE);
-        }
-        return steps;
-    }
-
-    class int keptGenerations(int bootEntries) { return bootEntries > 3 ? bootEntries : 3; }  // never fewer than the boot menu lists
+/// Individual stages of a `nixosctl update` or `nixosctl upgrade` pipeline.
+public enum UpdateStep {
+	VerifyStore,
+	RefreshPins,
+	PrepareTree,
+	Build,
+	Check,
+	ShowChanges,
+	Switch,
+	TrimGenerations,
+	CollectGarbage,
 }
 
-class NixosRebuilder {
-    public NixosConfig config;
-    public UnixShell shell;
-    public Interactive interactive;
+/// Flags controlling `NixosRebuilder.update`.
+public class RebuildOptions {
+	public bool rebuildFileSystem = false;
+	public bool reboot = false;
+	public bool promptReboot = true;
+	public bool clean = false;
+	public bool upgrade = false;
 
-    public NixosRebuilder(NixosConfig config) {
-        self.config = config;
-        self.shell = UnixShell();
-        self.interactive = Interactive();
-    }
+	public RebuildOptions() {}
 
-    public ExecResult runNixCollectGarbage() {  // what no generation refers to; generations are trimmed apart
-        return self.shell.run(
-            "nix-collect-garbage",
-            stdout=COMMAND_OUTPUT_STREAM,
-            stderr=COMMAND_OUTPUT_STREAM);
-    }
+	public Vector<UpdateStep> steps() { // nothing is deleted before the new system runs
+		Vector<UpdateStep> steps = [];
+		if (self.clean || self.upgrade) {
+			steps.push(UpdateStep.VerifyStore);
+		}
+		if (self.upgrade) {
+			steps.push(UpdateStep.RefreshPins);
+		}
+		steps.push(UpdateStep.PrepareTree);
+		if (self.upgrade) { // new pins are built and checked first
+			steps.push(UpdateStep.Build);
+			steps.push(UpdateStep.Check);
+			steps.push(UpdateStep.ShowChanges);
+		}
+		steps.push(UpdateStep.Switch);
+		if (self.clean || self.upgrade) {
+			steps.push(UpdateStep.TrimGenerations);
+			steps.push(UpdateStep.CollectGarbage);
+		}
+		return steps;
+	}
 
-    public ExecResult trimGenerations() {
-        var kept = RebuildOptions.keptGenerations(self.config.evalRaw("config.settings.boot.previousGenerationLimit").trim().toInt());
-        return self.shell.run(
-            f"nix-env --profile /nix/var/nix/profiles/system --delete-generations +{kept}",
-            stdout=COMMAND_OUTPUT_STREAM,
-            stderr=COMMAND_OUTPUT_STREAM);
-    }
+	public static i64 keptGenerations(i64 bootEntries) {
+		return bootEntries > 3 ? bootEntries : 3; // never fewer than the boot menu lists
+	}
+}
 
-    public string systemAttribute() { return f"{self.config.paths.root}#nixosConfigurations.{self.config.host()}-{self.config.target()}.config.system.build.toplevel"; }
+/// Runs local system rebuilds, input refreshes, pre-switch checks, and generation cleanup.
+public class NixosRebuilder {
+	public NixosConfig config;
+	public Interactive interactive;
 
-    public string buildSystem() {  // built, not yet running
-        var result = self.shell.run(
-            f"{self.config.nixCommand()} build --no-link --print-out-paths {ShellWords.quote(self.systemAttribute())}",
-            stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok() || result.stdout().trim().isEmpty()) { NixosLog.fatal("the new system does not build; nothing was switched"); }
-        return result.stdout().trim();
-    }
+	public NixosRebuilder(NixosConfig config) {
+		self.config = config;
+		self.interactive = Interactive();
+	}
 
-    public void checkBeforeSwitch() {
-        var checks = PathTools.join(self.config.paths.root, ".github/ci/checks.sh");
-        if (!FileSystem.exists(checks)) { return; }
-        var result = self.shell.run(ShellWords.quote(checks), stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) { NixosLog.fatal("the checks fail with the new pins; nothing was switched"); }
-    }
+	public ShellResult runNixCollectGarbage() { // what no generation refers to; generations are trimmed apart
+		return Shell.run("nix-collect-garbage", stream = true);
+	}
 
-    public void showChanges(string built) {
-        self.shell.run(
-            f"{self.config.nixCommand()} store diff-closures /run/current-system {ShellWords.quote(built)}",
-            stdout=COMMAND_OUTPUT_STREAM,
-            stderr=COMMAND_OUTPUT_STREAM,
-            logFailure=false);
-    }
+	public ShellResult trimGenerations() {
+		i64 bootEntries = self.config.evalRaw("config.settings.boot.previousGenerationLimit").trim().parseI64() || 0;
+		i64 kept = RebuildOptions.keptGenerations(bootEntries);
+		return Shell.run(f"nix-env --profile /nix/var/nix/profiles/system --delete-generations +{kept}", stream = true);
+	}
 
-    public ExecResult verifyStore() {
-        return self.shell.run(
-            "nix-store --verify --repair",
-            stdout=COMMAND_OUTPUT_STREAM,
-            stderr=COMMAND_OUTPUT_STREAM);
-    }
+	public string systemAttribute() {
+		return f"{self.config.paths.root}#nixosConfigurations.{self.config.host()}-{self.config.target()}.config.system.build.toplevel";
+	}
 
-    public ExecResult updateFlake() {
-        return self.shell.run(
-            f"nix flake update {self.config.linuxInputs().join(" ")} --refresh --flake {ShellWords.quote(self.config.paths.root)}",
-            stdout=COMMAND_OUTPUT_STREAM,
-            stderr=COMMAND_OUTPUT_STREAM);
-    }
+	public string buildSystem() { // built, not yet running
+		ShellResult result = Shell.run(f"{self.config.nixCommand()} build --no-link --print-out-paths {ShellWords.quote(self.systemAttribute())}");
+		if (!result.stderr.trim().isEmpty) {
+			Console.printError(result.stderr.trim());
+		}
+		if (!result.isOk || result.stdout.trim().isEmpty) {
+			NixosLog.fatal("the new system does not build; nothing was switched");
+		}
+		return result.stdout.trim();
+	}
 
-    // Modules drop executables here to refresh pins they own. Core knows nothing of what they are.
-    public void runUpgradeHooks() {
-        var directory = PathTools.join("/etc", self.config.evalString("config.settings.apps.utils.nixosctl.upgradeHooksDir"));
-        if (!FileSystem.isDir(directory)) { return; }
-        for name in FileSystem.listDir(directory).sorted() {
-            var hook = PathTools.join(directory, name);
-            if (FileSystem.isDir(hook)) { continue; }
-            self.requireOk(f"upgrade hook {name}", self.shell.run(
-                f"NIXOS_CONFIG_ROOT={ShellWords.quote(self.config.paths.root)} {ShellWords.quote(hook)}",
-                stdout=COMMAND_OUTPUT_STREAM,
-                stderr=COMMAND_OUTPUT_STREAM));
-        }
-    }
+	public void checkBeforeSwitch() {
+		string checks = Path.join(self.config.paths.root, ".github/ci/checks.sh");
+		if (!File.exists(checks)) {
+			return;
+		}
+		ShellResult result = Shell.run(ShellWords.quote(checks), stream = true);
+		if (!result.isOk) {
+			NixosLog.fatal("the checks fail with the new pins; nothing was switched");
+		}
+	}
 
-    public ExecResult switchSystem(RebuildOptions options) {
-        Vector<string> env = [];
-        if (options.rebuildFileSystem) {
-            env.push("NIXOS_INSTALL_BOOTLOADER=1");
-        }
-        return self.shell.run(
-            f"nixos-rebuild switch --flake {ShellWords.quote(self.config.flakeRef())}",
-            stdout=COMMAND_OUTPUT_STREAM,
-            stderr=COMMAND_OUTPUT_STREAM,
-            env=env);
-    }
+	public void showChanges(string built) {
+		Shell.run(f"{self.config.nixCommand()} store diff-closures /run/current-system {ShellWords.quote(built)}", stream = true);
+	}
 
-    public void requireOk(string action, ExecResult result) {
-        if (!result.ok()) {
-            NixosLog.fatal(f"{action} failed");
-        }
-    }
+	public ShellResult verifyStore() {
+		return Shell.run("nix-store --verify --repair", stream = true);
+	}
 
-    public void bootstrapConfigIfMissing(RebuildOptions options) {
-        if (self.config.exists()) { return; }
-        NixosLog.error(f"'{self.config.paths.configPath()}' is missing.");
-        var hostPath = self.interactive.askHostPath(self.config.paths.hostsPath());
-        self.config.reset(hostPath, self.config.standardTarget());
-        options.rebuildFileSystem = true;
-    }
+	public ShellResult updateFlake() {
+		return Shell.run(f"nix flake update {string.join(self.config.linuxInputs(), " ")} --refresh --flake {ShellWords.quote(self.config.paths.root)}", stream = true);
+	}
 
-    public string plainTextPasswordPath() {
-        if (self.config.evalBool("config.settings.disk.encryption.enable")) {
-            return self.config.evalString("config.settings.disk.encryption.plainTextPasswordFile");
-        }
-        return "";
-    }
+	// Modules drop executables here to refresh pins they own. Core knows nothing of what they are.
+	public void runUpgradeHooks() {
+		string directory = Path.join("/etc", self.config.evalString("config.settings.apps.utils.nixosctl.upgradeHooksDir"));
+		if (!File.exists(directory) || !File.info(directory).isDirectory) {
+			return;
+		}
+		for entry in Directory.list(directory) {
+			if (entry.isDirectory) {
+				continue;
+			}
+			self.requireOk(
+				f"upgrade hook {entry.name}",
+				Shell.run(f"NIXOS_CONFIG_ROOT={ShellWords.quote(self.config.paths.root)} {ShellWords.quote(entry.path)}", stream = true),
+			);
+		}
+	}
 
-    public string homeManagerLogs() {
-        var result = self.shell.run("journalctl -u 'home-manager-*.service' --no-pager -o cat -q -r", logFailure=false);
-        Vector<string> lines = [];
-        for line in Strings.split(result.stdout(), "\n") {
-            if (line == "Starting Home Manager activation") { break; }
-            var systemdNoise = line.startsWith("Starting ")
-                || line.startsWith("Stopping ")
-                || line.startsWith("Stopped ")
-                || line.startsWith("Finished ")
-                || line.startsWith("Activating ");
-            if (systemdNoise) {
-                continue;
-            }
-            if (!line.trim().isEmpty()) { lines.push(line); }
-        }
-        lines.reverse();
-        return lines.join("\n").trim();
-    }
+	public ShellResult switchSystem(RebuildOptions options) {
+		Map<string, string>? env = null;
+		if (options.rebuildFileSystem) {
+			Map<string, string> overrides = {};
+			overrides["NIXOS_INSTALL_BOOTLOADER"] = "1";
+			env = overrides;
+		}
+		return Shell.run(f"nixos-rebuild switch --flake {ShellWords.quote(self.config.flakeRef())}", env = env, stream = true);
+	}
 
-    public void update(RebuildOptions options) {
-        self.bootstrapConfigIfMissing(options);
-        if (self.config.target() == self.config.standardTarget()) {
-            SecureBootVerification.requireDisabled();
-        }
-        var username = self.config.username();
-        var built = "";
-        for step in options.steps() {
-            if (step == UPDATE_VERIFY_STORE) { self.requireOk("nix-store verify", self.verifyStore()); }
-            else if (step == UPDATE_REFRESH_PINS) {
-                self.requireOk("nix flake update", self.updateFlake());
-                self.runUpgradeHooks();
-            } else if (step == UPDATE_PREPARE_TREE) {
-                SecretsManager(self.config).createIfMissing("");
-                PermissionsManager(self.config).secureTree(username);
-            } else if (step == UPDATE_BUILD) { built = self.buildSystem(); }
-            else if (step == UPDATE_CHECK) { self.checkBeforeSwitch(); }
-            else if (step == UPDATE_SHOW_CHANGES) { self.showChanges(built); }
-            else if (step == UPDATE_SWITCH) {
-                if (!self.switchSystem(options).ok()) { NixosLog.fatal("nixos-rebuild switch failed"); }
-                PermissionsManager(self.config).secureTree(username);
-                var logs = self.homeManagerLogs();
-                if (!logs.isEmpty()) { Console.log(logs); }
-                PendingChanges.report();
-            } else if (step == UPDATE_TRIM_GENERATIONS) { self.requireOk("trimming old generations", self.trimGenerations()); }
-            else if (step == UPDATE_COLLECT_GARBAGE) { self.requireOk("nix-collect-garbage", self.runNixCollectGarbage()); }
-        }
-        if (options.reboot) {
-            self.shell.run(
-                "shutdown -r now",
-                stdout=COMMAND_OUTPUT_STREAM,
-                stderr=COMMAND_OUTPUT_STREAM,
-                throwOnFailure=true);
-        } else if (options.promptReboot) {
-            self.interactive.askToReboot();
-        }
-    }
+	public void requireOk(string action, ShellResult result) {
+		if (!result.isOk) {
+			NixosLog.fatal(f"{action} failed");
+		}
+	}
+
+	public void bootstrapConfigIfMissing(RebuildOptions options) {
+		if (self.config.exists()) {
+			return;
+		}
+		NixosLog.error(f"'{self.config.paths.configPath()}' is missing.");
+		string hostPath = self.interactive.askHostPath(self.config.paths.hostsPath());
+		self.config.reset(hostPath, self.config.standardTarget());
+		options.rebuildFileSystem = true;
+	}
+
+	public string plainTextPasswordPath() {
+		if (self.config.evalBool("config.settings.disk.encryption.enable")) {
+			return self.config.evalString("config.settings.disk.encryption.plainTextPasswordFile");
+		}
+		return "";
+	}
+
+	public string homeManagerLogs() {
+		ShellResult result = Shell.run("journalctl -u 'home-manager-*.service' --no-pager -o cat -q -r");
+		Vector<string> lines = [];
+		for line in result.stdout.split("\n") {
+			if (line == "Starting Home Manager activation") {
+				break;
+			}
+			bool systemdNoise = line.startsWith("Starting ") || line.startsWith("Stopping ") || line.startsWith("Stopped ") || line.startsWith("Finished ") || line.startsWith("Activating ");
+			if (systemdNoise) {
+				continue;
+			}
+			if (!line.trim().isEmpty) {
+				lines.push(line);
+			}
+		}
+		lines.reverse();
+		return string.join(lines, "\n").trim();
+	}
+
+	public void update(RebuildOptions options) {
+		self.bootstrapConfigIfMissing(options);
+		if (self.config.target() == self.config.standardTarget()) {
+			SecureBootVerification.requireDisabled();
+		}
+		string username = self.config.username();
+		string built = "";
+		for step in options.steps() {
+			if (step == UpdateStep.VerifyStore) {
+				self.requireOk("nix-store verify", self.verifyStore());
+			} else if (step == UpdateStep.RefreshPins) {
+				self.requireOk("nix flake update", self.updateFlake());
+				self.runUpgradeHooks();
+			} else if (step == UpdateStep.PrepareTree) {
+				SecretsManager(self.config).createIfMissing("");
+				PermissionsManager(self.config).secureTree(username);
+			} else if (step == UpdateStep.Build) {
+				built = self.buildSystem();
+			} else if (step == UpdateStep.Check) {
+				self.checkBeforeSwitch();
+			} else if (step == UpdateStep.ShowChanges) {
+				self.showChanges(built);
+			} else if (step == UpdateStep.Switch) {
+				if (!self.switchSystem(options).isOk) {
+					NixosLog.fatal("nixos-rebuild switch failed");
+				}
+				PermissionsManager(self.config).secureTree(username);
+				string logs = self.homeManagerLogs();
+				if (!logs.isEmpty) {
+					Console.print(logs);
+				}
+				PendingChanges.report();
+			} else if (step == UpdateStep.TrimGenerations) {
+				self.requireOk("trimming old generations", self.trimGenerations());
+			} else if (step == UpdateStep.CollectGarbage) {
+				self.requireOk("nix-collect-garbage", self.runNixCollectGarbage());
+			}
+		}
+		if (options.reboot) {
+			Shell.run("shutdown -r now", stream = true, throwOnFailure = true);
+		} else if (options.promptReboot) {
+			self.interactive.askToReboot();
+		}
+	}
 }

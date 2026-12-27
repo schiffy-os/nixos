@@ -1,0 +1,27 @@
+//! Activation helper that ensures the admin `hashedPasswordFile` exists from `/etc/shadow`.
+
+import NixosCtlLib.PasswordHashFile;
+import NixosCtlLib.core.NixosLog;
+
+// Activation passes paths and account names only; credentials never enter argv.
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length != 3) {
+			throw Error("Usage: nixosctl-password-file <file> <user>");
+		}
+		PasswordHashFile file = PasswordHashFile(arguments[1]);
+		bool ok = false;
+		try {
+			ok = file.initializeFromAccount(arguments[2]);
+		} finally {
+			file.close();
+		}
+		if (!ok) {
+			throw Error("Missing authoritative password hash and no existing account to preserve");
+		}
+		return 0;
+	} catch (IError error) {
+		NixosLog.error(error.message());
+		return 1;
+	}
+}

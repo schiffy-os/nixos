@@ -1,0 +1,153 @@
+//! Convenience helpers for running shell commands and programs with streaming or captured output.
+
+import Library.System.{Process, ShellWords};
+
+/// Outcome of a shell or program execution.
+public struct ShellResult {
+	public const i32 code;
+	public const string stdout;
+	public const string stderr;
+
+	public ShellResult(i32 code, string stdout = "", string stderr = "") {
+		self.code = code;
+		self.stdout = stdout;
+		self.stderr = stderr;
+	}
+
+	public bool isOk { get => self.code == 0; }
+
+	public string trimmed() {
+		return self.stdout.trim();
+	}
+}
+
+/// Runs commands via `sh -c` or directly via argv with optional streaming, stdin, env, and timeouts.
+public class Shell {
+	/// Runs `program` with `args`. When `stream` or `foreground` is true and no `stdinData` is given,
+	/// child stdio is inherited directly (supporting interactive TTY prompts and live output).
+	public static ShellResult runProgram(
+		string program,
+		Vector<string> args,
+		const MemoryRange<u8>? stdinData = null,
+		Map<string, string>? env = null,
+		string? cwd = null,
+		i32? timeoutMs = null,
+		bool stream = false,
+		bool foreground = false,
+		bool throwOnFailure = false,
+	) {
+		if ((stream || foreground) && stdinData == null && timeoutMs == null) {
+			ChildProcess child = Process.spawn(program, args, env = env, cwd = cwd);
+			i32 code = 1;
+			try {
+				code = child.wait();
+			} finally {
+				child.close();
+			}
+			if (throwOnFailure && code != 0) {
+				throw Error(f"Command failed ({code}): {program}");
+			}
+			return ShellResult(code);
+		}
+		try {
+			ProcessOutput output = Process.run(
+				program,
+				args,
+				env = env,
+				cwd = cwd,
+				stdinData = stdinData,
+				timeoutMs = timeoutMs,
+				shareStdin = foreground && stdinData == null,
+			);
+			i32 code = output.signal != 0 ? 128 + output.signal : output.exitCode;
+			if (stream) {
+				if (!output.stdout.isEmpty) {
+					Console.print(output.stdout.endsWith("\n") ? output.stdout.slice(0, output.stdout.length - 1) : output.stdout);
+				}
+				if (!output.stderr.isEmpty) {
+					Console.printError(output.stderr.endsWith("\n") ? output.stderr.slice(0, output.stderr.length - 1) : output.stderr);
+				}
+			}
+			if (throwOnFailure && code != 0) {
+				string detail = output.stderr.trim();
+				throw Error(detail.isEmpty ? f"Command failed ({code}): {program}" : f"Command failed ({code}): {detail}");
+			}
+			return ShellResult(code, output.stdout, output.stderr);
+		} catch (PlatformError error) {
+			if (throwOnFailure) {
+				throw error;
+			}
+			return ShellResult(127, "", error.message());
+		}
+	}
+
+	/// Runs a POSIX shell snippet via `/bin/sh -c` (or `sh -c` on PATH).
+	public static ShellResult run(
+		string command,
+		string? stdin = null,
+		Map<string, string>? env = null,
+		string? cwd = null,
+		i32? timeoutMs = null,
+		bool stream = false,
+		bool foreground = false,
+		bool throwOnFailure = false,
+	) {
+		return Shell.runProgram(
+			"sh",
+			["-c", command],
+			stdinData = stdin == null ? null : stdin.toBytes(),
+			env = env,
+			cwd = cwd,
+			timeoutMs = timeoutMs,
+			stream = stream,
+			foreground = foreground,
+			throwOnFailure = throwOnFailure,
+		);
+	}
+
+	/// Renders an argv vector into a POSIX-quoted shell command string.
+	public static string renderCommand(string program, Vector<string> args) {
+		Vector<string> parts = [ShellWords.quote(program)];
+		for arg in args {
+			parts.push(ShellWords.quote(arg));
+		}
+		return string.join(parts, " ");
+	}
+}
+
+/// Fluent builder for an argv command that can run directly or render to a quoted shell string.
+public class ShellCommand {
+	public string program;
+	public Vector<string> arguments = [];
+
+	public ShellCommand(string program) {
+		self.program = program;
+	}
+
+	public ShellCommand arg(string value) {
+		self.arguments.push(value);
+		return self;
+	}
+
+	public ShellCommand args(Vector<string> values) {
+		for value in values {
+			self.arguments.push(value);
+		}
+		return self;
+	}
+
+	public string render() {
+		return Shell.renderCommand(self.program, self.arguments);
+	}
+
+	public ShellResult run(bool stream = false, bool foreground = false, i32? timeoutMs = null, bool throwOnFailure = false) {
+		return Shell.runProgram(
+			self.program,
+			self.arguments,
+			timeoutMs = timeoutMs,
+			stream = stream,
+			foreground = foreground,
+			throwOnFailure = throwOnFailure,
+		);
+	}
+}

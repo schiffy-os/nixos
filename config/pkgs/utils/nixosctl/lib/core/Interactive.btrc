@@ -1,91 +1,128 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import Library.System.Process;
-import Library.System.Terminal;
-import ./NixosLog.btrc;
+//! Interactive terminal prompts for confirmations, passwords, host selection, and reboots.
 
-class Interactive {
-    public UnixShell shell;
+import Library.Core.Bytes.ByteWriter;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Core.Text.{SecretText, UTF8};
+import Library.System.{Path, ShellWords, StdioStream, Terminal};
+import NixosCtlLib.core.NixosLog;
+import NixosSupport.Shell;
 
-    public Interactive() {
-        self.shell = UnixShell();
-    }
+/// Interactive CLI prompts backed by standard I/O and `Terminal`.
+public class Interactive {
+	public Interactive() {}
 
-    public string ask(string prompt) {
-        return Terminal.prompt(f"{prompt} ");
-    }
+	public static i64 maxPromptAttempts() {
+		return 3;
+	}
 
-    class int maxPromptAttempts() { return 3; }
+	public static string readLine() {
+		StdioStream stream = Stdio.stream();
+		try {
+			ByteWriter bytes = ByteWriter(64);
+			MemoryRange<u8> one = MemoryRange.allocate<u8>(1);
+			while (stream.read(one) > 0) {
+				if (one[0] == '\n') {
+					break;
+				}
+				if (one[0] != '\r') {
+					bytes.writeU8(one[0]);
+				}
+			}
+			return UTF8.decodeLossy(bytes.toMemoryRange());
+		} finally {
+			stream.close();
+		}
+	}
 
-    class string confirmationFor(string response) {
-        var normalized = response.toLower().trim();
-        if (normalized == "y" || normalized == "yes") { return "yes"; }
-        if (normalized == "n" || normalized == "no") { return "no"; }
-        return "";
-    }
+	public string ask(string prompt) {
+		Stdio.writeStderr(f"{prompt} ");
+		return Interactive.readLine();
+	}
 
-    public bool confirm(string prompt) {
-        for (int attempt = 0; attempt < Interactive.maxPromptAttempts(); attempt++) {
-            var answer = Interactive.confirmationFor(self.ask(f"{prompt} (y/n):"));
-            if (answer == "yes") { return true; }
-            if (answer == "no") { return false; }
-            Console.error("Invalid input. Enter 'y' or 'n'.");
-        }
-        NixosLog.error("No answer; taking that as no.");
-        return false;
-    }
+	public static string confirmationFor(string response) {
+		string normalized = response.toLowerASCII().trim();
+		if (normalized == "y" || normalized == "yes") {
+			return "yes";
+		}
+		if (normalized == "n" || normalized == "no") {
+			return "no";
+		}
+		return "";
+	}
 
-    public string askPassword(string prompt) {
-        return Terminal.promptPassword(f"{prompt}: ");
-    }
+	public bool confirm(string prompt) {
+		for (i64 attempt = 0; attempt < Interactive.maxPromptAttempts(); attempt += 1) {
+			string answer = Interactive.confirmationFor(self.ask(f"{prompt} (y/n):"));
+			if (answer == "yes") {
+				return true;
+			}
+			if (answer == "no") {
+				return false;
+			}
+			Console.printError("Invalid input. Enter 'y' or 'n'.");
+		}
+		NixosLog.error("No answer; taking that as no.");
+		return false;
+	}
 
-    public string askPasswordConfirmed(string prompt) {
-        while (true) {
-            var first = self.askPassword(prompt);
-            var second = self.askPassword("Confirm password");
-            if (first == second) { return first; }
-            NixosLog.error("Passwords do not match.");
-        }
-        return "";
-    }
+	public string askPassword(string prompt) {
+		SecretText? secret = Stdio.readPassword(f"{prompt}: ");
+		if (secret == null) {
+			return "";
+		}
+		return string.fromBytes(secret.bytes);
+	}
 
-    public string askHostPath(string hostsPath) {
-        var root = PathTools.dirname(PathTools.dirname(hostsPath));
-        var found = self.shell.run(f"nix --extra-experimental-features 'nix-command flakes' eval --json {ShellWords.quote(root + "#lib.hosts")}", stderr=COMMAND_OUTPUT_STREAM);
-        if (!found.ok()) {
-            NixosLog.fatal(f"Failed to read host registry under {root}");
-        }
-        var registry = JSONValue.parse(found.stdout());
-        if (!registry.isArray()) {
-            NixosLog.fatal(f"Invalid host registry under {root}");
-        }
-        Vector<string> candidates = [];
-        for entry in registry.elements() {
-            candidates.push(PathTools.join(hostsPath, entry.get("path").asString()));
-        }
-        if (candidates.length == 0) {
-            NixosLog.fatal(f"No host files found under {hostsPath}");
-        }
-        for (int attempt = 0; attempt < Interactive.maxPromptAttempts(); attempt++) {
-            for (int i = 0; i < candidates.length; i++) {
-                var path = candidates.get(i);
-                var hostName = PathTools.basename(PathTools.dirname(path));
-                var arch = PathTools.basename(PathTools.dirname(PathTools.dirname(path)));
-                Console.error(f"{i + 1}) {hostName} ({arch})");
-            }
-            var selected = Strings.toInt(self.ask(">").trim()) - 1;
-            if (selected >= 0 && selected < candidates.length) {
-                return candidates.get(selected);
-            }
-            NixosLog.error("Invalid choice.");
-        }
-        NixosLog.fatal("No host chosen");
-        return candidates.get(0);
-    }
+	public string askPasswordConfirmed(string prompt) {
+		while (true) {
+			string first = self.askPassword(prompt);
+			string second = self.askPassword("Confirm password");
+			if (first == second) {
+				return first;
+			}
+			NixosLog.error("Passwords do not match.");
+		}
+		return "";
+	}
 
-    public void askToReboot() {
-        if (self.confirm("Restart now?")) {
-            self.shell.run("shutdown -r now", stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
-        }
-    }
+	public string askHostPath(string hostsPath) {
+		string root = Path.parent(Path.parent(hostsPath));
+		ShellResult found = Shell.run(f"nix --extra-experimental-features 'nix-command flakes' eval --json {ShellWords.quote(root + "#lib.hosts")}");
+		if (!found.isOk) {
+			NixosLog.fatal(f"Failed to read host registry under {root}");
+		}
+		JSONNode registry = JSON.read(found.stdout);
+		if (registry.kind != JSONTapeKind.Array) {
+			NixosLog.fatal(f"Invalid host registry under {root}");
+		}
+		Vector<string> candidates = [];
+		for entry in registry.items {
+			candidates.push(Path.join(hostsPath, entry["path"].text));
+		}
+		if (candidates.isEmpty) {
+			NixosLog.fatal(f"No host files found under {hostsPath}");
+		}
+		for (i64 attempt = 0; attempt < Interactive.maxPromptAttempts(); attempt += 1) {
+			for (i64 i = 0; i < candidates.length; i += 1) {
+				string candidate = candidates[i];
+				string hostName = Path.fileName(Path.parent(candidate));
+				string arch = Path.fileName(Path.parent(Path.parent(candidate)));
+				Console.printError(f"{i + 1}) {hostName} ({arch})");
+			}
+			i64? parsed = self.ask(">").trim().parseI64();
+			i64 selected = parsed == null ? -1 : parsed - 1;
+			if (selected >= 0 && selected < candidates.length) {
+				return candidates[selected];
+			}
+			NixosLog.error("Invalid choice.");
+		}
+		NixosLog.fatal("No host chosen");
+		return candidates[0];
+	}
+
+	public void askToReboot() {
+		if (self.confirm("Restart now?")) {
+			Shell.run("shutdown -r now", stream = true, throwOnFailure = true);
+		}
+	}
 }
