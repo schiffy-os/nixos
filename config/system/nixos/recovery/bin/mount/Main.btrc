@@ -1,0 +1,29 @@
+//! CLI entry point for `nixos-mount`.
+
+import Library.Core.Data.JSON;
+import Library.System.File;
+import Recovery.Mount;
+
+const string USAGE = "Usage: nixos-mount [target]";
+
+i32 main(Vector<string> arguments) {
+	try {
+		Vector<string> args = arguments.sliceFrom(1);
+		if (args.length == 2 && args[1] == "--help") {
+			Console.print(USAGE);
+			Console.print("");
+			Console.print("Unlocks and mounts the installed NixOS system at target, defaulting to /mnt.");
+			return 0;
+		}
+		if (args.length < 1 || args.length > 2) {
+			throw Error(USAGE);
+		}
+		JSONValue plan = JSON.parse(File.readText(args[0]));
+		string target = args.length == 2 ? args[1] : "/mnt";
+		RecoveryMount(plan, target).run();
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

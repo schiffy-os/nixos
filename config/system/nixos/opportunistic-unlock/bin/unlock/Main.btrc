@@ -1,0 +1,27 @@
+//! CLI entry point for `nixos-opportunistic-unlock`.
+
+import Library.System.Process;
+import OpportunisticUnlock.{Secrets, Worker};
+import OpportunisticUnlock.RawNative;
+
+i32 main(Vector<string> args) {
+	if (args.length != 2 || Process.uid() != 0 || Process.effectiveUid() != 0) {
+		return 1;
+	}
+	if (!ProcessLimits.protectSecrets()) {
+		return 0;
+	}
+	BootPassphrase? passphrase = BootPassphrase.consume();
+	if (passphrase == null) {
+		return 0;
+	}
+	unlockQuietCryptsetup();
+	try {
+		UnlockSession(passphrase).run(args[1]);
+	} catch (IError ignored) {
+		// Optional disks must never prevent the normal boot.
+	} finally {
+		passphrase.close();
+	}
+	return 0;
+}

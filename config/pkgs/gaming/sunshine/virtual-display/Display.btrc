@@ -1,109 +1,224 @@
-import Library.System.FileSystem;
-import Library.System.Process;
+//! Manages a KWin virtual monitor via `krfb-virtualmonitor` and `kscreen-doctor` for Sunshine streams.
 
-class SunshineDisplay {
-    class JSONValue snapshot(JSONValue inventory, string primary, string virtualOutput) {
-        if (!inventory.get("outputs").isArray()) { throw "Invalid KScreen output inventory"; }
-        var saved = JSONValue.makeObject();
-        saved.set("primary", JSONValue.makeString(primary));
-        var outputs = JSONValue.makeArray();
-        for output in inventory.get("outputs").elements() {
-            var enabled = output.get("enabled");
-            if ((!enabled.isNull() && !enabled.asBool()) || output.get("name").asString() == virtualOutput) { continue; }
-            var state = JSONValue.makeObject();
-            for field in ["name", "pos", "scale", "hdr", "wcg", "priority"] { state.set(field, output.get(field)); }
-            state.set("mode", JSONValue.makeNull());
-            // KScreen renumbers mode IDs across hotplug; save the mode name.
-            for mode in output.get("modes").elements() {
-                if (mode.get("id").stringify() == output.get("currentModeId").stringify()) { state.set("mode", mode.get("name")); break; }
-            }
-            outputs.push(state);
-        }
-        saved.set("outputs", outputs);
-        return saved;
-    }
+import Library.Core.Bytes.Hex;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Core.Time.Clock;
+import Library.Crypto.SystemRandom;
+import Library.System.{Env, File, Process};
 
-    class string scalar(JSONValue value) { return value.isString() ? value.asString() : value.stringify(); }
+/// Snapshots, switches, and restores KDE Plasma display configuration around Sunshine sessions.
+public class SunshineDisplay {
+	public static JSONValue snapshot(JSONValue inventory, string primary, string virtualOutput) {
+		JSONNode node = JSON.view(inventory);
+		if (node["outputs"].kind != JSONTapeKind.Array) {
+			throw Error("Invalid KScreen output inventory");
+		}
+		Vector<JSONValue> outputs = [];
+		for output in node["outputs"].items {
+			JSONNode enabled = output["enabled"];
+			if ((enabled.exists && !enabled.isNull && !enabled.boolean) || output["name"].textOr("") == virtualOutput) {
+				continue;
+			}
+			Map<string, JSONValue> state = {};
+			for field in ["name", "pos", "scale", "hdr", "wcg", "priority"] {
+				state[field] = output[field].exists ? output[field].value : JSONValue.Null;
+			}
+			JSONValue modeValue = JSONValue.Null;
+			string currentModeId = output["currentModeId"].exists ? JSON.stringify(output["currentModeId"].value) : "null";
+			// KScreen renumbers mode IDs across hotplug; save the mode name.
+			if (output["modes"].kind == JSONTapeKind.Array) {
+				for mode in output["modes"].items {
+					string modeId = mode["id"].exists ? JSON.stringify(mode["id"].value) : "null";
+					if (modeId == currentModeId && mode["name"].exists) {
+						modeValue = mode["name"].value;
+						break;
+					}
+				}
+			}
+			state["mode"] = modeValue;
+			outputs.push(JSONValue.Object(state));
+		}
+		return JSONValue.Object({
+			"primary": JSONValue.Text(primary),
+			"outputs": JSONValue.Array(outputs),
+		});
+	}
 
-    class Vector<string> restore(JSONValue snapshot) {
-        Vector<string> arguments = [];
-        for output in snapshot.get("outputs").elements() {
-            var prefix = f"output.{output.get("name").asString()}";
-            arguments.push(prefix + ".enable");
-            for field in ["mode", "scale", "priority"] {
-                if (!output.get(field).isNull()) { arguments.push(f"{prefix}.{field}.{SunshineDisplay.scalar(output.get(field))}"); }
-            }
-            var position = output.get("pos");
-            if (!position.get("x").isNull() && !position.get("y").isNull()) { arguments.push(f"{prefix}.position.{SunshineDisplay.scalar(position.get("x"))},{SunshineDisplay.scalar(position.get("y"))}"); }
-            for field in ["hdr", "wcg"] {
-                if (output.get(field).isBool()) { arguments.push(f"{prefix}.{field}.{output.get(field).asBool() ? "enable" : "disable"}"); }
-            }
-        }
-        return arguments;
-    }
+	public static string scalar(JSONNode value) {
+		if (value.kind == JSONTapeKind.Text) {
+			return value.text;
+		}
+		return value.exists ? JSON.stringify(value.value) : "";
+	}
 
-    class int dimension(string value, int maximum) {
-        if (value.isEmpty() || value.length > f"{maximum}".length) { throw "Invalid streaming display dimensions"; }
-        for (int index = 0; index < value.length; index++) { if (value[index] < '0' || value[index] > '9') { throw "Invalid streaming display dimensions"; } }
-        int number = Strings.toInt(value);
-        if (number < 1 || number > maximum) { throw "Invalid streaming display dimensions"; }
-        return number;
-    }
+	public static Vector<string> restore(JSONValue snapshot) {
+		Vector<string> arguments = [];
+		JSONNode outputs = JSON.view(snapshot)["outputs"];
+		if (outputs.kind != JSONTapeKind.Array) {
+			return arguments;
+		}
+		for output in outputs.items {
+			string prefix = f"output.{output["name"].textOr("")}";
+			arguments.push(prefix + ".enable");
+			for field in ["mode", "scale", "priority"] {
+				if (output[field].exists && !output[field].isNull) {
+					arguments.push(f"{prefix}.{field}.{SunshineDisplay.scalar(output[field])}");
+				}
+			}
+			JSONNode position = output["pos"];
+			if (position.kind == JSONTapeKind.Object && position["x"].exists && !position["x"].isNull && position["y"].exists && !position["y"].isNull) {
+				arguments.push(f"{prefix}.position.{SunshineDisplay.scalar(position["x"])},{SunshineDisplay.scalar(position["y"])}");
+			}
+			for field in ["hdr", "wcg"] {
+				if (output[field].kind == JSONTapeKind.Bool) {
+					arguments.push(f"{prefix}.{field}.{output[field].boolean ? "enable" : "disable"}");
+				}
+			}
+		}
+		return arguments;
+	}
 
-    class Vector<string> configure(JSONValue config, int width, int height, int fps, bool hdr) {
-        var output = f"output.Virtual-{config.get("name").asString()}";
-        Vector<string> arguments = [output + ".enable", f"{output}.scale.{config.get("scale").asString()}", f"{output}.position.{config.get("position").asString()}", f"{output}.mode.{width}x{height}@{fps}", output + ".priority.1", output + (hdr ? ".hdr.enable" : ".hdr.disable"), output + (hdr ? ".wcg.enable" : ".wcg.disable")];
-        var primary = f"output.{config.get("primary").asString()}";
-        arguments.push(primary + (config.get("disablePrimaryOnStream").asBool() ? ".disable" : ".priority.2"));
-        return arguments;
-    }
+	public static i64 dimension(string value, i64 maximum) {
+		if (value.isEmpty || value.length > f"{maximum}".length) {
+			throw Error("Invalid streaming display dimensions");
+		}
+		for (i64 index = 0; index < value.length; index += 1) {
+			u8 ch = value.byteAt(index);
+			if (ch < '0' || ch > '9') {
+				throw Error("Invalid streaming display dimensions");
+			}
+		}
+		i64? number = value.parseI64();
+		if (number == null || number < 1 || number > maximum) {
+			throw Error("Invalid streaming display dimensions");
+		}
+		return number;
+	}
 
-    class ExecResult doctor(Vector<string> arguments, bool required = true) {
-        var result = ChildProcess.run("kscreen-doctor", arguments, environment=["QT_QPA_PLATFORM=wayland"], timeoutMilliseconds=15000);
-        if (required && !result.ok()) { throw "KScreen display configuration failed"; }
-        return result;
-    }
+	public static Vector<string> configure(JSONValue config, i64 width, i64 height, i64 fps, bool hdr) {
+		JSONNode node = JSON.view(config);
+		string output = f"output.Virtual-{node["name"].textOr("")}";
+		Vector<string> arguments = [
+			output + ".enable",
+			f"{output}.scale.{SunshineDisplay.scalar(node["scale"])}",
+			f"{output}.position.{node["position"].textOr("")}",
+			f"{output}.mode.{width}x{height}@{fps}",
+			output + ".priority.1",
+			output + (hdr ? ".hdr.enable" : ".hdr.disable"),
+			output + (hdr ? ".wcg.enable" : ".wcg.disable"),
+		];
+		string primary = f"output.{node["primary"].textOr("")}";
+		arguments.push(primary + (node["disablePrimaryOnStream"].booleanOr(false) ? ".disable" : ".priority.2"));
+		return arguments;
+	}
 
-    class bool connected(string name) {
-        var document = JSONValue.parse(SunshineDisplay.doctor(["--json"]).stdout());
-        for output in document.get("outputs").elements() { if (output.get("name").asString() == name && output.get("connected").asBool()) { return true; } }
-        return false;
-    }
+	static ProcessOutput doctor(Vector<string> arguments, bool required = true) {
+		ProcessOutput result = Process.run("kscreen-doctor", arguments, env = {"QT_QPA_PLATFORM": "wayland"}, timeoutMs = 15000);
+		if (required && !result.isSuccess) {
+			throw Error("KScreen display configuration failed");
+		}
+		return result;
+	}
 
-    class void killMonitor(string pidFile) {
-        if (!FileSystem.isFile(pidFile)) { return; }
-        var text = Path.readAll(pidFile).trim();
-        var pid = SunshineDisplay.dimension(text, 4194304);
-        if (pid > 1) { Process.run("kill", ["-TERM", f"{pid}"], stderr=COMMAND_OUTPUT_SUPPRESS); }
-        FileSystem.removeIfExists(pidFile);
-    }
+	static bool connected(string name) {
+		JSONNode document = JSON.read(SunshineDisplay.doctor(["--json"]).stdout);
+		if (document["outputs"].kind != JSONTapeKind.Array) {
+			return false;
+		}
+		for output in document["outputs"].items {
+			if (output["name"].textOr("") == name && output["connected"].booleanOr(false)) {
+				return true;
+			}
+		}
+		return false;
+	}
 
-    class void start(JSONValue config, string directory) {
-        var output = f"Virtual-{config.get("name").asString()}";
-        var width = SunshineDisplay.dimension(Environment.get("SUNSHINE_CLIENT_WIDTH", SunshineDisplay.scalar(config.get("defaultWidth"))), 32768);
-        var height = SunshineDisplay.dimension(Environment.get("SUNSHINE_CLIENT_HEIGHT", SunshineDisplay.scalar(config.get("defaultHeight"))), 32768);
-        var frameRate = Environment.get("SUNSHINE_CLIENT_FPS", SunshineDisplay.scalar(config.get("defaultFps")));
-        var fps = SunshineDisplay.dimension(Strings.split(frameRate, ".").get(0), 1000);
-        var hdr = ["true", "1", "yes", "on"].contains(Environment.get("SUNSHINE_CLIENT_HDR", "false").toLower());
-        var inventory = JSONValue.parse(SunshineDisplay.doctor(["--json"]).stdout());
-        FileSystem.writeAtomic(directory + "/state.json", SunshineDisplay.snapshot(inventory, config.get("primary").asString(), output).stringify(), 0o600);
-        SunshineDisplay.killMonitor(directory + "/krfb-virtualmonitor.pid");
-        var password = ChildProcess.run("od", ["-An", "-tx1", "-N16", "/dev/urandom"]);
-        if (!password.ok()) { throw "Cannot create virtual monitor password"; }
-        var process = BackgroundProcess.start("krfb-virtualmonitor", ["--resolution", f"{width}x{height}", "--name", config.get("name").asString(), "--password", password.stdout().replace(" ", "").replace("\n", ""), "--scale", config.get("scale").asString(), "--port", SunshineDisplay.scalar(config.get("port"))], ["QT_QPA_PLATFORM=wayland"]);
-        FileSystem.writeAtomic(directory + "/krfb-virtualmonitor.pid", f"{process.pid()}\n", 0o600);
-        bool appeared = false;
-        for (int second = 0; second < config.get("settleSeconds").asInt(); second++) { Timer.sleepMillis(1000); if (SunshineDisplay.connected(output)) { appeared = true; break; } }
-        if (!appeared) { process.stop(); FileSystem.removeIfExists(directory + "/krfb-virtualmonitor.pid"); throw f"Virtual display {output} did not appear"; }
-        SunshineDisplay.doctor([f"output.{output}.addCustomMode.{width}.{height}.{fps * 1000}.full"], false);
-        SunshineDisplay.doctor(SunshineDisplay.configure(config, width, height, fps, hdr));
-    }
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
 
-    class void stop(JSONValue config, string directory) {
-        var state = directory + "/state.json";
-        if (FileSystem.isFile(state)) { var arguments = SunshineDisplay.restore(Path.readJSON(state)); if (!arguments.isEmpty()) { SunshineDisplay.doctor(arguments, false); } }
-        else { SunshineDisplay.doctor([f"output.{config.get("primary").asString()}.enable", f"output.{config.get("primary").asString()}.priority.1"], false); }
-        SunshineDisplay.killMonitor(directory + "/krfb-virtualmonitor.pid");
-        FileSystem.removeIfExists(state);
-    }
+	static void removeIfExists(string path) {
+		try {
+			File.remove(path);
+		} catch (PlatformError ignored) {}
+	}
+
+	static void killMonitor(string pidFile) {
+		if (!SunshineDisplay.isFile(pidFile)) {
+			return;
+		}
+		string text = File.readText(pidFile).trim();
+		i64 pid = SunshineDisplay.dimension(text, 4194304);
+		if (pid > 1) {
+			Process.runStatus("kill", ["-TERM", f"{pid}"]);
+		}
+		SunshineDisplay.removeIfExists(pidFile);
+	}
+
+	public static void start(JSONValue config, string directory) {
+		JSONNode node = JSON.view(config);
+		string name = node["name"].textOr("");
+		string output = f"Virtual-{name}";
+		i64 width = SunshineDisplay.dimension(Env.getOr("SUNSHINE_CLIENT_WIDTH", SunshineDisplay.scalar(node["defaultWidth"])), 32768);
+		i64 height = SunshineDisplay.dimension(Env.getOr("SUNSHINE_CLIENT_HEIGHT", SunshineDisplay.scalar(node["defaultHeight"])), 32768);
+		string frameRate = Env.getOr("SUNSHINE_CLIENT_FPS", SunshineDisplay.scalar(node["defaultFps"]));
+		i64 fps = SunshineDisplay.dimension(frameRate.split(".")[0], 1000);
+		bool hdr = Env.getBool("SUNSHINE_CLIENT_HDR", false);
+		JSONValue inventory = JSON.parse(SunshineDisplay.doctor(["--json"]).stdout);
+		File.atomicWriteText(directory + "/state.json", JSON.stringify(SunshineDisplay.snapshot(inventory, node["primary"].textOr(""), output)), 0o600);
+		SunshineDisplay.killMonitor(directory + "/krfb-virtualmonitor.pid");
+		string password = Hex.encode(SystemRandom.bytes(16));
+		ChildProcess process = Process.spawn(
+			"krfb-virtualmonitor",
+			[
+				"--resolution", f"{width}x{height}",
+				"--name", name,
+				"--password", password,
+				"--scale", SunshineDisplay.scalar(node["scale"]),
+				"--port", SunshineDisplay.scalar(node["port"]),
+			],
+			env = {"QT_QPA_PLATFORM": "wayland"},
+			keepsRunning = true,
+		);
+		try {
+			File.atomicWriteText(directory + "/krfb-virtualmonitor.pid", f"{process.pid}\n", 0o600);
+			bool appeared = false;
+			i64 settleSeconds = node["settleSeconds"].integerOr(5);
+			for (i64 second = 0; second < settleSeconds; second += 1) {
+				Clock.sleepMillis(1000);
+				if (SunshineDisplay.connected(output)) {
+					appeared = true;
+					break;
+				}
+			}
+			if (!appeared) {
+				process.stop();
+				SunshineDisplay.removeIfExists(directory + "/krfb-virtualmonitor.pid");
+				throw Error(f"Virtual display {output} did not appear");
+			}
+		} finally {
+			process.close();
+		}
+		SunshineDisplay.doctor([f"output.{output}.addCustomMode.{width}.{height}.{fps * 1000}.full"], false);
+		SunshineDisplay.doctor(SunshineDisplay.configure(config, width, height, fps, hdr));
+	}
+
+	public static void stop(JSONValue config, string directory) {
+		string state = directory + "/state.json";
+		if (SunshineDisplay.isFile(state)) {
+			Vector<string> arguments = SunshineDisplay.restore(JSON.parse(File.readText(state)));
+			if (!arguments.isEmpty) {
+				SunshineDisplay.doctor(arguments, false);
+			}
+		} else {
+			string primary = JSON.view(config)["primary"].textOr("");
+			SunshineDisplay.doctor([f"output.{primary}.enable", f"output.{primary}.priority.1"], false);
+		}
+		SunshineDisplay.killMonitor(directory + "/krfb-virtualmonitor.pid");
+		SunshineDisplay.removeIfExists(state);
+	}
 }

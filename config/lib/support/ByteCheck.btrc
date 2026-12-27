@@ -1,0 +1,16 @@
+//! Byte-level validation helpers for UTF-8 text and binary comparisons.
+
+import Library.Core.Text.UTF8;
+
+/// Validation helpers for raw byte buffers.
+public class ByteCheck {
+	/// Returns `true` when `bytes` is valid UTF-8 and contains no NUL byte.
+	public static bool isNulFreeUtf8(const MemoryRange<u8> bytes) {
+		for (i64 i = 0; i < bytes.length; i += 1) {
+			if (bytes[i] == 0) {
+				return false;
+			}
+		}
+		return UTF8.isValid(bytes);
+	}
+}

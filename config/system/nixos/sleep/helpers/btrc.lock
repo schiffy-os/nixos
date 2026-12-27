@@ -1,1 +1,0 @@
-{"manifest-hash":"d8de96220001950a8f7c02ba8e3c9f2edc9ad3bb8948ac600f2654c8947884cf","packages":[{"dependencies":{},"manifest-hash":"f21ce70a7a1309deec5445071fe5998874cc822f3119044b810bb7ed9d715185","name":"nixos_sleep_native","source":{"path":"."}}],"root":"nixos_sleep_native","schema":3}

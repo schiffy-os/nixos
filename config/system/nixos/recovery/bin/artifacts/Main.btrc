@@ -1,0 +1,36 @@
+//! CLI entry point for `nixos-recovery-artifacts`.
+
+import Library.Core.Data.JSON;
+import Library.System.{Directory, File, Signal, SignalListener};
+import NixosSupport.{FileLock, ProcessControl};
+import Recovery.Artifacts;
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length != 3 || (arguments[2] != "--strict" && arguments[2] != "--optional")) {
+			throw Error("Usage: nixos-recovery-artifacts PLAN --strict|--optional");
+		}
+		JSONValue plan = JSON.parse(File.readText(arguments[1]));
+		bool strict = arguments[2] == "--strict";
+		ProcessControl.setUmask(0o077);
+		SignalListener signals = SignalListener([Signal.SIGINT, Signal.SIGTERM, Signal.SIGHUP]);
+		try {
+			RecoveryArtifacts artifacts = RecoveryArtifacts(plan, signals);
+			Directory.createAll("/run/lock");
+			FileLock lock = FileLock.acquire("/run/lock/nixos-recovery.lock", blocking = true);
+			try {
+				if (artifacts.ready(strict)) {
+					artifacts.install();
+				}
+			} finally {
+				lock.close();
+			}
+		} finally {
+			signals.close();
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(f"nixos-recovery-artifacts: {error.message()}");
+		return 1;
+	}
+}

@@ -1,29 +1,45 @@
+//! Applies and removes `nixos-trusted` iptables/ip6tables rules atomically.
+
 import Library.System.Process;
-import ./TrustedConnections.btrc;
+import TrustedConnections.TrustedConnections;
 
-class TrustedFirewall {
-    public UnixShell shell = UnixShell();
+/// Manages the `nixos-trusted` filter chain in `iptables` and `ip6tables`.
+public class TrustedFirewall {
+	public TrustedFirewall() {}
 
-    public void replace(TrustedRules rules) {
-        for command in ["iptables", "ip6tables"] {
-            if (!self.shell.run(f"{command} --wait -S nixos-fw", logFailure=false).ok()) { continue; }
-            var installed = self.shell.run(f"{command} --wait -C nixos-fw -j nixos-trusted", logFailure=false).ok();
-            var entries = command == "iptables" ? rules.ipv4 : rules.ipv6;
-            self.shell.run(f"{command}-restore --wait --noflush", stdin=TrustedRules.restore(entries), throwOnFailure=true);
-            if (!installed) { self.shell.run(f"{command} --wait -I nixos-fw 1 -j nixos-trusted", throwOnFailure=true); }
-        }
-    }
+	static void require(string program, Vector<string> args, string? stdinText = null) {
+		ProcessOutput result = Process.run(program, args, stdinData = stdinText == null ? null : stdinText.toBytes());
+		if (!result.isSuccess) {
+			throw Error(f"{program} failed: {result.stderr.trim()}");
+		}
+	}
 
-    public void remove() {
-        for command in ["iptables", "ip6tables"] {
-            if (!self.shell.run(f"{command} --wait -S nixos-fw", logFailure=false).ok()) { continue; }
-            if (self.shell.run(f"{command} --wait -C nixos-fw -j nixos-trusted", logFailure=false).ok()) {
-                self.shell.run(f"{command} --wait -D nixos-fw -j nixos-trusted", throwOnFailure=true);
-            }
-            if (self.shell.run(f"{command} --wait -S nixos-trusted", logFailure=false).ok()) {
-                self.shell.run(f"{command} --wait -F nixos-trusted", throwOnFailure=true);
-                self.shell.run(f"{command} --wait -X nixos-trusted", throwOnFailure=true);
-            }
-        }
-    }
+	public void replace(TrustedRules rules) {
+		for command in ["iptables", "ip6tables"] {
+			if (Process.runStatus(command, ["--wait", "-S", "nixos-fw"]) != 0) {
+				continue;
+			}
+			bool installed = Process.runStatus(command, ["--wait", "-C", "nixos-fw", "-j", "nixos-trusted"]) == 0;
+			Vector<string> entries = command == "iptables" ? rules.ipv4 : rules.ipv6;
+			TrustedFirewall.require(f"{command}-restore", ["--wait", "--noflush"], TrustedRules.restore(entries));
+			if (!installed) {
+				TrustedFirewall.require(command, ["--wait", "-I", "nixos-fw", "1", "-j", "nixos-trusted"]);
+			}
+		}
+	}
+
+	public void remove() {
+		for command in ["iptables", "ip6tables"] {
+			if (Process.runStatus(command, ["--wait", "-S", "nixos-fw"]) != 0) {
+				continue;
+			}
+			if (Process.runStatus(command, ["--wait", "-C", "nixos-fw", "-j", "nixos-trusted"]) == 0) {
+				TrustedFirewall.require(command, ["--wait", "-D", "nixos-fw", "-j", "nixos-trusted"]);
+			}
+			if (Process.runStatus(command, ["--wait", "-S", "nixos-trusted"]) == 0) {
+				TrustedFirewall.require(command, ["--wait", "-F", "nixos-trusted"]);
+				TrustedFirewall.require(command, ["--wait", "-X", "nixos-trusted"]);
+			}
+		}
+	}
 }

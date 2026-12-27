@@ -1,87 +1,128 @@
-import ./GameSettings.btrc;
-import ./ContentDirectory.btrc;
+//! Writes declarative steering-wheel button and modifier-chord bindings into AC controls INI files.
 
-class ControlBindings {
-    class string update(string original, JSONValue bindings) {
-        if (!bindings.isArray()) { throw "Control bindings must be a list"; }
-        var updated = original;
-        Vector<string> actions = [];
-        Vector<string> chords = [];
-        for binding in bindings.elements() {
-            if (!binding.isObject() || !binding.get("action").isString() || (!binding.get("button").isNull() && !binding.get("button").isInt())
-                || !binding.get("joystick").isInt() || (!binding.get("modifier").isNull() && !binding.get("modifier").isInt())) {
-                throw "Invalid control binding fields";
-            }
-            var action = binding.get("action").asString();
-            if (action.isEmpty()) { throw "A control binding needs an action"; }
-            for (int i = 0; i < action.length; i++) {
-                if (!"ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789".contains(action.substring(i, 1))) { throw f"Invalid control action: {action}"; }
-            }
-            var button = binding.get("button").isNull() ? -1 : binding.get("button").asInt();
-            var joystick = binding.get("joystick").asInt();
-            var modifier = binding.get("modifier").isNull() ? -1 : binding.get("modifier").asInt();
-            var chord = f"{joystick}:{button}:{modifier}";
-            if ((!binding.get("button").isNull() && button < 0) || joystick < 0 || modifier < -1
-                || (modifier >= 0 && (button < 0 || button == modifier
-                    || !(action.startsWith("__") || action == "ABS" || action == "TRACTION_CONTROL")))
-                || actions.contains(action) || (button >= 0 && chords.contains(chord))) { throw f"Invalid or duplicate control binding: {action}"; }
-            actions.push(action);
-            if (button >= 0) { chords.push(chord); }
-            updated = GameSettings.set(updated, action, "JOY", button < 0 ? "-1" : f"{joystick}");
-            updated = GameSettings.set(updated, action, "BUTTON", f"{button}");
-            updated = GameSettings.set(updated, action, "JOY_MODIFICATOR", modifier < 0 ? "-1" : f"{joystick}");
-            updated = GameSettings.set(updated, action, "BUTTON_MODIFICATOR", f"{modifier}");
-            updated = GameSettings.set(updated, action, "__CM_POV", "-1");
-        }
-        for binding in bindings.elements() {
-            if (!binding.get("modifier").isNull() && binding.get("modifier").asInt() >= 0) {
-                var joystick = binding.get("joystick").asInt();
-                var modifier = binding.get("modifier").asInt();
-                if (chords.contains(f"{joystick}:{modifier}:-1")) { throw "A modifier button must not have its own unmodified action"; }
-            }
-        }
-        return updated;
-    }
+import GamingLib.ModTree;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{File, Path};
+import NixosAssetto.{ContentDirectory, GameSettings};
 
-    class void configure(string prefix, JSONValue bindings, JSONValue presets, string brakeGamma = "") {
-        if (bindings.isArray() && bindings.length == 0 && brakeGamma.isEmpty()) { return; }
-        if (!brakeGamma.isEmpty()) {
-            var gamma = brakeGamma.toFloat();
-            if (!(gamma >= 1 && gamma <= 5) || brakeGamma.contains("\n") || brakeGamma.contains("\r")) { throw "Brake gamma must be between 1 and 5"; }
-        }
-        Vector<string> paths = [f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/controls.ini"];
-        for name in presets.keys() {
-            if (PathTools.dirname(name) == "Controls" && name.endsWith(".ini")) {
-                paths.push(ContentDirectory.expand(presets.get(name).asString()));
-            }
-        }
-        // Prepare every update before writing, including the external presets.
-        Vector<string> updates = [];
-        for path in paths {
-            if (!FileSystem.isFile(path)) { throw f"Save a controls profile in CM first: {path}"; }
-            var updated = ControlBindings.update(Path.readAll(path), bindings);
-            if (!brakeGamma.isEmpty()) { updated = GameSettings.set(updated, "BRAKES", "GAMMA", brakeGamma); }
-            updates.push(updated);
-        }
-        // CSP filters base bindings when a modifier chord is held, including
-        // original AC controls. Without this, changing wipers could change TC.
-        if (bindings.length > 0) {
-            var directory = f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/extension";
-            var general = f"{directory}/general.ini";
-            paths.push(general);
-            updates.push(GameSettings.set(FileSystem.isFile(general) ? Path.readAll(general) : "", "CONTROL", "BINARY_MODIFIERS_FILTERING2", "1"));
-            var gui = f"{directory}/gui.ini";
-            var updated = FileSystem.isFile(gui) ? Path.readAll(gui) : "";
-            for key in ["CONTROLLER_INTEGRATION", "CONTROLLER_INTEGRATION_PITS", "CONTROLLER_INTEGRATION_REPLAY"] {
-                updated = GameSettings.set(updated, "BASIC", key, "1");
-            }
-            paths.push(gui); updates.push(updated);
-        }
-        for (int i = 0; i < paths.length; i++) {
-            var path = paths[i];
-            if (FileSystem.isFile(path) && updates[i] == Path.readAll(path)) { continue; }
-            if (FileSystem.isFile(path) && !FileSystem.exists(f"{path}.before-nix-bindings")) { ModTree.copy(path, f"{path}.before-nix-bindings"); }
-            ModTree.write(path, updates[i]);
-        }
-    }
+/// Validates and applies Assetto Corsa control bindings and brake gamma.
+public class ControlBindings {
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
+
+	public static string update(string original, JSONValue bindings) {
+		JSONNode node = JSON.view(bindings);
+		if (node.kind != JSONTapeKind.Array) {
+			throw Error("Control bindings must be a list");
+		}
+		string updated = original;
+		Vector<string> actions = [];
+		Vector<string> chords = [];
+		for binding in node.items {
+			if (binding.kind != JSONTapeKind.Object || binding["action"].kind != JSONTapeKind.Text || (!binding["button"].isNull && binding["button"].kind != JSONTapeKind.Int) || binding["joystick"].kind != JSONTapeKind.Int || (!binding["modifier"].isNull && binding["modifier"].kind != JSONTapeKind.Int)) {
+				throw Error("Invalid control binding fields");
+			}
+			string action = binding["action"].text;
+			if (action.isEmpty) {
+				throw Error("A control binding needs an action");
+			}
+			for (i64 i = 0; i < action.length; i += 1) {
+				u8 ch = action.byteAt(i);
+				bool ok = (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
+				if (!ok) {
+					throw Error(f"Invalid control action: {action}");
+				}
+			}
+			i64 button = binding["button"].isNull ? -1 : binding["button"].integer;
+			i64 joystick = binding["joystick"].integer;
+			i64 modifier = binding["modifier"].isNull ? -1 : binding["modifier"].integer;
+			string chord = f"{joystick}:{button}:{modifier}";
+			if ((!binding["button"].isNull && button < 0) || joystick < 0 || modifier < -1 || (modifier >= 0 && (button < 0 || button == modifier || !(action.startsWith("__") || action == "ABS" || action == "TRACTION_CONTROL"))) || actions.contains(action) || (button >= 0 && chords.contains(chord))) {
+				throw Error(f"Invalid or duplicate control binding: {action}");
+			}
+			actions.push(action);
+			if (button >= 0) {
+				chords.push(chord);
+			}
+			updated = GameSettings.set(updated, action, "JOY", button < 0 ? "-1" : f"{joystick}");
+			updated = GameSettings.set(updated, action, "BUTTON", f"{button}");
+			updated = GameSettings.set(updated, action, "JOY_MODIFICATOR", modifier < 0 ? "-1" : f"{joystick}");
+			updated = GameSettings.set(updated, action, "BUTTON_MODIFICATOR", f"{modifier}");
+			updated = GameSettings.set(updated, action, "__CM_POV", "-1");
+		}
+		for binding in node.items {
+			if (!binding["modifier"].isNull && binding["modifier"].integer >= 0) {
+				i64 joystick = binding["joystick"].integer;
+				i64 modifier = binding["modifier"].integer;
+				if (chords.contains(f"{joystick}:{modifier}:-1")) {
+					throw Error("A modifier button must not have its own unmodified action");
+				}
+			}
+		}
+		return updated;
+	}
+
+	public static void configure(string prefix, JSONValue bindings, JSONValue presets, string brakeGamma = "") {
+		JSONNode bindingsNode = JSON.view(bindings);
+		if (bindingsNode.kind == JSONTapeKind.Array && bindingsNode.items.length == 0 && brakeGamma.isEmpty) {
+			return;
+		}
+		if (!brakeGamma.isEmpty) {
+			f64? gamma = brakeGamma.parseF64();
+			if (gamma == null || !(gamma >= 1.0 && gamma <= 5.0) || brakeGamma.contains("\n") || brakeGamma.contains("\r")) {
+				throw Error("Brake gamma must be between 1 and 5");
+			}
+		}
+		Vector<string> paths = [f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/controls.ini"];
+		JSONNode presetsNode = JSON.view(presets);
+		if (presetsNode.kind == JSONTapeKind.Object) {
+			for field in presetsNode.fields {
+				if (Path.parent(field.key) == "Controls" && field.key.endsWith(".ini")) {
+					paths.push(ContentDirectory.expand(field.value.text));
+				}
+			}
+		}
+		// Prepare every update before writing, including the external presets.
+		Vector<string> updates = [];
+		for path in paths {
+			if (!ControlBindings.isFile(path)) {
+				throw Error(f"Save a controls profile in CM first: {path}");
+			}
+			string updated = ControlBindings.update(File.readText(path), bindings);
+			if (!brakeGamma.isEmpty) {
+				updated = GameSettings.set(updated, "BRAKES", "GAMMA", brakeGamma);
+			}
+			updates.push(updated);
+		}
+		// CSP filters base bindings when a modifier chord is held, including
+		// original AC controls. Without this, changing wipers could change TC.
+		if (bindingsNode.kind == JSONTapeKind.Array && bindingsNode.items.length > 0) {
+			string directory = f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/extension";
+			string general = f"{directory}/general.ini";
+			paths.push(general);
+			updates.push(GameSettings.set(ControlBindings.isFile(general) ? File.readText(general) : "", "CONTROL", "BINARY_MODIFIERS_FILTERING2", "1"));
+			string gui = f"{directory}/gui.ini";
+			string updated = ControlBindings.isFile(gui) ? File.readText(gui) : "";
+			for key in ["CONTROLLER_INTEGRATION", "CONTROLLER_INTEGRATION_PITS", "CONTROLLER_INTEGRATION_REPLAY"] {
+				updated = GameSettings.set(updated, "BASIC", key, "1");
+			}
+			paths.push(gui);
+			updates.push(updated);
+		}
+		for (i64 i = 0; i < paths.length; i += 1) {
+			string path = paths[i];
+			if (ControlBindings.isFile(path) && updates[i] == File.readText(path)) {
+				continue;
+			}
+			if (ControlBindings.isFile(path) && !File.exists(f"{path}.before-nix-bindings")) {
+				ModTree.copy(path, f"{path}.before-nix-bindings");
+			}
+			ModTree.write(path, updates[i]);
+		}
+	}
 }

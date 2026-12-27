@@ -26,23 +26,19 @@
 typedef struct UnlockSecretStorage {
     char *memory;
     int capacity;
-} *UnlockSecretHandle;
-
-typedef struct UnlockKeyDescriptionStorage {
-    char text[256];
-} *UnlockKeyDescriptionHandle;
+} UnlockSecretStorage;
 
 typedef struct UnlockCryptStorage {
     struct crypt_device *device;
-} *UnlockCryptHandle;
+} UnlockCryptStorage;
 
-static inline void unlockSecretErase(UnlockSecretHandle secret) {
+static inline void unlockSecretErase(UnlockSecretStorage *secret) {
     if (secret && secret->memory && secret->capacity > 0) {
         explicit_bzero(secret->memory, (size_t)secret->capacity);
     }
 }
 
-static inline void unlockSecretRelease(UnlockSecretHandle secret) {
+static inline void unlockSecretRelease(UnlockSecretStorage *secret) {
     if (!secret) return;
     if (secret->memory) {
         unlockSecretErase(secret);
@@ -52,9 +48,9 @@ static inline void unlockSecretRelease(UnlockSecretHandle secret) {
     free(secret);
 }
 
-static inline UnlockSecretHandle unlockSecretCreate(int capacity) {
+static inline UnlockSecretStorage *unlockSecretCreate(int capacity) {
     if (capacity <= 0 || capacity > 4096) return NULL;
-    UnlockSecretHandle secret = calloc(1, sizeof(*secret));
+    UnlockSecretStorage *secret = calloc(1, sizeof(*secret));
     if (!secret) return NULL;
     secret->capacity = capacity;
     void *mapped = mmap(NULL, (size_t)capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -70,28 +66,28 @@ static inline UnlockSecretHandle unlockSecretCreate(int capacity) {
     return secret;
 }
 
-static inline void unlockSecretCloseMemory(UnlockSecretHandle secret) {
+static inline void unlockSecretCloseMemory(UnlockSecretStorage *secret) {
     if (!secret || !secret->memory) return;
     unlockSecretErase(secret);
     munmap(secret->memory, (size_t)secret->capacity);
     secret->memory = NULL;
 }
 
-static inline bool unlockSecretOpened(UnlockSecretHandle secret) {
+static inline bool unlockSecretOpened(UnlockSecretStorage *secret) {
     return secret && secret->memory != NULL;
 }
 
-static inline bool unlockSecretLockAfterFork(UnlockSecretHandle secret) {
+static inline bool unlockSecretLockAfterFork(UnlockSecretStorage *secret) {
     return secret && secret->memory && mlock(secret->memory, (size_t)secret->capacity) == 0;
 }
 
-static inline void unlockSecretFill(UnlockSecretHandle secret, int value) {
+static inline void unlockSecretFill(UnlockSecretStorage *secret, int value) {
     if (secret && secret->memory && secret->capacity > 0) {
         memset(secret->memory, value & 0xff, (size_t)secret->capacity);
     }
 }
 
-static inline bool unlockSecretAllEqual(UnlockSecretHandle secret, int value) {
+static inline bool unlockSecretAllEqual(UnlockSecretStorage *secret, int value) {
     if (!secret || !secret->memory || secret->capacity <= 0) return false;
     unsigned char expected = (unsigned char)(value & 0xff);
     const unsigned char *bytes = (const unsigned char *)secret->memory;
@@ -101,7 +97,7 @@ static inline bool unlockSecretAllEqual(UnlockSecretHandle secret, int value) {
     return true;
 }
 
-static inline int unlockSecretLoadText(UnlockSecretHandle secret, const char *text) {
+static inline int unlockSecretLoadText(UnlockSecretStorage *secret, const char *text) {
     if (!secret || !secret->memory || !text) return -1;
     size_t length = strlen(text);
     if (length == 0 || length > (size_t)secret->capacity) return -1;
@@ -109,31 +105,20 @@ static inline int unlockSecretLoadText(UnlockSecretHandle secret, const char *te
     return (int)length;
 }
 
-static inline void unlockKeyDescriptionRelease(UnlockKeyDescriptionHandle description) {
-    free(description);
-}
-
-static inline UnlockKeyDescriptionHandle unlockKeyDescriptionRead(long key) {
-    UnlockKeyDescriptionHandle description = calloc(1, sizeof(*description));
-    if (!description) return NULL;
-    long size = syscall(SYS_keyctl, KEYCTL_DESCRIBE, key, description->text, sizeof(description->text));
-    if (size <= 0 || (size_t)size > sizeof(description->text)) {
-        free(description);
-        return NULL;
-    }
-    description->text[sizeof(description->text) - 1] = '\0';
-    return description;
-}
-
-static inline const char *unlockKeyDescriptionText(UnlockKeyDescriptionHandle description) {
-    return description ? description->text : NULL;
+static inline int unlockKeyDescriptionRead(long key, unsigned char *out, int capacity) {
+    if (!out || capacity <= 1) return -1;
+    long size = syscall(SYS_keyctl, KEYCTL_DESCRIBE, key, (char *)out, (size_t)capacity);
+    if (size <= 0 || size > (long)capacity) return -1;
+    int len = (int)size;
+    while (len > 0 && out[len - 1] == 0) len--;
+    return len;
 }
 
 static inline long unlockKeyringSearchPassphrase(void) {
     return syscall(SYS_keyctl, KEYCTL_SEARCH, KEY_SPEC_USER_KEYRING, "user", UNLOCK_PASSPHRASE_KEY, 0);
 }
 
-static inline int unlockKeyringReadPassphrase(long key, UnlockSecretHandle secret) {
+static inline int unlockKeyringReadPassphrase(long key, UnlockSecretStorage *secret) {
     if (!secret || !secret->memory) return -1;
     long length = syscall(SYS_keyctl, KEYCTL_READ, key, secret->memory, (size_t)secret->capacity);
     if (length <= 0 || length > (long)secret->capacity) return -1;
@@ -172,7 +157,7 @@ static inline void unlockQuietCryptsetup(void) {
     crypt_set_log_callback(NULL, unlockQuietCryptsetupCallback, NULL);
 }
 
-static inline void unlockCryptRelease(UnlockCryptHandle handle) {
+static inline void unlockCryptRelease(UnlockCryptStorage *handle) {
     if (!handle) return;
     if (handle->device) {
         crypt_free(handle->device);
@@ -181,9 +166,9 @@ static inline void unlockCryptRelease(UnlockCryptHandle handle) {
     free(handle);
 }
 
-static inline UnlockCryptHandle unlockCryptOpen(const char *path) {
+static inline UnlockCryptStorage *unlockCryptOpen(const char *path) {
     if (!path) return NULL;
-    UnlockCryptHandle handle = calloc(1, sizeof(*handle));
+    UnlockCryptStorage *handle = calloc(1, sizeof(*handle));
     if (!handle) return NULL;
     if (crypt_init(&handle->device, path) < 0 || crypt_load(handle->device, CRYPT_LUKS, NULL) < 0) {
         unlockCryptRelease(handle);
@@ -192,7 +177,7 @@ static inline UnlockCryptHandle unlockCryptOpen(const char *path) {
     return handle;
 }
 
-static inline bool unlockCryptSoftwareOnly(UnlockCryptHandle handle) {
+static inline bool unlockCryptSoftwareOnly(UnlockCryptStorage *handle) {
     if (!handle || !handle->device) return false;
     const char *type = crypt_get_type(handle->device);
     if (!type) return false;
@@ -206,15 +191,15 @@ static inline bool unlockCryptSoftwareOnly(UnlockCryptHandle handle) {
         crypt_reencrypt_status(handle->device, NULL) == CRYPT_REENCRYPT_NONE && !hasIntegrity;
 }
 
-static inline bool unlockCryptInactive(UnlockCryptHandle handle, const char *mapping) {
+static inline bool unlockCryptInactive(UnlockCryptStorage *handle, const char *mapping) {
     return handle && handle->device && mapping && crypt_status(handle->device, mapping) == CRYPT_INACTIVE;
 }
 
-static inline int unlockCryptKeySize(UnlockCryptHandle handle) {
+static inline int unlockCryptKeySize(UnlockCryptStorage *handle) {
     return handle && handle->device ? crypt_get_volume_key_size(handle->device) : 0;
 }
 
-static inline bool unlockCryptVerifyKey(UnlockCryptHandle handle, UnlockSecretHandle key, UnlockSecretHandle passphrase, int passphraseLength) {
+static inline bool unlockCryptVerifyKey(UnlockCryptStorage *handle, UnlockSecretStorage *key, UnlockSecretStorage *passphrase, int passphraseLength) {
     if (!handle || !handle->device || !key || !key->memory || !passphrase || !passphrase->memory || passphraseLength <= 0) return false;
     size_t keySize = (size_t)key->capacity;
     int verified = crypt_volume_key_get(handle->device, CRYPT_ANY_SLOT, key->memory, &keySize,
@@ -222,7 +207,7 @@ static inline bool unlockCryptVerifyKey(UnlockCryptHandle handle, UnlockSecretHa
     return verified >= 0 && keySize == (size_t)key->capacity;
 }
 
-static inline int unlockCryptActivate(UnlockCryptHandle handle, int descriptor, const char *mapping, UnlockSecretHandle key) {
+static inline int unlockCryptActivate(UnlockCryptStorage *handle, int descriptor, const char *mapping, UnlockSecretStorage *key) {
     if (!handle || !handle->device || descriptor < 0 || !mapping || !key || !key->memory) return -1;
     int readonly = 1;
     if (ioctl(descriptor, BLKROGET, &readonly) != 0) return 0;
@@ -230,7 +215,7 @@ static inline int unlockCryptActivate(UnlockCryptHandle handle, int descriptor, 
     return crypt_activate_by_volume_key(handle->device, mapping, key->memory, (size_t)key->capacity, flags) >= 0 ? 1 : -1;
 }
 
-static inline void unlockCryptDeactivate(UnlockCryptHandle handle, const char *mapping) {
+static inline void unlockCryptDeactivate(UnlockCryptStorage *handle, const char *mapping) {
     if (handle && handle->device && mapping) {
         crypt_deactivate(handle->device, mapping);
     }

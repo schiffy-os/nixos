@@ -1,24 +1,41 @@
+//! Derives Wine DPI from the active primary KDE Plasma Wayland display scale.
+
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
 import Library.System.Process;
 
-class ActiveDisplay {
-    class int dpi(string inventory, int declared) {
-        var outputs = JSONValue.parse(inventory).get("outputs");
-        if (!outputs.isArray()) { return declared; }
-        var first = 0;
-        var scale = 0.0;
-        for output in outputs.elements() {
-            var priority = output.get("priority");
-            // KScreen omits enabled=true; disabled outputs explicitly carry false.
-            var enabled = output.get("enabled");
-            if ((!enabled.isNull() && (!enabled.isBool() || !enabled.asBool())) || !priority.isInt() || priority.asInt() < 1 || !output.get("scale").isNumber()) { continue; }
-            if (first == 0 || priority.asInt() < first) { first = priority.asInt(); scale = output.get("scale").asFloat(); }
-        }
-        var live = (int)(96.0 * scale + 0.5);
-        return first == 0 || live < 48 || live > 768 ? declared : live;
-    }
+/// Reads primary display scaling from `kscreen-doctor --json`.
+public class ActiveDisplay {
+	public static i64 dpi(string inventory, i64 declared) {
+		JSONNode outputs = JSON.read(inventory)["outputs"];
+		if (outputs.kind != JSONTapeKind.Array) {
+			return declared;
+		}
+		i64 first = 0;
+		f64 scale = 0.0;
+		for output in outputs.items {
+			JSONNode priority = output["priority"];
+			// KScreen omits enabled=true; disabled outputs explicitly carry false.
+			JSONNode enabled = output["enabled"];
+			bool disabled = enabled.exists && !enabled.isNull && (enabled.kind != JSONTapeKind.Bool || !enabled.boolean);
+			bool hasScale = output["scale"].kind == JSONTapeKind.Int || output["scale"].kind == JSONTapeKind.Number;
+			if (disabled || priority.kind != JSONTapeKind.Int || priority.integer < 1 || !hasScale) {
+				continue;
+			}
+			if (first == 0 || priority.integer < first) {
+				first = priority.integer;
+				scale = output["scale"].number;
+			}
+		}
+		i64 live = i64(96.0 * scale + 0.5);
+		return first == 0 || live < 48 || live > 768 ? declared : live;
+	}
 
-    class int current(int declared) {
-        var doctor = ChildProcess.run("kscreen-doctor", ["--json"], environment=["QT_QPA_PLATFORM=wayland"], timeoutMilliseconds=3000);
-        return doctor.ok() ? ActiveDisplay.dpi(doctor.stdout(), declared) : declared;  // no Plasma session: keep the declared value
-    }
+	public static i64 current(i64 declared) {
+		try {
+			ProcessOutput doctor = Process.run("kscreen-doctor", ["--json"], env = {"QT_QPA_PLATFORM": "wayland"}, timeoutMs = 3000);
+			return doctor.isSuccess ? ActiveDisplay.dpi(doctor.stdout, declared) : declared; // no Plasma session: keep the declared value
+		} catch (IError ignored) {
+			return declared;
+		}
+	}
 }

@@ -1,84 +1,122 @@
-import Library.System.FileSystem;
-import Library.System.Platform;
-import ../../lib/ModTree.btrc;
+//! Updates Wine prefix registry DWORD values and LogPixels DPI settings.
 
-class WineRegistry {
-    class string dword(int value) {
-        var digits = "0123456789abcdef";
-        var result = "";
-        for (int shift = 28; shift >= 0; shift = shift - 4) {
-            result = result + digits.substring((value >> shift) & 15, 1);
-        }
-        return result;
-    }
+import GamingLib.ModTree;
+import Library.Core.Bytes.ASCII;
+import Library.System.{Env, File};
 
-    class int parseHex(string digits) {
-        int result = 0;
-        for (int i = 0; i < digits.length; i++) {
-            char c = digits[i];
-            int nibble = -1;
-            if (c >= '0' && c <= '9') { nibble = (int)c - (int)'0'; }
-            else if (c >= 'a' && c <= 'f') { nibble = (int)c - (int)'a' + 10; }
-            else if (c >= 'A' && c <= 'F') { nibble = (int)c - (int)'A' + 10; }
-            else { break; }
-            result = (result << 4) | nibble;
-        }
-        return result;
-    }
+/// Minimal line-preserving editor for Wine `.reg` registry files.
+public class WineRegistry {
+	public static string dword(i64 value) {
+		string digits = "0123456789abcdef";
+		StringBuilder result = StringBuilder(8);
+		for (i64 shift = 28; shift >= 0; shift -= 4) {
+			i64 nibble = (value >> shift) & 15;
+			result.appendByte(digits.byteAt(nibble));
+		}
+		return result.toString();
+	}
 
-    class void setDword(string path, string section, string name, int value) {
-        if (!FileSystem.isFile(path)) { return; }
-        var original = Path.readAll(path);
-        var header = "[" + section.replace("\\", "\\\\") + "]";
-        var key = "\"" + name + "\"=";
-        var desired = key + "dword:" + WineRegistry.dword(value);
-        Vector<string> result = [];
-        var inSection = false;
-        var foundSection = false;
-        var written = false;
-        for line in Strings.split(original, "\n") {
-            if (line.startsWith("[")) {
-                if (inSection && !written) { result.push(desired); written = true; }
-                inSection = line == header || line.startsWith(header + " ");
-                if (inSection) { foundSection = true; }
-            }
-            if (inSection && line.startsWith(key)) {
-                if (!written) { result.push(desired); written = true; }
-            } else { result.push(line); }
-        }
-        if (!foundSection) { result.push(header + " 0"); }
-        if (!written) { result.push(desired); result.push(""); }
-        var updated = result.join("\n");
-        if (updated != original) { ModTree.write(path, updated); }
-    }
+	public static i64 parseHex(string digits) {
+		i64 result = 0;
+		for (i64 i = 0; i < digits.length; i += 1) {
+			i32 nibble = ASCII.hexNibble(digits.byteAt(i));
+			if (nibble < 0) {
+				break;
+			}
+			result = (result << 4) | i64(nibble);
+		}
+		return result;
+	}
+
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
+
+	public static void setDword(string path, string section, string name, i64 value) {
+		if (!WineRegistry.isFile(path)) {
+			return;
+		}
+		string original = File.readText(path);
+		string header = "[" + section.replace("\\", "\\\\") + "]";
+		string key = "\"" + name + "\"=";
+		string desired = key + "dword:" + WineRegistry.dword(value);
+		Vector<string> result = [];
+		bool inSection = false;
+		bool foundSection = false;
+		bool written = false;
+		for line in original.split("\n") {
+			if (line.startsWith("[")) {
+				if (inSection && !written) {
+					result.push(desired);
+					written = true;
+				}
+				inSection = line == header || line.startsWith(header + " ");
+				if (inSection) {
+					foundSection = true;
+				}
+			}
+			if (inSection && line.startsWith(key)) {
+				if (!written) {
+					result.push(desired);
+					written = true;
+				}
+			} else {
+				result.push(line);
+			}
+		}
+		if (!foundSection) {
+			result.push(header + " 0");
+		}
+		if (!written) {
+			result.push(desired);
+			result.push("");
+		}
+		string updated = string.join(result, "\n");
+		if (updated != original) {
+			ModTree.write(path, updated);
+		}
+	}
 }
 
-class WinePrefix {
-    public string path;
-    public WinePrefix(string path) { self.path = path; }
+/// Reads and sets LogPixels DPI across a Wine prefix's user and system registries.
+public class WinePrefix {
+	public const string path;
 
-    class WinePrefix fromEnvironment() {
-        var compat = Environment.get("STEAM_COMPAT_DATA_PATH", "");
-        return WinePrefix(compat.isEmpty() ? Environment.get("WINEPREFIX", "") : f"{compat}/pfx");
-    }
+	public WinePrefix(string path) {
+		self.path = path;
+	}
 
-    public bool exists() { return !self.path.isEmpty() && FileSystem.isFile(f"{self.path}/user.reg"); }
+	public static WinePrefix fromEnvironment() {
+		string compat = Env.getOr("STEAM_COMPAT_DATA_PATH", "");
+		return WinePrefix(compat.isEmpty ? Env.getOr("WINEPREFIX", "") : f"{compat}/pfx");
+	}
 
-    public void setDpi(int dpi) {
-        if (dpi < 48 || dpi > 768) { throw "DPI must be between 48 and 768"; }
-        if (!self.exists()) { return; }
-        WineRegistry.setDword(f"{self.path}/user.reg", "Control Panel\\Desktop", "LogPixels", dpi);
-        WineRegistry.setDword(f"{self.path}/user.reg", "Software\\Wine\\Fonts", "LogPixels", dpi);
-        WineRegistry.setDword(f"{self.path}/system.reg", "System\\ControlSet001\\Hardware Profiles\\Current\\Software\\Fonts", "LogPixels", dpi);
-    }
+	public bool exists() {
+		return !self.path.isEmpty && WineRegistry.isFile(f"{self.path}/user.reg");
+	}
 
-    public int dpi() {
-        for line in Strings.split(Path.readAll(f"{self.path}/user.reg"), "\n") {
-            if (line.startsWith("\"LogPixels\"=dword:")) {
-                var digits = line.substring(18, line.length - 18);
-                return WineRegistry.parseHex(digits);
-            }
-        }
-        return 0;
-    }
+	public void setDpi(i64 dpi) {
+		if (dpi < 48 || dpi > 768) {
+			throw Error("DPI must be between 48 and 768");
+		}
+		if (!self.exists()) {
+			return;
+		}
+		WineRegistry.setDword(f"{self.path}/user.reg", "Control Panel\\Desktop", "LogPixels", dpi);
+		WineRegistry.setDword(f"{self.path}/user.reg", "Software\\Wine\\Fonts", "LogPixels", dpi);
+		WineRegistry.setDword(f"{self.path}/system.reg", "System\\ControlSet001\\Hardware Profiles\\Current\\Software\\Fonts", "LogPixels", dpi);
+	}
+
+	public i64 dpi() {
+		for line in File.readText(f"{self.path}/user.reg").split("\n") {
+			if (line.startsWith("\"LogPixels\"=dword:")) {
+				return WineRegistry.parseHex(line.sliceFrom(18));
+			}
+		}
+		return 0;
+	}
 }

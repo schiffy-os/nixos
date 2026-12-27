@@ -1,144 +1,95 @@
-manifest-version = 1
-
 [package]
-name = "nixos_opportunistic_unlock"
-exports = ["Devices", "Secrets", "LuksVolume", "Worker"]
+name = "OpportunisticUnlock"
+stdlib = ["Library.Core", "Library.System"]
 
-[[native.defines]]
-name = "_GNU_SOURCE"
-value = "1"
-modules = ["Main", "Devices", "Secrets", "LuksVolume", "Worker"]
-
-[[native.pkg-config]]
-name = "libcryptsetup"
-modules = ["Main", "Devices", "Secrets", "LuksVolume", "Worker"]
+[[native.libraries]]
+os = ["linux"]
+pkg-config = "libcryptsetup"
+modules = ["OpportunisticUnlock.RawNative"]
 
 [[native.bindings]]
-module = "Main"
-header = "native.h"
-language = "c"
-standard = "c11"
-symbols = ["unlockQuietCryptsetup"]
-
-[[native.bindings]]
-module = "Devices"
-header = "native.h"
-language = "c"
-standard = "c11"
-symbols = ["unlockMaxOffset", "unlockBlockDeviceAt", "unlockBlockFdMatches"]
-read-only-borrows = ["unlockBlockDeviceAt.path"]
-
-[[native.bindings]]
-module = "Secrets"
-header = "native.h"
-language = "c"
-standard = "c11"
+module = "OpportunisticUnlock.RawNative"
+os = ["linux"]
+header = ["native.h"]
 symbols = [
-    "UnlockSecretHandle",
-    "UnlockKeyDescriptionHandle",
-    "unlockSecretCreate",
-    "unlockSecretRelease",
-    "unlockSecretCloseMemory",
-    "unlockSecretErase",
-    "unlockSecretOpened",
-    "unlockSecretLockAfterFork",
-    "unlockSecretFill",
-    "unlockSecretAllEqual",
-    "unlockSecretLoadText",
-    "unlockKeyDescriptionRead",
-    "unlockKeyDescriptionRelease",
-    "unlockKeyDescriptionText",
-    "unlockKeyringSearchPassphrase",
-    "unlockKeyringReadPassphrase",
-    "unlockKeyringRevoke"
-]
-owned-results = ["unlockSecretCreate", "unlockKeyDescriptionRead"]
-read-only-borrows = ["unlockSecretLoadText.text"]
-borrowed-parameters = [
-    "unlockSecretCloseMemory.secret",
-    "unlockSecretErase.secret",
-    "unlockSecretOpened.secret",
-    "unlockSecretLockAfterFork.secret",
-    "unlockSecretFill.secret",
-    "unlockSecretAllEqual.secret",
-    "unlockSecretLoadText.secret",
-    "unlockKeyDescriptionText.description",
-    "unlockKeyringReadPassphrase.secret"
+	"unlockSecretCreate",
+	"unlockSecretCloseMemory",
+	"unlockSecretRelease",
+	"unlockSecretOpened",
+	"unlockSecretLockAfterFork",
+	"unlockSecretErase",
+	"unlockSecretFill",
+	"unlockSecretAllEqual",
+	"unlockSecretLoadText",
+	"unlockKeyDescriptionRead",
+	"unlockKeyringSearchPassphrase",
+	"unlockKeyringReadPassphrase",
+	"unlockKeyringRevoke",
+	"unlockMaxOffset",
+	"unlockBlockDeviceAt",
+	"unlockBlockFdMatches",
+	"unlockQuietCryptsetup",
+	"unlockCryptOpen",
+	"unlockCryptRelease",
+	"unlockCryptSoftwareOnly",
+	"unlockCryptInactive",
+	"unlockCryptKeySize",
+	"unlockCryptVerifyKey",
+	"unlockCryptActivate",
+	"unlockCryptDeactivate",
+	"unlockCryptMappingDeviceAt",
+	"unlockOpenVolumeDescriptor",
+	"unlockCloseDescriptor",
+	"unlockDisableProcessDumps",
+	"unlockPrepareChildLimits",
+	"unlockForkProcess",
+	"unlockExitProcess",
+	"unlockChildRunning",
+	"unlockWaitChildSuccess",
+	"unlockKillProcess",
 ]
 
-[native.bindings.resources.UnlockSecretHandle]
-ownership = "unique"
+[native.bindings.resources.UnlockSecret]
+types = ["UnlockSecretStorage"]
 release = "unlockSecretRelease"
+nullable = true
 
-[native.bindings.resources.UnlockKeyDescriptionHandle]
-ownership = "unique"
-release = "unlockKeyDescriptionRelease"
-
-[native.bindings.copied-results.unlockKeyDescriptionText]
-kind = "string"
-owner = "description"
-
-[[native.bindings]]
-module = "LuksVolume"
-header = "native.h"
-language = "c"
-standard = "c11"
-symbols = [
-    "UnlockCryptHandle",
-    "UnlockSecretHandle",
-    "unlockCryptOpen",
-    "unlockCryptRelease",
-    "unlockSecretRelease",
-    "unlockCryptSoftwareOnly",
-    "unlockCryptInactive",
-    "unlockCryptKeySize",
-    "unlockCryptVerifyKey",
-    "unlockCryptActivate",
-    "unlockCryptDeactivate",
-    "unlockCryptMappingDeviceAt",
-    "unlockOpenVolumeDescriptor",
-    "unlockCloseDescriptor"
-]
-owned-results = ["unlockCryptOpen"]
-read-only-borrows = [
-    "unlockCryptOpen.path",
-    "unlockCryptInactive.mapping",
-    "unlockCryptActivate.mapping",
-    "unlockCryptDeactivate.mapping",
-    "unlockCryptMappingDeviceAt.mapping",
-    "unlockOpenVolumeDescriptor.path"
-]
-borrowed-parameters = [
-    "unlockCryptSoftwareOnly.handle",
-    "unlockCryptInactive.handle",
-    "unlockCryptKeySize.handle",
-    "unlockCryptVerifyKey.handle",
-    "unlockCryptVerifyKey.key",
-    "unlockCryptVerifyKey.passphrase",
-    "unlockCryptActivate.handle",
-    "unlockCryptActivate.key",
-    "unlockCryptDeactivate.handle"
-]
-
-[native.bindings.resources.UnlockCryptHandle]
-ownership = "unique"
+[native.bindings.resources.UnlockCrypt]
+types = ["UnlockCryptStorage"]
 release = "unlockCryptRelease"
+nullable = true
 
-[native.bindings.resources.UnlockSecretHandle]
-ownership = "unique"
-release = "unlockSecretRelease"
-
-[[native.bindings]]
-module = "Worker"
-header = "native.h"
-language = "c"
-standard = "c11"
-symbols = [
-    "unlockDisableProcessDumps",
-    "unlockPrepareChildLimits",
-    "unlockForkProcess",
-    "unlockExitProcess",
-    "unlockChildRunning",
-    "unlockWaitChildSuccess",
-    "unlockKillProcess"
-]
+[native.bindings.overrides]
+unlockSecretCreate = { status = "none", result = "nullable_handle:UnlockSecret" }
+unlockSecretCloseMemory = { status = "none" }
+unlockSecretOpened = { status = "none" }
+unlockSecretLockAfterFork = { status = "none" }
+unlockSecretErase = { status = "none" }
+unlockSecretFill = { status = "none" }
+unlockSecretAllEqual = { status = "none" }
+unlockSecretLoadText = { status = "none", parameters = { text = "text" } }
+unlockKeyDescriptionRead = { status = "none", parameters = { out = "buffer:capacity" } }
+unlockKeyringSearchPassphrase = { status = "none" }
+unlockKeyringReadPassphrase = { status = "none" }
+unlockKeyringRevoke = { status = "none" }
+unlockMaxOffset = { status = "none" }
+unlockBlockDeviceAt = { status = "none", parameters = { path = "text" } }
+unlockBlockFdMatches = { status = "none" }
+unlockQuietCryptsetup = { status = "none" }
+unlockCryptOpen = { status = "none", result = "nullable_handle:UnlockCrypt", parameters = { path = "text" } }
+unlockCryptSoftwareOnly = { status = "none" }
+unlockCryptInactive = { status = "none", parameters = { mapping = "text" } }
+unlockCryptKeySize = { status = "none" }
+unlockCryptVerifyKey = { status = "none" }
+unlockCryptActivate = { status = "none", parameters = { mapping = "text" } }
+unlockCryptDeactivate = { status = "none", parameters = { mapping = "text" } }
+unlockCryptMappingDeviceAt = { status = "none", parameters = { mapping = "text" } }
+unlockOpenVolumeDescriptor = { status = "none", parameters = { path = "text" } }
+unlockCloseDescriptor = { status = "none" }
+unlockDisableProcessDumps = { status = "none" }
+unlockPrepareChildLimits = { status = "none" }
+unlockForkProcess = { status = "none" }
+unlockExitProcess = { status = "none" }
+unlockChildRunning = { status = "none" }
+unlockWaitChildSuccess = { status = "none" }
+unlockKillProcess = { status = "none" }

@@ -1,66 +1,128 @@
-import ./ContentDirectory.btrc;
+//! Symlinks Content Manager presets and control profiles outside the Wine prefix.
 
-class PresetLinks {
-    class string path(string prefix, string name) {
-        var parent = PathTools.dirname(name);
-        var leaf = PathTools.basename(name);
-        if (parent == "Controls" && leaf.endsWith(".ini")) {
-            return PathTools.join(ModTree.inside(prefix, "drive_c/users/steamuser/Documents/Assetto Corsa/cfg/controllers/savedsetups"), leaf);
-        }
-        if (!name.endsWith(".cmpreset") || parent == "." || leaf.isEmpty()) { throw f"Expected a CM category and .cmpreset filename: {name}"; }
-        var folder = f"{prefix}/drive_c/users/steamuser/AppData/Local/AcTools Content Manager/Presets";
-        return PathTools.join(ModTree.inside(folder, parent), leaf);
-    }
+import GamingLib.ModTree;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{File, Path};
+import NixosAssetto.{AssettoMods, ContentDirectory};
 
-    class void apply(string prefix, JSONValue declared) {
-        if (!declared.isObject()) { throw "Invalid Content Manager preset declaration"; }
-        var manifest = f"{prefix}/.nix-assettocorsa-presets.json";
-        var previous = FileSystem.exists(manifest) ? Path.readJSON(manifest) : JSONValue.makeObject();
-        if (!previous.isObject()) { throw "Invalid Content Manager preset manifest"; }
-        var desired = JSONValue.makeObject();
-        Vector<string> targets = [];
-        for name in declared.keys() {
-            if (!declared.get(name).isString()) { throw f"Invalid preset source: {name}"; }
-            var target = ContentDirectory.expand(declared.get(name).asString());
-            if (target.isEmpty() || target.startsWith(prefix + "/") || FileSystem.isSymlink(target)) { throw f"Preset must live outside the Wine prefix: {target}"; }
-            if (targets.contains(target)) { throw f"Two presets use the same source: {target}"; }
-            targets.push(target);
-            desired.set(name, JSONValue.makeString(target));
-        }
-        var names = previous.keys();
-        for name in desired.keys() { if (!names.contains(name)) { names.push(name); } }
-        // Check conflicts across the entire declaration before moving any file.
-        for name in names {
-            var local = PresetLinks.path(prefix, name);
-            var temporary = f"{local}.nix-link";
-            if (FileSystem.exists(temporary) || FileSystem.isSymlink(temporary)) { throw f"Preset migration temporary file already exists: {temporary}"; }
-            if (previous.has(name) && (!previous.get(name).isString() || !PathTools.isAbsolute(previous.get(name).asString()))) { throw f"Invalid preset manifest entry: {name}"; }
-            if (FileSystem.isSymlink(local)) {
-                var target = FileSystem.readLink(local);
-                if ((!previous.has(name) || target != previous.get(name).asString())
-                    && (!desired.has(name) || target != desired.get(name).asString())) { throw f"Unexpected preset symlink: {local}"; }
-                if (!FileSystem.isFile(local)) { throw f"Preset symlink target is missing: {local}"; }
-            } else if (FileSystem.exists(local) && !FileSystem.isFile(local)) { throw f"Expected a preset file: {local}"; }
-            if (!desired.has(name)) { continue; }
-            var target = desired.get(name).asString();
-            if (FileSystem.exists(target) && !FileSystem.isFile(target)) { throw f"Expected a preset file: {target}"; }
-            if (!FileSystem.isFile(local) && !FileSystem.isFile(target)) { throw f"Saved preset is missing from both {local} and {target}"; }
-            if (FileSystem.isFile(local) && FileSystem.isFile(target)
-                && AssettoMods.digest(local) != AssettoMods.digest(target)) { throw f"Preset copies differ; both are preserved: {local} and {target}"; }
-        }
-        for name in names {
-            var local = PresetLinks.path(prefix, name);
-            if (!desired.has(name)) {
-                if (FileSystem.isSymlink(local)) { ModTree.copy(local, local); }
-                continue;
-            }
-            var target = desired.get(name).asString();
-            if (!FileSystem.isFile(target)) { ModTree.copy(local, target); }
-            if (FileSystem.isSymlink(local) && FileSystem.readLink(local) == target) { continue; }
-            ModTree.directory(PathTools.dirname(local));
-            var temporary = f"{local}.nix-link";
-            if (FileSystem.symlink(target, temporary) != 0 || FileSystem.rename(temporary, local) != 0) { throw f"Cannot link preset: {local}"; }
-        }
-        ModTree.write(manifest, desired.stringify() + "\n");
-    }
+/// Safely migrates and links external Content Manager presets into a Wine prefix.
+public class PresetLinks {
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
+
+	public static string path(string prefix, string name) {
+		string parent = Path.parent(name);
+		string leaf = Path.fileName(name);
+		if (parent == "Controls" && leaf.endsWith(".ini")) {
+			return Path.join(ModTree.inside(prefix, "drive_c/users/steamuser/Documents/Assetto Corsa/cfg/controllers/savedsetups"), leaf);
+		}
+		if (!name.endsWith(".cmpreset") || parent == "." || parent.isEmpty || leaf.isEmpty) {
+			throw Error(f"Expected a CM category and .cmpreset filename: {name}");
+		}
+		string folder = f"{prefix}/drive_c/users/steamuser/AppData/Local/AcTools Content Manager/Presets";
+		return Path.join(ModTree.inside(folder, parent), leaf);
+	}
+
+	public static void apply(string prefix, JSONValue declared) {
+		JSONNode declaredNode = JSON.view(declared);
+		if (declaredNode.kind != JSONTapeKind.Object) {
+			throw Error("Invalid Content Manager preset declaration");
+		}
+		string manifest = f"{prefix}/.nix-assettocorsa-presets.json";
+		JSONValue previousVal = File.exists(manifest) ? JSON.parse(File.readText(manifest)) : JSONValue.Object({});
+		Map<string, JSONValue>? previousMap = JSON.asObject(previousVal);
+		if (previousMap == null) {
+			throw Error("Invalid Content Manager preset manifest");
+		}
+		Map<string, string> desired = {};
+		Vector<string> targets = [];
+		for field in declaredNode.fields {
+			string name = field.key;
+			if (field.value.kind != JSONTapeKind.Text) {
+				throw Error(f"Invalid preset source: {name}");
+			}
+			string target = ContentDirectory.expand(field.value.text);
+			if (target.isEmpty || target.startsWith(prefix + "/") || File.isSymlink(target)) {
+				throw Error(f"Preset must live outside the Wine prefix: {target}");
+			}
+			if (targets.contains(target)) {
+				throw Error(f"Two presets use the same source: {target}");
+			}
+			targets.push(target);
+			desired[name] = target;
+		}
+		Vector<string> names = previousMap.keys();
+		for name in desired.keys() {
+			if (!names.contains(name)) {
+				names.push(name);
+			}
+		}
+		// Check conflicts across the entire declaration before moving any file.
+		for name in names {
+			string local = PresetLinks.path(prefix, name);
+			string temporary = f"{local}.nix-link";
+			if (File.exists(temporary) || File.isSymlink(temporary)) {
+				throw Error(f"Preset migration temporary file already exists: {temporary}");
+			}
+			bool hasPrevious = previousMap.has(name);
+			string? previousTarget = hasPrevious ? JSON.asString(previousMap[name]) : null;
+			if (hasPrevious && (previousTarget == null || !Path.isAbsolute(previousTarget))) {
+				throw Error(f"Invalid preset manifest entry: {name}");
+			}
+			if (File.isSymlink(local)) {
+				string target = File.readLink(local);
+				if ((!hasPrevious || target != (previousTarget || "")) && (!desired.has(name) || target != (desired[name] || ""))) {
+					throw Error(f"Unexpected preset symlink: {local}");
+				}
+				if (!PresetLinks.isFile(local)) {
+					throw Error(f"Preset symlink target is missing: {local}");
+				}
+			} else if (File.exists(local) && !PresetLinks.isFile(local)) {
+				throw Error(f"Expected a preset file: {local}");
+			}
+			if (!desired.has(name)) {
+				continue;
+			}
+			string target = desired[name] || "";
+			if (File.exists(target) && !PresetLinks.isFile(target)) {
+				throw Error(f"Expected a preset file: {target}");
+			}
+			if (!PresetLinks.isFile(local) && !PresetLinks.isFile(target)) {
+				throw Error(f"Saved preset is missing from both {local} and {target}");
+			}
+			if (PresetLinks.isFile(local) && PresetLinks.isFile(target) && AssettoMods.digest(local) != AssettoMods.digest(target)) {
+				throw Error(f"Preset copies differ; both are preserved: {local} and {target}");
+			}
+		}
+		for name in names {
+			string local = PresetLinks.path(prefix, name);
+			if (!desired.has(name)) {
+				if (File.isSymlink(local)) {
+					ModTree.copy(local, local);
+				}
+				continue;
+			}
+			string target = desired[name] || "";
+			if (!PresetLinks.isFile(target)) {
+				ModTree.copy(local, target);
+			}
+			if (File.isSymlink(local) && File.readLink(local) == target) {
+				continue;
+			}
+			ModTree.directory(Path.parent(local));
+			string temporary = f"{local}.nix-link";
+			File.symlink(target, temporary);
+			File.rename(temporary, local);
+		}
+		Map<string, JSONValue> manifestObj = {};
+		for key in desired.keys() {
+			manifestObj[key] = JSONValue.Text(desired[key] || "");
+		}
+		ModTree.write(manifest, JSON.stringify(JSONValue.Object(manifestObj), sortKeys = true) + "\n");
+	}
 }

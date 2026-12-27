@@ -1,0 +1,74 @@
+//! PAM password prompting and authentication in locked, wiped memory.
+
+import SleepLockNative.RawPam;
+
+// Password bytes have one owner, fixed capacity and an explicit wipe. They
+// never become a managed string, a ProcessOutput, or part of controller state.
+public class PasswordResponse {
+	private SleepPassword? handle;
+
+	public PasswordResponse(SleepPassword handle) {
+		self.handle = handle;
+	}
+
+	~PasswordResponse() {
+		self.close();
+	}
+
+	public i32 length() {
+		SleepPassword? current = self.handle;
+		return current == null ? -1 : sleepPasswordLength(current);
+	}
+
+	public bool matches(string expected) {
+		SleepPassword? current = self.handle;
+		return current != null && sleepPasswordEquals(current, expected);
+	}
+
+	@noThrow public void close() {
+		SleepPassword? current = self.handle;
+		if (current != null) {
+			sleepPasswordClose(current);
+			self.handle = null;
+		}
+	}
+}
+
+/// Reads a single password response from Plymouth in a guarded helper process.
+public class PasswordPrompt {
+	private const string executable;
+	private const string label;
+
+	public PasswordPrompt(string executable, string label) {
+		self.executable = executable;
+		self.label = label;
+	}
+
+	public PasswordResponse? read() {
+		SleepPassword? handle = sleepPasswordReadPrompt(self.executable, self.label);
+		return handle == null ? null : PasswordResponse(handle);
+	}
+
+	public static i32 maxResponseSize() {
+		return sleepPamMaxResponseSize();
+	}
+}
+
+/// Runs PAM authentication against `nixos-sleep-lock` with all process memory locked.
+public class AccountAuthentication {
+	private const string user;
+	private const string plymouth;
+
+	public AccountAuthentication(string user, string plymouth) {
+		self.user = user;
+		self.plymouth = plymouth;
+	}
+
+	public bool check(bool retry) {
+		// This dedicated process locks PAM's copies as well as our response.
+		if (!sleepPamLockMemory()) {
+			throw Error("Cannot lock authentication memory");
+		}
+		return sleepPamAuthenticate(self.user, self.plymouth, retry);
+	}
+}

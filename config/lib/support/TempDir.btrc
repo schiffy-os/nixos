@@ -1,0 +1,26 @@
+//! Creating unique private temporary directories inside a chosen parent directory.
+
+import Library.Core.Time.Clock;
+import Library.System.{Directory, Path};
+
+const i64 TEMP_DIR_ATTEMPTS = 128;
+
+/// Helpers for creating same-filesystem temporary staging directories.
+public class TempDir {
+	/// Creates a unique private (`0o700`) directory inside `parent` starting with `prefix`.
+	public static string createIn(string parent, string prefix) {
+		i64 stamp = Clock.monotonicNanos();
+		for (i64 attempt = 0; attempt < TEMP_DIR_ATTEMPTS; attempt += 1) {
+			string path = Path.join(parent, f"{prefix}{stamp}_{attempt}");
+			try {
+				Directory.create(path, 0o700);
+				return path;
+			} catch (PlatformError error) {
+				if (error.kind != ErrorKind.AlreadyExists) {
+					throw error;
+				}
+			}
+		}
+		throw PlatformError("TempDir.createIn", path = parent, kind = ErrorKind.AlreadyExists, detail = "exhausted temporary directory attempts");
+	}
+}

@@ -1,48 +1,83 @@
-import Library.System.CLI;
-import Library.System.Platform;
-import ./Capture.btrc;
+//! CLI entry point for `hdr-screencast-test`.
 
-int main(Vector<string> arguments) {
-    try {
-        var args = CLICommandLine.parseFrom(CLIArgs.from(arguments), 0);
-        if (!args.ok()) { throw args.errors.join("; "); }
-        if (args.has("--help") || args.operand(0) == "-h") {
-            print("Usage: hdr-screencast-test [--kwin STORE_PATH] [--mode shm-sdr|shm-pq|hdr10] [--timeout SECONDS] [--keep-going]");
-            return 0;
-        }
-        for name in args.optionNames {
-            if (name != "--kwin" && name != "--mode" && name != "--timeout" && name != "--keep-going") { throw f"Unknown option: {name}"; }
-        }
-        if (args.operandCount() != 0) { throw "Unexpected positional argument"; }
-        var timeout = CaptureEvidence.integer(args.option("--timeout", "240"));
-        if (timeout < 1 || timeout > 86400) { throw "Timeout must be 1..86400 seconds"; }
-        var modes = args.values("--mode");
-        if (modes.isEmpty()) { modes = ["hdr10", "shm-pq", "shm-sdr"]; }
-        for mode in modes { CaptureMode.named(mode); }
-        var kwin = args.option("--kwin", "");
-        if (kwin.isEmpty()) {
-            string executable = ChildProcess.findExecutable("kwin_wayland") ?? "/run/current-system/sw/bin/kwin_wayland";
-            kwin = PathTools.dirname(PathTools.dirname(FileSystem.realPath(executable)));
-        }
-        var probe = Environment.get("HDR_SCREENCAST_PROBE", "");
-        if (probe.isEmpty()) { throw "HDR_SCREENCAST_PROBE is not configured"; }
-        var logs = FileSystem.tempDir("kwin-hdr-logs");
-        if (logs.isEmpty()) { throw "Cannot create capture log directory"; }
-        print(f"kwin: {kwin}\nlogs: {logs}");
-        var failures = 0;
-        for name in modes {
-            var mode = CaptureMode.named(name);
-            var result = CaptureSession.run(kwin, probe, mode, timeout);
-            var log = result.stdout() + result.stderr();
-            if (!FileSystem.writeText(PathTools.join(logs, f"{name}.log"), log)) { throw "Cannot save capture log"; }
-            var errors = mode.failures(CaptureEvidence(log));
-            if (result.timedOut || result.captureFailed || result.captureExceeded) { errors.push(f"{name}: capture did not finish within its limits"); }
-            else if (result.code != 0) { errors.push(f"{name}: capture process exited with {result.code}"); }
-            for error in errors { print(f"FAIL: {error}"); failures++; }
-            if (errors.isEmpty()) { print(f"PASS: {name} format, colorimetry, frames and reference white"); }
-            if (failures > 0 && !args.flag("--keep-going")) { break; }
-        }
-        print(f"{failures} capture failures");
-        return failures == 0 ? 0 : 1;
-    } catch (string error) { print(error); return 1; }
+import HdrScreencastTest.Capture;
+import Library.System.{Directory, Env, File, Path, Process};
+import NixosSupport.ArgParser;
+
+i32 main(Vector<string> arguments) {
+	try {
+		ParsedArgs args = ParsedArgs.parse(arguments, flagNames = ["--help", "--keep-going"]);
+		if (!args.isOk) {
+			throw Error(string.join(args.errors, "; "));
+		}
+		if (args.has("--help") || args.operand(0) == "-h") {
+			Console.print("Usage: hdr-screencast-test [--kwin STORE_PATH] [--mode shm-sdr|shm-pq|hdr10] [--timeout SECONDS] [--keep-going]");
+			return 0;
+		}
+		for name in args.optionNames {
+			if (name != "--kwin" && name != "--mode" && name != "--timeout" && name != "--keep-going") {
+				throw Error(f"Unknown option: {name}");
+			}
+		}
+		if (args.operandCount() != 0) {
+			throw Error("Unexpected positional argument");
+		}
+		i64 timeout = CaptureEvidence.integer(args.option("--timeout", "240"));
+		if (timeout < 1 || timeout > 86400) {
+			throw Error("Timeout must be 1..86400 seconds");
+		}
+		Vector<string> modes = args.values("--mode");
+		if (modes.isEmpty) {
+			modes = ["hdr10", "shm-pq", "shm-sdr"];
+		}
+		for mode in modes {
+			CaptureMode.named(mode);
+		}
+		string kwin = args.option("--kwin", "");
+		if (kwin.isEmpty) {
+			string executable = Process.findExecutable("kwin_wayland") || "/run/current-system/sw/bin/kwin_wayland";
+			kwin = Path.parent(Path.parent(File.realPath(executable)));
+		}
+		string probe = Env.getOr("HDR_SCREENCAST_PROBE", "");
+		if (probe.isEmpty) {
+			throw Error("HDR_SCREENCAST_PROBE is not configured");
+		}
+		string logs = Directory.makeTempDir("kwin-hdr-logs-");
+		Console.print(f"kwin: {kwin}\nlogs: {logs}");
+		i64 failures = 0;
+		for name in modes {
+			CaptureMode mode = CaptureMode.named(name);
+			Vector<string> errors = [];
+			try {
+				ProcessOutput result = CaptureSession.run(kwin, probe, mode, timeout);
+				string log = result.stdout + result.stderr;
+				File.writeText(Path.join(logs, f"{name}.log"), log);
+				errors = mode.failures(CaptureEvidence(log));
+				if (result.exitCode != 0 || result.signal != 0) {
+					errors.push(f"{name}: capture process exited with {result.exitCode}");
+				}
+			} catch (PlatformError error) {
+				if (error.kind == ErrorKind.TimedOut || error.kind == ErrorKind.TooMuchOutput) {
+					errors.push(f"{name}: capture did not finish within its limits");
+				} else {
+					throw error;
+				}
+			}
+			for error in errors {
+				Console.print(f"FAIL: {error}");
+				failures += 1;
+			}
+			if (errors.isEmpty) {
+				Console.print(f"PASS: {name} format, colorimetry, frames and reference white");
+			}
+			if (failures > 0 && !args.flag("--keep-going")) {
+				break;
+			}
+		}
+		Console.print(f"{failures} capture failures");
+		return failures == 0 ? 0 : 1;
+	} catch (IError error) {
+		Console.print(error.message());
+		return 1;
+	}
 }

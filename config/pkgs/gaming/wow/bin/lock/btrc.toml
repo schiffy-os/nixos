@@ -1,0 +1,6 @@
+[package]
+name = "WowLock"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Wow = { path = "../.." }

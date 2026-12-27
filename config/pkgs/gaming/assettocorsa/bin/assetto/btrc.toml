@@ -1,0 +1,6 @@
+[package]
+name = "AssettoBin"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosAssetto = { path = "../../src" }

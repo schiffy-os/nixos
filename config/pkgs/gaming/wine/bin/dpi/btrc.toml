@@ -1,0 +1,7 @@
+[package]
+name = "WinePrefixDpi"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosWine = { path = "../../src" }
+NixosSupport = { path = "../../../../../lib/support" }

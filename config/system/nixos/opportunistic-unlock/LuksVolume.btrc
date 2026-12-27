@@ -1,69 +1,102 @@
-import ./Devices.btrc;
-import ./Secrets.btrc;
+//! Software-only LUKS volume key verification and dm-crypt activation.
 
-class LuksVolume {
-    private UnlockCryptHandle? handle = null;
+import OpportunisticUnlock.{Devices, Secrets};
+import OpportunisticUnlock.RawNative;
 
-    public LuksVolume(string path) {
-        var opened = unlockCryptOpen(path);
-        if (opened == null) { throw "Not a readable LUKS volume"; }
-        self.handle = opened;
-    }
+/// Wrapper around a `libcryptsetup` device handle for software-only opportunistic activation.
+public class LuksVolume {
+	private UnlockCrypt? handle = null;
 
-    // Libcryptsetup validates formats, algorithms and keyslots. These exclusions
-    // keep this operation to software decryption without hardware credentials or
-    // reencryption/integrity metadata work.
-    public bool softwareOnly() {
-        return self.handle != null && unlockCryptSoftwareOnly(self.handle);
-    }
+	public LuksVolume(string path) {
+		UnlockCrypt? opened = unlockCryptOpen(path);
+		if (opened == null) {
+			throw Error("Not a readable LUKS volume");
+		}
+		self.handle = opened;
+	}
 
-    public void activate(BlockVolume volume, VolumeInventory inventory, int descriptor, BootPassphrase passphrase) {
-        var mapping = volume.mapping();
-        if (self.handle == null || !unlockCryptInactive(self.handle, mapping)) { return; }
-        var key = self.verifiedKey(passphrase);
-        try { self.activateWithKey(volume, inventory, descriptor, key); }
-        finally { key.close(); }
-    }
+	~LuksVolume() {
+		self.close();
+	}
 
-    public LockedSecret verifiedKey(BootPassphrase passphrase) {
-        if (self.handle == null || !self.softwareOnly()) { throw "Not a software-only LUKS volume"; }
-        var key = LockedSecret(unlockCryptKeySize(self.handle));
-        var keyHandle = key.rawHandle();
-        var passphraseHandle = passphrase.secret.rawHandle();
-        var verified = keyHandle != null && passphraseHandle != null &&
-            unlockCryptVerifyKey(self.handle, keyHandle, passphraseHandle, passphrase.length);
-        passphrase.secret.erase();
-        if (!verified) { key.close(); throw "Passphrase does not unlock this volume"; }
-        return key;
-    }
+	// Libcryptsetup validates formats, algorithms and keyslots. These exclusions
+	// keep this operation to software decryption without hardware credentials or
+	// reencryption/integrity metadata work.
+	public bool softwareOnly() {
+		UnlockCrypt? current = self.handle;
+		return current != null && unlockCryptSoftwareOnly(current);
+	}
 
-    private void activateWithKey(BlockVolume volume, VolumeInventory inventory, int descriptor, LockedSecret key) {
-        if (self.handle == null || !volume.sameAttachment(descriptor) || !inventory.available(volume)) { return; }
-        var keyHandle = key.rawHandle();
-        if (keyHandle == null) { return; }
-        var mapping = volume.mapping();
-        if (unlockCryptActivate(self.handle, descriptor, mapping, keyHandle) > 0 &&
-            (!volume.sameAttachment(descriptor) || !LuksVolume.matches(mapping, volume))) {
-            unlockCryptDeactivate(self.handle, mapping);
-        }
-    }
+	public void activate(BlockVolume volume, VolumeInventory inventory, i32 descriptor, BootPassphrase passphrase) {
+		string mapping = volume.mapping();
+		UnlockCrypt? current = self.handle;
+		if (current == null || !unlockCryptInactive(current, mapping)) {
+			return;
+		}
+		LockedSecret key = self.verifiedKey(passphrase);
+		try {
+			self.activateWithKey(volume, inventory, descriptor, key);
+		} finally {
+			key.close();
+		}
+	}
 
-    class bool matches(string mapping, BlockVolume volume) {
-        return BlockVolume.formatNumber(unlockCryptMappingDeviceAt(mapping)) == volume.number;
-    }
+	public LockedSecret verifiedKey(BootPassphrase passphrase) {
+		UnlockCrypt? current = self.handle;
+		if (current == null || !self.softwareOnly()) {
+			throw Error("Not a software-only LUKS volume");
+		}
+		LockedSecret key = LockedSecret(unlockCryptKeySize(current));
+		UnlockSecret? keyHandle = key.rawHandle();
+		UnlockSecret? passphraseHandle = passphrase.secret.rawHandle();
+		bool verified = keyHandle != null && passphraseHandle != null && unlockCryptVerifyKey(current, keyHandle, passphraseHandle, passphrase.length);
+		passphrase.secret.erase();
+		if (!verified) {
+			key.close();
+			throw Error("Passphrase does not unlock this volume");
+		}
+		return key;
+	}
 
-    class void unlock(BlockVolume volume, VolumeInventory inventory, BootPassphrase passphrase) {
-        var descriptor = unlockOpenVolumeDescriptor(volume.path());
-        if (descriptor < 0) { return; }
-        try {
-            if (volume.sameAttachment(descriptor) && inventory.available(volume)) {
-                var luks = LuksVolume(f"/proc/self/fd/{descriptor}");
-                try { luks.activate(volume, inventory, descriptor, passphrase); }
-                finally { luks.close(); }
-            }
-        } finally { unlockCloseDescriptor(descriptor); }
-    }
+	private void activateWithKey(BlockVolume volume, VolumeInventory inventory, i32 descriptor, LockedSecret key) {
+		UnlockCrypt? current = self.handle;
+		if (current == null || !volume.sameAttachment(descriptor) || !inventory.available(volume)) {
+			return;
+		}
+		UnlockSecret? keyHandle = key.rawHandle();
+		if (keyHandle == null) {
+			return;
+		}
+		string mapping = volume.mapping();
+		if (unlockCryptActivate(current, descriptor, mapping, keyHandle) > 0 && (!volume.sameAttachment(descriptor) || !LuksVolume.matches(mapping, volume))) {
+			unlockCryptDeactivate(current, mapping);
+		}
+	}
 
-    public void close() { self.handle = null; }
-    public void __del__() { self.close(); }
+	public static bool matches(string mapping, BlockVolume volume) {
+		return BlockVolume.formatNumber(unlockCryptMappingDeviceAt(mapping)) == volume.number;
+	}
+
+	public static void unlock(BlockVolume volume, VolumeInventory inventory, BootPassphrase passphrase) {
+		i32 descriptor = unlockOpenVolumeDescriptor(volume.path());
+		if (descriptor < 0) {
+			return;
+		}
+		try {
+			if (volume.sameAttachment(descriptor) && inventory.available(volume)) {
+				LuksVolume luks = LuksVolume(f"/proc/self/fd/{descriptor}");
+				try {
+					luks.activate(volume, inventory, descriptor, passphrase);
+				} finally {
+					luks.close();
+				}
+			}
+		} finally {
+			unlockCloseDescriptor(descriptor);
+		}
+	}
+
+	@noThrow public void close() {
+		self.handle = null;
+	}
 }

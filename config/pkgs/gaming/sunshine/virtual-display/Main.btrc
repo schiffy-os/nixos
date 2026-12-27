@@ -1,16 +1,25 @@
-import Library.System.CLI;
-import Library.System.FileSystem;
-import ./Display.btrc;
+//! CLI entry point for `sunshine-virtual-display`.
 
-int main(Vector<string> arguments) {
-    try {
-        var args = CLIArgs.from(arguments);
-        if (args.length != 2 || !["start", "stop"].contains(args.get(1))) { throw "Expected display configuration and start or stop"; }
-        var configuration = Path.readJSON(args.get(0));
-        var directory = Environment.get("XDG_RUNTIME_DIR", "/tmp") + "/sunshine-virtual-display";
-        if (FileSystem.mkdirp(directory, 0o700) != 0) { throw "Cannot create virtual display state directory"; }
-        if (args.get(1) == "start") { SunshineDisplay.start(configuration, directory); }
-        else { SunshineDisplay.stop(configuration, directory); }
-        return 0;
-    } catch (string error) { Console.error(error); return 1; }
+import Library.Core.Data.JSON;
+import Library.System.{Directory, Env, File};
+import SunshineVirtualDisplay.Display;
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length != 3 || (arguments[2] != "start" && arguments[2] != "stop")) {
+			throw Error("Expected display configuration and start or stop");
+		}
+		JSONValue configuration = JSON.parse(File.readText(arguments[1]));
+		string directory = Env.getOr("XDG_RUNTIME_DIR", "/tmp") + "/sunshine-virtual-display";
+		Directory.createAll(directory, 0o700);
+		if (arguments[2] == "start") {
+			SunshineDisplay.start(configuration, directory);
+		} else {
+			SunshineDisplay.stop(configuration, directory);
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
 }

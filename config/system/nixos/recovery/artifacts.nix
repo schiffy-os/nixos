@@ -2,9 +2,15 @@
 inputs.btrc.lib.buildPackage pkgs {
   name = "nixos-recovery-artifacts";
   src = pkgs.lib.fileset.toSource {
-    root = ./.;
-    fileset = pkgs.lib.fileset.unions [ ./Artifacts.btrc ./InstallArtifacts.btrc ./Mount.btrc ./signals.h ./btrc.toml ./btrc.lock ];
+    root = ../../..;
+    fileset = pkgs.lib.fileset.unions [
+      ./btrc.toml
+      ./Artifacts.btrc
+      ./Mount.btrc
+      ./bin/artifacts
+      ../../../lib/support
+    ];
   };
-  programs.nixos-recovery-artifacts = "InstallArtifacts.btrc";
+  package = "system/nixos/recovery/bin/artifacts";
   runtimeInputs = [ pkgs.coreutils pkgs.util-linux pkgs.sbsigntool ];
 }

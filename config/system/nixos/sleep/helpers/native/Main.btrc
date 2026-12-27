@@ -1,0 +1,54 @@
+//! CLI entry point for `sleep-lock-native`.
+
+import Library.System.Process;
+import NixosSleepConsole.LockedConsole;
+import SleepLockNative.Authentication;
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (Process.uid() != 0 || Process.effectiveUid() != 0) {
+			throw Error("Session locking requires root");
+		}
+		LockedConsole.disableDumps();
+		Vector<string> args = arguments.sliceFrom(1);
+		if (args.length < 2) {
+			throw Error("Missing session lock operation");
+		}
+		string operation = args[1];
+		if (operation == "authenticate" && (args.length == 3 || args.length == 4)) {
+			if (args.length == 4 && args[3] != "retry") {
+				throw Error("Invalid authentication option");
+			}
+			return AccountAuthentication(args[2], args[0]).check(args.length == 4) ? 0 : 1;
+		}
+		LockedConsole console = LockedConsole();
+		try {
+			if (operation == "secure" && args.length == 2) {
+				console.secure();
+			} else if (operation == "verify" && args.length == 2) {
+				console.verify();
+			} else if (operation == "release" && args.length == 3) {
+				string original = args[2];
+				for (i64 i = 0; i < original.length; i += 1) {
+					u8 digit = original.byteAt(i);
+					if (digit < '0' || digit > '9') {
+						throw Error("Invalid session console");
+					}
+				}
+				i64? vt = original.parseI64();
+				if (vt == null) {
+					throw Error("Invalid session console");
+				}
+				console.unlock(i32(vt));
+			} else {
+				throw Error("Invalid session lock operation");
+			}
+		} finally {
+			console.close();
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

@@ -1,0 +1,25 @@
+//! CLI entry point for `wow-settings`.
+
+import Library.Core.Data.JSON;
+import Library.System.File;
+import Wow.Settings;
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length != 3) {
+			throw Error("Usage: wow-settings <apply|capture> SETTINGS.json");
+		}
+		AddonSettings settings = AddonSettings(JSON.parse(File.readText(arguments[2])));
+		if (arguments[1] == "apply") {
+			settings.apply();
+		} else if (arguments[1] == "capture") {
+			settings.capture();
+		} else {
+			throw Error("Usage: wow-settings <apply|capture> SETTINGS.json");
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(f"wow-settings: {error.message()}");
+		return 1;
+	}
+}

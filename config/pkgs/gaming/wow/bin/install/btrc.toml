@@ -1,0 +1,6 @@
+[package]
+name = "WowInstall"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Wow = { path = "../.." }

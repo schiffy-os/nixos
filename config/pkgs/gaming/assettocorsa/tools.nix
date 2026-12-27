@@ -3,12 +3,12 @@
   name = "assetto-tools";
   sources = [
     ./src
-    ../lib/ModTree.btrc
-    ../steam/src/SteamLibrary.btrc
-    ../steam/src/SteamVdf.btrc
-    ../wine/src/WinePrefix.btrc
+    ./bin/assetto
+    ../lib
+    ../steam/lib
+    ../wine/src
+    ../../../lib/support
   ];
-  programs.assetto = "assettocorsa/src/Main.btrc";
-  buildInputs = [ pkgs.liblzf pkgs.zlib ];
+  packages.assetto = "assettocorsa/bin/assetto";
   runtimeInputs = [ pkgs.coreutils pkgs.procps pkgs.libarchive ];
 }

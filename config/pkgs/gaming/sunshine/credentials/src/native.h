@@ -1,129 +1,50 @@
 #ifndef NIXOS_SUNSHINE_CREDENTIALS_H
 #define NIXOS_SUNSHINE_CREDENTIALS_H
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <pwd.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/random.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
-typedef struct SunshineBytesStorage {
-    unsigned char *bytes;
-    size_t length;
-    int status;
-} *SunshineBytesHandle;
-
-typedef struct SunshineTextStorage {
-    char *text;
-} *SunshineTextHandle;
-
-static inline void sunshineBytesRelease(SunshineBytesHandle handle) {
-    if (!handle) return;
-    if (handle->bytes && handle->length > 0) {
-        explicit_bzero(handle->bytes, handle->length);
-    }
-    free(handle->bytes);
-    free(handle);
-}
-
-static inline int sunshineBytesStatus(SunshineBytesHandle handle) {
-    return handle ? handle->status : -2;
-}
-
-static inline const unsigned char *sunshineBytesData(SunshineBytesHandle handle) {
-    static const unsigned char empty = 0;
-    if (!handle || !handle->bytes) return &empty;
-    return handle->bytes;
-}
-
-static inline int sunshineBytesLength(SunshineBytesHandle handle) {
-    return handle && handle->bytes ? (int)handle->length : 0;
-}
-
-static inline void sunshineTextRelease(SunshineTextHandle handle) {
-    if (!handle) return;
-    free(handle->text);
-    free(handle);
-}
-
-static inline const char *sunshineTextValue(SunshineTextHandle handle) {
-    return handle && handle->text ? handle->text : "";
-}
-
-static inline SunshineTextHandle sunshineGenerateSalt(void) {
-    static const char alphabet[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    SunshineTextHandle handle = calloc(1, sizeof(*handle));
-    if (!handle) return NULL;
-    handle->text = calloc(17, 1);
-    if (!handle->text) {
-        free(handle);
-        return NULL;
-    }
-    size_t written = 0;
-    while (written < 16) {
-        unsigned char byte = 0;
-        if (getrandom(&byte, 1, 0) != 1) {
-            if (errno == EINTR) continue;
-            sunshineTextRelease(handle);
-            return NULL;
-        }
-        // Rejection sampling avoids modulo bias across the 62-character alphabet.
-        if (byte < 248u) {
-            handle->text[written++] = alphabet[byte % 62u];
-        }
-    }
-    return handle;
-}
-
-static inline SunshineBytesHandle sunshineReadDescriptor(int descriptor, int limit) {
-    SunshineBytesHandle handle = calloc(1, sizeof(*handle));
-    if (!handle) return NULL;
-    if (descriptor < 0 || limit < 0) {
-        handle->status = -2;
-        return handle;
-    }
-    size_t capacity = (size_t)limit + 1;
-    handle->bytes = calloc(capacity > 0 ? capacity : 1, 1);
-    if (!handle->bytes) {
-        handle->status = -2;
-        return handle;
-    }
+static inline int sunshineReadDescriptor(int descriptor, unsigned char *out, int limit) {
+    if (descriptor < 0 || !out || limit < 0) return -2;
+    int total = 0;
     unsigned char buffer[4096];
-    while (handle->length <= (size_t)limit) {
+    while (total <= limit) {
         ssize_t count = read(descriptor, buffer, sizeof(buffer));
         if (count == 0) {
             explicit_bzero(buffer, sizeof(buffer));
-            handle->status = 0;
-            return handle;
+            return total;
         }
         if (count < 0) {
             if (errno == EINTR) continue;
             explicit_bzero(buffer, sizeof(buffer));
-            handle->status = -2;
-            return handle;
+            return -2;
         }
-        size_t chunk = (size_t)count;
-        if (handle->length + chunk > (size_t)limit) {
+        if (count > (ssize_t)(limit - total)) {
             explicit_bzero(buffer, sizeof(buffer));
-            handle->status = -3;
-            return handle;
+            return -3;
         }
-        memcpy(handle->bytes + handle->length, buffer, chunk);
-        handle->length += chunk;
+        memcpy(out + total, buffer, (size_t)count);
+        total += (int)count;
     }
     explicit_bzero(buffer, sizeof(buffer));
-    handle->status = -3;
-    return handle;
+    return -3;
 }
 
-static inline SunshineBytesHandle sunshineReadStdin(int limit) {
-    return sunshineReadDescriptor(STDIN_FILENO, limit);
+static inline int sunshineReadStdin(unsigned char *out, int limit) {
+    return sunshineReadDescriptor(STDIN_FILENO, out, limit);
 }
 
 static inline int sunshineOpenStoreDir(const char *path) {
@@ -173,6 +94,24 @@ static inline int sunshineOpenStoreDir(const char *path) {
     return current;
 }
 
+static inline int sunshineAcquireLock(int dirfd) {
+    if (dirfd < 0) return -1;
+    int fd = openat(dirfd, ".credentials.lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    struct stat info;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != getuid() ||
+        info.st_nlink != 1 || (info.st_mode & 0077) != 0) {
+        close(fd);
+        return -1;
+    }
+    while (flock(fd, LOCK_EX) < 0) {
+        if (errno == EINTR) continue;
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 static inline bool sunshineVerifySameDir(int descriptor, const char *path) {
     if (descriptor < 0 || !path) return false;
     struct stat opened;
@@ -183,29 +122,67 @@ static inline bool sunshineVerifySameDir(int descriptor, const char *path) {
         named.st_dev == opened.st_dev;
 }
 
-static inline SunshineBytesHandle sunshineReadLegacyState(int dirfd, int limit) {
-    SunshineBytesHandle missing = calloc(1, sizeof(*missing));
-    if (!missing) return NULL;
-    if (dirfd < 0) {
-        missing->status = -1;
-        return missing;
+static inline int sunshineReadCredentialsFile(int dirfd, unsigned char *out, int limit) {
+    if (dirfd < 0 || !out || limit < 0) return -1;
+    int file = openat(dirfd, "credentials.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (file < 0) {
+        return (errno == ENOENT) ? -4 : -1;
     }
+    struct stat info;
+    if (fstat(file, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != getuid() ||
+        info.st_nlink != 1 || (info.st_mode & 0077) != 0) {
+        close(file);
+        return -1;
+    }
+    int count = sunshineReadDescriptor(file, out, limit);
+    close(file);
+    return count;
+}
+
+static inline bool sunshineReplaceCredentialsFile(int dirfd, const unsigned char *data, int length) {
+    if (dirfd < 0 || !data || length < 0) return false;
+    char tmpName[64];
+    snprintf(tmpName, sizeof(tmpName), ".credentials.tmp.%ld", (long)getpid());
+    unlinkat(dirfd, tmpName, 0);
+    int file = openat(dirfd, tmpName, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (file < 0) return false;
+    int written = 0;
+    while (written < length) {
+        ssize_t n = write(file, data + written, (size_t)(length - written));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            close(file);
+            unlinkat(dirfd, tmpName, 0);
+            return false;
+        }
+        written += (int)n;
+    }
+    bool ok = fsync(file) == 0;
+    if (close(file) != 0) ok = false;
+    if (ok && renameat(dirfd, tmpName, dirfd, "credentials.json") != 0) ok = false;
+    if (!ok) {
+        unlinkat(dirfd, tmpName, 0);
+        return false;
+    }
+    (void)fsync(dirfd);
+    return true;
+}
+
+static inline int sunshineReadLegacyState(int dirfd, unsigned char *out, int limit) {
+    if (dirfd < 0 || !out || limit < 0) return -1;
     int file = openat(dirfd, "sunshine_state.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (file < 0) {
-        missing->status = (errno == ENOENT) ? 1 : -1;
-        return missing;
+        return (errno == ENOENT) ? -4 : -1;
     }
     struct stat info;
     if (fstat(file, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != getuid() ||
         info.st_nlink != 1 || (info.st_mode & 0022) != 0) {
         close(file);
-        missing->status = -1;
-        return missing;
+        return -1;
     }
-    free(missing);
-    SunshineBytesHandle data = sunshineReadDescriptor(file, limit);
+    int count = sunshineReadDescriptor(file, out, limit);
     close(file);
-    return data;
+    return count;
 }
 
 static inline void sunshineCloseDescriptor(int descriptor) {

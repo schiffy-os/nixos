@@ -1,0 +1,32 @@
+[package]
+name = "SleepLockBlank"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosSleepConsole = { path = ".." }
+
+[[native.libraries]]
+os = ["linux"]
+pkg-config = "libdrm"
+modules = ["SleepLockBlank.RawDrm"]
+
+[[native.bindings]]
+module = "SleepLockBlank.RawDrm"
+os = ["linux"]
+header = ["drm.h"]
+symbols = [
+	"displayCardOpen",
+	"displayCardBlank",
+	"displayCardClose",
+	"displayCardRelease",
+]
+
+[native.bindings.resources.DisplayCardNative]
+types = ["DisplayCardStorage"]
+release = "displayCardRelease"
+nullable = true
+
+[native.bindings.overrides]
+displayCardOpen = { status = "none", result = "nullable_handle:DisplayCardNative", parameters = { path = "text" } }
+displayCardBlank = { status = "none" }
+displayCardClose = { status = "none" }

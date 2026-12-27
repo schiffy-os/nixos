@@ -1,0 +1,176 @@
+//! Declaratively configures Steam compatibility tools, launch options, and Steam Input overrides.
+
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.File;
+import NixosSteamLib.{SteamLibrary, SteamVdf};
+import NixosSupport.ArgParser;
+
+/// Applies declarative per-app Steam `config.vdf` and `localconfig.vdf` configuration.
+public class SteamConfiguration {
+	public const SteamLibrary library;
+	public const JSONValue declared;
+	public const string defaultTool;
+	public const string prefix;
+	public const string suffix;
+	public const string wrapper;
+	public const Vector<string> selected;
+	public const bool check; // --check: write nothing, only find out whether anything would be
+	public bool differs = false;
+
+	public SteamConfiguration(ParsedArgs args) {
+		string steamRoot = args.option("--steam-path");
+		string defaultTool = args.option("--default-tool");
+		string appConfigPath = args.option("--app-config");
+		if (steamRoot.isEmpty || defaultTool.isEmpty || appConfigPath.isEmpty) {
+			throw Error("Required: --steam-path PATH --default-tool NAME --app-config JSON [--app-id ID] [--check]");
+		}
+		JSONValue declared = JSON.parse(File.readText(appConfigPath));
+		Map<string, JSONValue>? entries = JSON.asObject(declared);
+		if (entries == null) {
+			throw Error("Required: --steam-path PATH --default-tool NAME --app-config JSON [--app-id ID] [--check]");
+		}
+		for id in entries.keys() {
+			JSONNode entry = JSON.view(entries[id] || JSONValue.Null);
+			if (entry["steamInput"].exists && !entry["steamInput"].isNull) {
+				SteamConfiguration.inputValue(entry["steamInput"].text);
+			}
+		}
+		self.library = SteamLibrary(steamRoot);
+		self.declared = declared;
+		self.defaultTool = defaultTool;
+		self.prefix = args.option("--default-launch-prefix");
+		self.suffix = args.option("--default-launch-suffix");
+		self.wrapper = args.option("--launch-wrapper").trim();
+		self.selected = args.values("--app-id");
+		self.check = args.flag("--check");
+	}
+
+	public static string inputValue(string mode) {
+		if (mode == "disabled") {
+			return "0";
+		}
+		if (mode == "default") {
+			return "1";
+		}
+		if (mode == "enabled") {
+			return "2";
+		}
+		throw Error(f"Invalid Steam Input mode: {mode}");
+	}
+
+	public static JSONValue compatibility(string tool, string priority) {
+		return JSONValue.Object({
+			"name": JSONValue.Text(tool),
+			"config": JSONValue.Text(""),
+			"priority": JSONValue.Text(priority),
+		});
+	}
+
+	public string launchOptions(JSONValue app) {
+		string options = self.gameOptions(app);
+		return self.wrapper.isEmpty ? options : f"{self.wrapper} {options}";
+	}
+
+	public string gameOptions(JSONValue app) {
+		JSONNode node = JSON.view(app);
+		if (node["launchOptions"].exists && !node["launchOptions"].isNull) {
+			return node["launchOptions"].text;
+		}
+		bool inheritDefault = !node["inheritDefaultLaunchOptions"].exists || node["inheritDefaultLaunchOptions"].booleanOr(true);
+		Vector<string> parts = [
+			node["launchPrefix"].textOr(""),
+			inheritDefault ? self.prefix : "",
+			"%command%",
+			inheritDefault ? self.suffix : "",
+			node["launchSuffix"].textOr(""),
+		];
+		Vector<string> words = [];
+		for part in parts {
+			string trimmed = part.trim();
+			if (!trimmed.isEmpty) {
+				words.push(trimmed);
+			}
+		}
+		return string.join(words, " ");
+	}
+
+	public Vector<string> appIds() {
+		Vector<string> ids = [];
+		for game in self.library.games() {
+			string name = JSON.view(game.manifest)["name"].textOr("");
+			if (name == "Steamworks Common Redistributables" || name.startsWith("Proton ") || name.startsWith("Steam Linux Runtime")) {
+				continue;
+			}
+			if (self.selected.isEmpty || self.selected.contains(game.id)) {
+				ids.push(game.id);
+			}
+		}
+		return ids;
+	}
+
+	private void save(string path, JSONValue document, string before) {
+		if (JSON.stringify(document, sortKeys = true) == before) {
+			return;
+		}
+		self.differs = true;
+		if (!self.check) {
+			SteamVdf.save(path, document);
+		}
+	}
+
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
+
+	public void apply() {
+		Vector<string> ids = self.appIds();
+		JSONNode declaredNode = JSON.view(self.declared);
+		string configPath = f"{self.library.root}/config/config.vdf";
+		if (SteamConfiguration.isFile(configPath)) {
+			JSONValue document = SteamVdf.read(configPath);
+			string before = JSON.stringify(document, sortKeys = true);
+			Map<string, JSONValue>? docMap = JSON.asObject(document);
+			if (docMap != null) {
+				Map<string, JSONValue> mapping = SteamVdf.at(docMap, ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"]);
+				// A wildcard priority of 250 also hijacks native Steam runtimes.
+				if (self.selected.isEmpty) {
+					mapping["0"] = SteamConfiguration.compatibility(self.defaultTool, "75");
+				}
+				for id in ids {
+					JSONNode app = declaredNode[id];
+					if (app.kind == JSONTapeKind.Object && app["compatTool"].exists && app["compatTool"].isNull) {
+						continue;
+					}
+					string tool = (app.kind == JSONTapeKind.Object && app["compatTool"].exists) ? app["compatTool"].text : self.defaultTool;
+					mapping[id] = SteamConfiguration.compatibility(tool, "250");
+				}
+				self.save(configPath, document, before);
+			}
+		}
+		for path in self.library.userConfigs() {
+			JSONValue document = SteamVdf.read(path);
+			string before = JSON.stringify(document, sortKeys = true);
+			Map<string, JSONValue>? docMap = JSON.asObject(document);
+			if (docMap != null) {
+				Map<string, JSONValue> root = SteamVdf.section(docMap, "UserLocalConfigStore");
+				Map<string, JSONValue> apps = SteamVdf.at(root, ["Software", "Valve", "Steam", "apps"]);
+				for id in ids {
+					JSONNode appNode = declaredNode[id];
+					JSONValue appVal = appNode.kind == JSONTapeKind.Object ? appNode.value : JSONValue.Object({});
+					Map<string, JSONValue> appSection = SteamVdf.section(apps, id);
+					appSection["LaunchOptions"] = JSONValue.Text(self.launchOptions(appVal));
+					if (appNode.kind == JSONTapeKind.Object && appNode["steamInput"].exists && !appNode["steamInput"].isNull) {
+						// Controller overrides live outside Software/Valve/Steam/apps.
+						Map<string, JSONValue> controller = SteamVdf.at(root, ["apps", id]);
+						controller["UseSteamControllerConfig"] = JSONValue.Text(SteamConfiguration.inputValue(appNode["steamInput"].text));
+					}
+				}
+				self.save(path, document, before);
+			}
+		}
+	}
+}

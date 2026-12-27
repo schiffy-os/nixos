@@ -1,1 +1,0 @@
-{"manifest-hash":"dc8293df0ea0c64f4a468ab8c4b47d3e772f14cf49f4b99895ed620807865df5","packages":[{"dependencies":{},"manifest-hash":"6049b1a6eb9aa9a21a6f9e20204c2df09257b55c2c62b66e14ae19ccc506a31c","name":"nixos_trusted_connections","source":{"path":"."}}],"root":"nixos_trusted_connections","schema":3}

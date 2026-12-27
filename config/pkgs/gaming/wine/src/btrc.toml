@@ -1,0 +1,6 @@
+[package]
+name = "NixosWine"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+GamingLib = { path = "../../lib" }

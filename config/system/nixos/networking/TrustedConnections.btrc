@@ -1,315 +1,414 @@
-import Library.System.FileSystem;
-import Library.System.Process;
+//! NetworkManager trusted-connection evaluation and iptables rule generation.
 
-import ./NetworkPrefix.btrc;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{File, Process};
+import TrustedConnections.NetworkPrefix;
 
-class ConnectionInfo {
-    public string uuid;
-    public string name;
-    public string type;
-    public string zone;
-    public string ssid;
-    public string keyMgmt;
-    public string device;
+/// Metadata for a NetworkManager connection profile.
+public class ConnectionInfo {
+	public const string uuid;
+	public const string name;
+	public const string type;
+	public string zone;
+	public const string ssid;
+	public const string keyMgmt;
+	public const string device;
 
-    public ConnectionInfo(string uuid, string name, string type, string zone, string ssid = "", string keyMgmt = "", string device = "") {
-        self.uuid = uuid;
-        self.name = name;
-        self.type = type;
-        self.zone = zone;
-        self.ssid = ssid;
-        self.keyMgmt = keyMgmt;
-        self.device = device;
-    }
+	public ConnectionInfo(string uuid, string name, string type, string zone, string ssid = "", string keyMgmt = "", string device = "") {
+		self.uuid = uuid;
+		self.name = name;
+		self.type = type;
+		self.zone = zone;
+		self.ssid = ssid;
+		self.keyMgmt = keyMgmt;
+		self.device = device;
+	}
 
-    public bool isPhysical() {
-        return self.type == "802-11-wireless"
-            || self.type == "802-3-ethernet"
-            || self.type == "gsm"
-            || self.type == "cdma";
-    }
+	public bool isPhysical() {
+		return self.type == "802-11-wireless" || self.type == "802-3-ethernet" || self.type == "gsm" || self.type == "cdma";
+	}
 
-    public bool isDefaultTrusted(Vector<string> uuids, Vector<string> wifiSsids) {
-        if (!self.uuid.isEmpty() && uuids.contains(self.uuid)) { return true; }
-        // SSID matching requires WPA2/WPA3 personal auth so open or enterprise evil twins cannot trigger trust.
-        return self.type == "802-11-wireless"
-            && !self.ssid.isEmpty()
-            && wifiSsids.contains(self.ssid)
-            && (self.keyMgmt == "wpa-psk" || self.keyMgmt == "sae");
-    }
+	public bool isDefaultTrusted(Vector<string> uuids, Vector<string> wifiSsids) {
+		if (!self.uuid.isEmpty && uuids.contains(self.uuid)) {
+			return true;
+		}
+		// SSID matching requires WPA2/WPA3 personal auth so open or enterprise evil twins cannot trigger trust.
+		return self.type == "802-11-wireless" && !self.ssid.isEmpty && wifiSsids.contains(self.ssid) && (self.keyMgmt == "wpa-psk" || self.keyMgmt == "sae");
+	}
 
-    public bool isTrusted(Vector<string> uuids, Vector<string> wifiSsids) {
-        if (self.zone == "untrusted") { return false; }
-        if (self.zone == "trusted") { return true; }
-        return self.isDefaultTrusted(uuids, wifiSsids);
-    }
+	public bool isTrusted(Vector<string> uuids, Vector<string> wifiSsids) {
+		if (self.zone == "untrusted") {
+			return false;
+		}
+		if (self.zone == "trusted") {
+			return true;
+		}
+		return self.isDefaultTrusted(uuids, wifiSsids);
+	}
 
-    public string displayName() {
-        return self.name.isEmpty() ? self.uuid : self.name;
-    }
+	public string displayName() {
+		return self.name.isEmpty ? self.uuid : self.name;
+	}
 
-    public string statusLabel(Vector<string> uuids, Vector<string> wifiSsids) {
-        var label = self.displayName();
-        var byDefault = self.isDefaultTrusted(uuids, wifiSsids);
-        if (self.zone == "untrusted") {
-            return byDefault ? f"{label} (untrusted, override)" : f"{label} (untrusted)";
-        }
-        if (self.zone == "trusted") {
-            return byDefault ? f"{label} (trusted, default)" : f"{label} (trusted)";
-        }
-        if (byDefault) { return f"{label} (trusted, default)"; }
-        return f"{label} (untrusted)";
-    }
+	public string statusLabel(Vector<string> uuids, Vector<string> wifiSsids) {
+		string label = self.displayName();
+		bool byDefault = self.isDefaultTrusted(uuids, wifiSsids);
+		if (self.zone == "untrusted") {
+			return byDefault ? f"{label} (untrusted, override)" : f"{label} (untrusted)";
+		}
+		if (self.zone == "trusted") {
+			return byDefault ? f"{label} (trusted, default)" : f"{label} (trusted)";
+		}
+		return byDefault ? f"{label} (trusted, default)" : f"{label} (untrusted)";
+	}
 
-    public string targetZone(bool wantTrusted, Vector<string> uuids, Vector<string> wifiSsids) {
-        var byDefault = self.isDefaultTrusted(uuids, wifiSsids);
-        if (wantTrusted) { return byDefault ? "" : "trusted"; }
-        return byDefault ? "untrusted" : "";
-    }
+	public string targetZone(bool wantTrusted, Vector<string> uuids, Vector<string> wifiSsids) {
+		bool byDefault = self.isDefaultTrusted(uuids, wifiSsids);
+		if (wantTrusted) {
+			return byDefault ? "" : "trusted";
+		}
+		return byDefault ? "untrusted" : "";
+	}
 }
 
-class TrustedRules {
-    public Vector<string> ipv4;
-    public Vector<string> ipv6;
+/// Generated IPv4 and IPv6 iptables rules for the `nixos-trusted` chain.
+public class TrustedRules {
+	public Vector<string> ipv4 = [];
+	public Vector<string> ipv6 = [];
 
-    public TrustedRules() { self.ipv4 = []; self.ipv6 = []; }
+	public TrustedRules() {}
 
-    class string restore(Vector<string> rules) {
-        return "*filter\n:nixos-trusted - [0:0]\n-F nixos-trusted\n" + rules.join("\n") +
-            (rules.isEmpty() ? "" : "\n") + "COMMIT\n";
-    }
+	public static string restore(Vector<string> rules) {
+		return "*filter\n:nixos-trusted - [0:0]\n-F nixos-trusted\n" + string.join(rules, "\n") + (rules.isEmpty ? "" : "\n") + "COMMIT\n";
+	}
 
-    class bool safeInterface(string device) {
-        // iptables treats a trailing '+' as an interface prefix wildcard.
-        if (device.isEmpty() || device.endsWith("+")) { return false; }
-        for (int i = 0; i < device.length; i++) {
-            var c = device[i];
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                  (c >= '0' && c <= '9') || c == '_' || c == '.' || c == ':' || c == '+' || c == '-')) {
-                return false;
-            }
-        }
-        return true;
-    }
+	public static bool safeInterface(string device) {
+		// iptables treats a trailing '+' as an interface prefix wildcard.
+		if (device.isEmpty || device.endsWith("+")) {
+			return false;
+		}
+		for (i64 i = 0; i < device.length; i += 1) {
+			u8 c = device.byteAt(i);
+			bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == ':' || c == '+' || c == '-';
+			if (!ok) {
+				return false;
+			}
+		}
+		return true;
+	}
 
-    class TrustedRules forAddresses(JSONValue addresses, Vector<string> trusted, JSONValue ports, Vector<string> excluded) {
-        if (!addresses.isArray()) { throw "Invalid interface inventory"; }
-        var rules = TrustedRules();
-        for entry in addresses.elements() {
-            var device = entry.get("ifname").asString();
-            if (!trusted.contains(device) || excluded.contains(device) || !TrustedRules.safeInterface(device)) { continue; }
-            Vector<string> networks = [];
-            for address in entry.get("addr_info").elements() {
-                var prefix = NetworkPrefix.fromAddress(address);
-                if (prefix != null) {
-                    var network = prefix.cidr();
-                    if (!networks.contains(network)) { networks.push(network); }
-                }
-            }
-            for network in networks.sorted() {
-                for protocol in ["tcp", "udp"] {
-                    Vector<int> numbers = [];
-                    for port in ports.get(protocol).elements() {
-                        if (!port.isInt() || port.asInt() < 1 || port.asInt() > 65535) { throw "Invalid service port"; }
-                        numbers.push(port.asInt());
-                    }
-                    for port in numbers.distinct().sorted() {
-                        var rule = f"-A nixos-trusted -i {device} -s {network} -p {protocol} --dport {port} -j nixos-fw-accept";
-                        if (network.contains(":")) { rules.ipv6.push(rule); } else { rules.ipv4.push(rule); }
-                    }
-                }
-            }
-        }
-        return rules;
-    }
-
+	public static TrustedRules forAddresses(JSONValue addresses, Vector<string> trusted, JSONValue ports, Vector<string> excluded) {
+		Vector<JSONValue>? list = JSON.asArray(addresses);
+		if (list == null) {
+			throw Error("Invalid interface inventory");
+		}
+		JSONNode portsNode = JSON.view(ports);
+		TrustedRules rules = TrustedRules();
+		for entryVal in list {
+			JSONNode entry = JSON.view(entryVal);
+			string device = entry["ifname"].textOr("");
+			if (!trusted.contains(device) || excluded.contains(device) || !TrustedRules.safeInterface(device)) {
+				continue;
+			}
+			Vector<string> networks = [];
+			if (entry["addr_info"].kind == JSONTapeKind.Array) {
+				for addressNode in entry["addr_info"].items {
+					NetworkPrefix? prefix = NetworkPrefix.fromAddress(addressNode.value);
+					if (prefix != null) {
+						string network = prefix.cidr();
+						if (!networks.contains(network)) {
+							networks.push(network);
+						}
+					}
+				}
+			}
+			networks.sort();
+			for network in networks {
+				for protocol in ["tcp", "udp"] {
+					Vector<i64> numbers = [];
+					if (portsNode[protocol].kind == JSONTapeKind.Array) {
+						for portNode in portsNode[protocol].items {
+							if (portNode.kind != JSONTapeKind.Int || portNode.integer < 1 || portNode.integer > 65535) {
+								throw Error("Invalid service port");
+							}
+							if (!numbers.contains(portNode.integer)) {
+								numbers.push(portNode.integer);
+							}
+						}
+					}
+					numbers.sort();
+					for port in numbers {
+						string rule = f"-A nixos-trusted -i {device} -s {network} -p {protocol} --dport {port} -j nixos-fw-accept";
+						if (network.contains(":")) {
+							rules.ipv6.push(rule);
+						} else {
+							rules.ipv4.push(rule);
+						}
+					}
+				}
+			}
+		}
+		return rules;
+	}
 }
 
-class TrustedConnections {
-    public JSONValue configuration;
+/// Discovers active NetworkManager connections and applies trust policy.
+public class TrustedConnections {
+	public const JSONValue configuration;
 
-    public TrustedConnections(string path) {
-        self.configuration = Path.readJSON(path);
-        if (!self.configuration.isObject()) { throw "Invalid trusted-connections configuration"; }
-    }
+	public TrustedConnections(string path) {
+		JSONValue parsed = JSON.parse(File.readText(path));
+		if (JSON.asObject(parsed) == null) {
+			throw Error("Invalid trusted-connections configuration");
+		}
+		self.configuration = parsed;
+	}
 
-    public Vector<string> configuredUuids() {
-        Vector<string> profiles = [];
-        if (!self.configuration.has("connections")) { return profiles; }
-        var list = self.configuration.get("connections");
-        if (!list.isArray()) { return profiles; }
-        for profile in list.elements() { profiles.push(profile.asString()); }
-        return profiles;
-    }
+	public Vector<string> configuredUuids() {
+		Vector<string> profiles = [];
+		JSONNode list = JSON.view(self.configuration)["connections"];
+		if (list.kind != JSONTapeKind.Array) {
+			return profiles;
+		}
+		for profile in list.items {
+			profiles.push(profile.textOr(""));
+		}
+		return profiles;
+	}
 
-    public Vector<string> configuredWiFi() {
-        Vector<string> ssids = [];
-        if (!self.configuration.has("wifi")) { return ssids; }
-        var list = self.configuration.get("wifi");
-        if (!list.isArray()) { return ssids; }
-        for ssid in list.elements() { ssids.push(ssid.asString()); }
-        return ssids;
-    }
+	public Vector<string> configuredWiFi() {
+		Vector<string> ssids = [];
+		JSONNode list = JSON.view(self.configuration)["wifi"];
+		if (list.kind != JSONTapeKind.Array) {
+			return ssids;
+		}
+		for ssid in list.items {
+			ssids.push(ssid.textOr(""));
+		}
+		return ssids;
+	}
 
-    public ConnectionInfo? inspectProfile(UnixShell shell, string uuid, string device = "") {
-        if (uuid.isEmpty()) { return null; }
-        var quoted = ShellWords.quote(uuid);
-        var basic = shell.run(f"nmcli --get-values connection.id,connection.uuid,connection.type,connection.zone connection show uuid {quoted}", logFailure=false);
-        if (!basic.ok()) { return null; }
-        var lines = Strings.split(basic.stdout(), "\n");
-        if (lines.length < 3) { return null; }
-        var name = lines.get(0).trim();
-        var resolvedUuid = lines.get(1).trim();
-        var type = lines.get(2).trim();
-        var zone = lines.length >= 4 ? lines.get(3).trim() : "";
-        var ssid = "";
-        var keyMgmt = "";
-        if (type == "802-11-wireless") {
-            var ssidResult = shell.run(f"nmcli --get-values 802-11-wireless.ssid connection show uuid {quoted}", logFailure=false);
-            if (ssidResult.ok()) { ssid = ssidResult.stdout().trim(); }
-            var keyResult = shell.run(f"nmcli --get-values 802-11-wireless-security.key-mgmt connection show uuid {quoted}", logFailure=false);
-            if (keyResult.ok()) { keyMgmt = keyResult.stdout().trim(); }
-        }
-        return ConnectionInfo(resolvedUuid.isEmpty() ? uuid : resolvedUuid, name, type, zone, ssid, keyMgmt, device);
-    }
+	public ConnectionInfo? inspectProfile(string uuid, string device = "") {
+		if (uuid.isEmpty) {
+			return null;
+		}
+		ProcessOutput basic = Process.run("nmcli", ["--get-values", "connection.id,connection.uuid,connection.type,connection.zone", "connection", "show", "uuid", uuid]);
+		if (!basic.isSuccess) {
+			return null;
+		}
+		Vector<string> lines = basic.stdout.split("\n");
+		if (lines.length < 3) {
+			return null;
+		}
+		string name = lines[0].trim();
+		string resolvedUuid = lines[1].trim();
+		string type = lines[2].trim();
+		string zone = lines.length >= 4 ? lines[3].trim() : "";
+		string ssid = "";
+		string keyMgmt = "";
+		if (type == "802-11-wireless") {
+			ProcessOutput ssidResult = Process.run("nmcli", ["--get-values", "802-11-wireless.ssid", "connection", "show", "uuid", uuid]);
+			if (ssidResult.isSuccess) {
+				ssid = ssidResult.stdout.trim();
+			}
+			ProcessOutput keyResult = Process.run("nmcli", ["--get-values", "802-11-wireless-security.key-mgmt", "connection", "show", "uuid", uuid]);
+			if (keyResult.isSuccess) {
+				keyMgmt = keyResult.stdout.trim();
+			}
+		}
+		return ConnectionInfo(resolvedUuid.isEmpty ? uuid : resolvedUuid, name, type, zone, ssid, keyMgmt, device);
+	}
 
-    public string defaultRouteDevice(UnixShell shell) {
-        var routes = shell.run("ip -4 -json route show default", logFailure=false);
-        if (!routes.ok() || routes.stdout().trim().isEmpty()) { return ""; }
-        var parsed = JSONValue.parse(routes.stdout());
-        if (!parsed.isArray()) { return ""; }
-        for route in parsed.elements() {
-            if (route.isObject() && route.has("dev")) {
-                var dev = route.get("dev").asString();
-                if (!dev.isEmpty()) { return dev; }
-            }
-        }
-        return "";
-    }
+	public string defaultRouteDevice() {
+		ProcessOutput routes = Process.run("ip", ["-4", "-json", "route", "show", "default"]);
+		if (!routes.isSuccess || routes.stdout.trim().isEmpty) {
+			return "";
+		}
+		JSONNode parsed = JSON.read(routes.stdout);
+		if (parsed.kind != JSONTapeKind.Array) {
+			return "";
+		}
+		for route in parsed.items {
+			if (route.kind == JSONTapeKind.Object) {
+				string dev = route["dev"].textOr("");
+				if (!dev.isEmpty) {
+					return dev;
+				}
+			}
+		}
+		return "";
+	}
 
-    public Vector<ConnectionInfo> activeConnections(UnixShell shell) {
-        Vector<ConnectionInfo> result = [];
-        if (!shell.run("systemctl is-active --quiet NetworkManager.service", logFailure=false).ok()) { return result; }
-        var addresses = JSONValue.parse(shell.run("ip -json address show up", throwOnFailure=true).stdout());
-        var preferred = self.defaultRouteDevice(shell);
-        Vector<string> devices = [];
-        if (!preferred.isEmpty()) { devices.push(preferred); }
-        for entry in addresses.elements() {
-            var device = entry.get("ifname").asString();
-            if (!device.isEmpty() && !devices.contains(device)) { devices.push(device); }
-        }
-        for device in devices {
-            var profile = shell.run(f"nmcli --get-values GENERAL.CON-UUID device show {ShellWords.quote(device)}", logFailure=false);
-            if (!profile.ok()) { continue; }
-            var uuid = profile.stdout().trim();
-            if (uuid.isEmpty()) { continue; }
-            var info = self.inspectProfile(shell, uuid, device);
-            if (info == null || info.type == "loopback") { continue; }
-            result.push(info);
-        }
-        return result;
-    }
+	public Vector<ConnectionInfo> activeConnections() {
+		Vector<ConnectionInfo> result = [];
+		if (Process.runStatus("systemctl", ["is-active", "--quiet", "NetworkManager.service"]) != 0) {
+			return result;
+		}
+		ProcessOutput addrOut = Process.run("ip", ["-json", "address", "show", "up"]);
+		if (!addrOut.isSuccess) {
+			throw Error(f"ip address show failed: {addrOut.stderr.trim()}");
+		}
+		JSONNode addresses = JSON.read(addrOut.stdout);
+		string preferred = self.defaultRouteDevice();
+		Vector<string> devices = [];
+		if (!preferred.isEmpty) {
+			devices.push(preferred);
+		}
+		for entry in addresses.items {
+			string device = entry["ifname"].textOr("");
+			if (!device.isEmpty && !devices.contains(device)) {
+				devices.push(device);
+			}
+		}
+		for device in devices {
+			ProcessOutput profile = Process.run("nmcli", ["--get-values", "GENERAL.CON-UUID", "device", "show", device]);
+			if (!profile.isSuccess) {
+				continue;
+			}
+			string uuid = profile.stdout.trim();
+			if (uuid.isEmpty) {
+				continue;
+			}
+			ConnectionInfo? info = self.inspectProfile(uuid, device);
+			if (info == null || info.type == "loopback") {
+				continue;
+			}
+			result.push(info);
+		}
+		return result;
+	}
 
-    public ConnectionInfo? primaryConnection(UnixShell shell) {
-        var active = self.activeConnections(shell);
-        for info in active {
-            if (info.isPhysical()) { return info; }
-        }
-        if (active.length > 0) { return active.get(0); }
-        return null;
-    }
+	public ConnectionInfo? primaryConnection() {
+		Vector<ConnectionInfo> active = self.activeConnections();
+		for info in active {
+			if (info.isPhysical()) {
+				return info;
+			}
+		}
+		return active.isEmpty ? null : active[0];
+	}
 
-    public ConnectionInfo resolveTarget(UnixShell shell, string target) {
-        if (target.isEmpty()) {
-            var primary = self.primaryConnection(shell);
-            if (primary == null) { throw "No active network connection"; }
-            return primary;
-        }
-        for info in self.activeConnections(shell) {
-            if (info.uuid == target || info.name == target) { return info; }
-        }
-        var quoted = ShellWords.quote(target);
-        var byUuid = shell.run(f"nmcli --get-values connection.uuid connection show uuid {quoted}", logFailure=false);
-        if (byUuid.ok() && !byUuid.stdout().trim().isEmpty()) {
-            var info = self.inspectProfile(shell, byUuid.stdout().trim());
-            if (info != null) { return info; }
-        }
-        var byId = shell.run(f"nmcli --get-values connection.uuid connection show id {quoted}", logFailure=false);
-        if (byId.ok()) {
-            Vector<string> matches = [];
-            for line in Strings.split(byId.stdout(), "\n") {
-                var trimmed = line.trim();
-                if (!trimmed.isEmpty()) { matches.push(trimmed); }
-            }
-            if (matches.length > 1) { throw f"Multiple NetworkManager connections match '{target}'; specify a UUID"; }
-            if (matches.length == 1) {
-                var info = self.inspectProfile(shell, matches.get(0));
-                if (info != null) { return info; }
-            }
-        }
-        throw f"Unknown NetworkManager connection '{target}'";
-    }
+	public ConnectionInfo resolveTarget(string target) {
+		if (target.isEmpty) {
+			ConnectionInfo? primary = self.primaryConnection();
+			if (primary == null) {
+				throw Error("No active network connection");
+			}
+			return primary;
+		}
+		for info in self.activeConnections() {
+			if (info.uuid == target || info.name == target) {
+				return info;
+			}
+		}
+		ProcessOutput byUuid = Process.run("nmcli", ["--get-values", "connection.uuid", "connection", "show", "uuid", target]);
+		if (byUuid.isSuccess && !byUuid.stdout.trim().isEmpty) {
+			ConnectionInfo? info = self.inspectProfile(byUuid.stdout.trim());
+			if (info != null) {
+				return info;
+			}
+		}
+		ProcessOutput byId = Process.run("nmcli", ["--get-values", "connection.uuid", "connection", "show", "id", target]);
+		if (byId.isSuccess) {
+			Vector<string> matches = [];
+			for line in byId.stdout.split("\n") {
+				string trimmed = line.trim();
+				if (!trimmed.isEmpty) {
+					matches.push(trimmed);
+				}
+			}
+			if (matches.length > 1) {
+				throw Error(f"Multiple NetworkManager connections match '{target}'; specify a UUID");
+			}
+			if (matches.length == 1) {
+				ConnectionInfo? info = self.inspectProfile(matches[0]);
+				if (info != null) {
+					return info;
+				}
+			}
+		}
+		throw Error(f"Unknown NetworkManager connection '{target}'");
+	}
 
-    public string statusText(string target = "") {
-        var shell = UnixShell();
-        var uuids = self.configuredUuids();
-        var wifi = self.configuredWiFi();
-        if (!target.isEmpty()) {
-            return self.resolveTarget(shell, target).statusLabel(uuids, wifi);
-        }
-        var active = self.activeConnections(shell);
-        Vector<ConnectionInfo> selected = [];
-        for info in active {
-            if (info.isPhysical()) { selected.push(info); }
-        }
-        if (selected.isEmpty()) { selected = active; }
-        if (selected.isEmpty()) { return "disconnected"; }
-        Vector<string> labels = [];
-        for info in selected { labels.push(info.statusLabel(uuids, wifi)); }
-        return labels.join(", ");
-    }
+	public string statusText(string target = "") {
+		Vector<string> uuids = self.configuredUuids();
+		Vector<string> wifi = self.configuredWiFi();
+		if (!target.isEmpty) {
+			return self.resolveTarget(target).statusLabel(uuids, wifi);
+		}
+		Vector<ConnectionInfo> active = self.activeConnections();
+		Vector<ConnectionInfo> selected = [];
+		for info in active {
+			if (info.isPhysical()) {
+				selected.push(info);
+			}
+		}
+		if (selected.isEmpty) {
+			selected = active;
+		}
+		if (selected.isEmpty) {
+			return "disconnected";
+		}
+		Vector<string> labels = [];
+		for info in selected {
+			labels.push(info.statusLabel(uuids, wifi));
+		}
+		return string.join(labels, ", ");
+	}
 
-    public bool isTrustedTarget(string target = "") {
-        var shell = UnixShell();
-        var uuids = self.configuredUuids();
-        var wifi = self.configuredWiFi();
-        if (!target.isEmpty()) {
-            return self.resolveTarget(shell, target).isTrusted(uuids, wifi);
-        }
-        var primary = self.primaryConnection(shell);
-        if (primary == null) { return false; }
-        return primary.isTrusted(uuids, wifi);
-    }
+	public bool isTrustedTarget(string target = "") {
+		Vector<string> uuids = self.configuredUuids();
+		Vector<string> wifi = self.configuredWiFi();
+		if (!target.isEmpty) {
+			return self.resolveTarget(target).isTrusted(uuids, wifi);
+		}
+		ConnectionInfo? primary = self.primaryConnection();
+		return primary != null && primary.isTrusted(uuids, wifi);
+	}
 
-    public string setTrust(string mode, string target = "") {
-        var shell = UnixShell();
-        var uuids = self.configuredUuids();
-        var wifi = self.configuredWiFi();
-        var info = self.resolveTarget(shell, target);
-        bool wantTrusted = !info.isTrusted(uuids, wifi);
-        if (mode == "trust") { wantTrusted = true; }
-        else if (mode == "untrust") { wantTrusted = false; }
-        var nextZone = info.targetZone(wantTrusted, uuids, wifi);
-        shell.run(f"nmcli connection modify uuid {ShellWords.quote(info.uuid)} connection.zone {ShellWords.quote(nextZone)}", throwOnFailure=true);
-        info.zone = nextZone;
-        return info.statusLabel(uuids, wifi);
-    }
+	public string setTrust(string mode, string target = "") {
+		Vector<string> uuids = self.configuredUuids();
+		Vector<string> wifi = self.configuredWiFi();
+		ConnectionInfo info = self.resolveTarget(target);
+		bool wantTrusted = !info.isTrusted(uuids, wifi);
+		if (mode == "trust") {
+			wantTrusted = true;
+		} else if (mode == "untrust") {
+			wantTrusted = false;
+		}
+		string nextZone = info.targetZone(wantTrusted, uuids, wifi);
+		ProcessOutput result = Process.run("nmcli", ["connection", "modify", "uuid", info.uuid, "connection.zone", nextZone]);
+		if (!result.isSuccess) {
+			throw Error(f"nmcli modify failed: {result.stderr.trim()}");
+		}
+		info.zone = nextZone;
+		return info.statusLabel(uuids, wifi);
+	}
 
-    public TrustedRules current(Vector<string> excluded) {
-        var shell = UnixShell();
-        // Avoid D-Bus activation of NM while it waits for network-pre.target.
-        if (!shell.run("systemctl is-active --quiet NetworkManager.service", logFailure=false).ok()) { return TrustedRules(); }
-        var addresses = JSONValue.parse(shell.run("ip -json address show up", throwOnFailure=true).stdout());
-        var uuids = self.configuredUuids();
-        var wifi = self.configuredWiFi();
-        Vector<string> trusted = [];
-        for entry in addresses.elements() {
-            var device = entry.get("ifname").asString();
-            var profile = shell.run(f"nmcli --get-values GENERAL.CON-UUID device show {ShellWords.quote(device)}", logFailure=false);
-            if (!profile.ok()) { continue; }
-            var info = self.inspectProfile(shell, profile.stdout().trim(), device);
-            if (info != null && info.isTrusted(uuids, wifi)) { trusted.push(device); }
-        }
-        return TrustedRules.forAddresses(addresses, trusted, self.configuration.get("ports"), excluded);
-    }
+	public TrustedRules current(Vector<string> excluded) {
+		// Avoid D-Bus activation of NM while it waits for network-pre.target.
+		if (Process.runStatus("systemctl", ["is-active", "--quiet", "NetworkManager.service"]) != 0) {
+			return TrustedRules();
+		}
+		ProcessOutput addrOut = Process.run("ip", ["-json", "address", "show", "up"]);
+		if (!addrOut.isSuccess) {
+			throw Error(f"ip address show failed: {addrOut.stderr.trim()}");
+		}
+		JSONValue addresses = JSON.parse(addrOut.stdout);
+		Vector<string> uuids = self.configuredUuids();
+		Vector<string> wifi = self.configuredWiFi();
+		Vector<string> trusted = [];
+		for entry in JSON.view(addresses).items {
+			string device = entry["ifname"].textOr("");
+			ProcessOutput profile = Process.run("nmcli", ["--get-values", "GENERAL.CON-UUID", "device", "show", device]);
+			if (!profile.isSuccess) {
+				continue;
+			}
+			ConnectionInfo? info = self.inspectProfile(profile.stdout.trim(), device);
+			if (info != null && info.isTrusted(uuids, wifi)) {
+				trusted.push(device);
+			}
+		}
+		return TrustedRules.forAddresses(addresses, trusted, JSON.view(self.configuration)["ports"].value, excluded);
+	}
 }

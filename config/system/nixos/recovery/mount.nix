@@ -57,11 +57,17 @@ let
 in
 (inputs.btrc.lib.buildPackage pkgs) {
   name = "nixos-mount";
-  src = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.unions [ ./Main.btrc ./Mount.btrc ./Artifacts.btrc ./signals.h ./btrc.toml ./btrc.lock ];
+  src = pkgs.lib.fileset.toSource {
+    root = ../../..;
+    fileset = pkgs.lib.fileset.unions [
+      ./btrc.toml
+      ./Mount.btrc
+      ./Artifacts.btrc
+      ./bin/mount
+      ../../../lib/support
+    ];
   };
-  programs.nixos-mount = "Main.btrc";
+  package = "system/nixos/recovery/bin/mount";
   runtimeInputs = with pkgs; [ btrfs-progs coreutils cryptsetup util-linux ];
   wrapperArgs = [ "--add-flags" (lib.escapeShellArg plan) ];
 }

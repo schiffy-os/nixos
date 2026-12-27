@@ -1,189 +1,304 @@
-import Library.System.Terminal.Console;
-import Library.Crypto.Hash;
-import Library.System.FileSystem;
-import Library.System.Process;
+//! Stages, signs, verifies, and atomically installs recovery boot artifacts.
 
-class RecoveryArtifacts {
-    public JSONValue plan;
-    public Vector<string> staged = [];
-    public Vector<string> targets = [];
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Core.Time.Clock;
+import Library.Crypto.SHA256;
+import Library.System.{Directory, File, Path, Process, SignalListener};
 
-    public RecoveryArtifacts(JSONValue plan) {
-        if (!plan.isObject() || !plan.get("artifacts").isArray() || plan.get("artifacts").elements().isEmpty()) { throw "Invalid recovery artifact plan"; }
-        self.plan = plan;
-        for root in [self.boot(), self.recovery()] {
-            if (!root.startsWith("/") || root == "/" || Strings.split(root, "/").contains("..")) { throw "Invalid recovery mount point"; }
-        }
-        Vector<string> destinations = [];
-        for artifact in plan.get("artifacts").elements() {
-            var target = artifact.get("target").asString();
-            self.requireTarget(target);
-            if (destinations.contains(target) || artifact.get("source").asString().isEmpty()) { throw "Duplicate or incomplete recovery artifact"; }
-            destinations.push(target);
-        }
-        for obsolete in plan.get("obsolete").elements() {
-            self.requireTarget(obsolete.asString());
-            if (destinations.contains(obsolete.asString())) { throw "Recovery artifact also selected for deletion"; }
-        }
-    }
+const i64 FULL_CHECK_SECONDS = 604800; // every byte is read again weekly
 
-    public string boot() { return self.plan.get("boot").asString(); }
-    public string recovery() { return self.plan.get("recovery").asString(); }
-    public bool signing() { return self.plan.get("signingRequired").asBool(); }
-    public string publicKey() { return self.plan.get("publicKey").asString(); }
-    public string privateKey() { return self.plan.get("privateKey").asString(); }
+/// Manages recovery UKI/EFI artifacts across `/boot` and `/recovery`.
+public class RecoveryArtifacts {
+	public const JSONValue plan;
+	public Vector<string> staged = [];
+	public Vector<string> targets = [];
+	private SignalListener? signals;
+	private bool interrupted = false;
 
-    public void requireTarget(string target) {
-        if ((!target.startsWith(self.boot() + "/") && !target.startsWith(self.recovery() + "/")) ||
-            Strings.split(target, "/").contains("..")) { throw f"Recovery artifact escapes its mount: {target}"; }
-    }
+	public RecoveryArtifacts(JSONValue plan, SignalListener? signals = null) {
+		JSONNode node = JSON.view(plan);
+		if (node.kind != JSONTapeKind.Object || node["artifacts"].kind != JSONTapeKind.Array || node["artifacts"].items.length == 0) {
+			throw Error("Invalid recovery artifact plan");
+		}
+		self.plan = plan;
+		self.signals = signals;
+		for root in [self.boot(), self.recovery()] {
+			if (!root.startsWith("/") || root == "/" || root.split("/").contains("..")) {
+				throw Error("Invalid recovery mount point");
+			}
+		}
+		Vector<string> destinations = [];
+		for artifact in node["artifacts"].items {
+			string target = artifact["target"].textOr("");
+			self.requireTarget(target);
+			if (destinations.contains(target) || artifact["source"].textOr("").isEmpty) {
+				throw Error("Duplicate or incomplete recovery artifact");
+			}
+			destinations.push(target);
+		}
+		if (node["obsolete"].kind == JSONTapeKind.Array) {
+			for obsolete in node["obsolete"].items {
+				string target = obsolete.textOr("");
+				self.requireTarget(target);
+				if (destinations.contains(target)) {
+					throw Error("Recovery artifact also selected for deletion");
+				}
+			}
+		}
+	}
 
-    class void handleInterruptions() {
-        recoveryArtifactsHandleInterruptions();
-    }
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
 
-    class int caughtSignal() {
-        return recoveryArtifactsCaughtSignal();
-    }
+	static void removeIfExists(string path) {
+		try {
+			File.remove(path);
+		} catch (PlatformError ignored) {}
+	}
 
-    class void checkInterrupted() {
-        if (recoveryArtifactsCaughtSignal() != 0) { throw "Recovery artifact installation interrupted"; }
-    }
+	public string boot() {
+		return JSON.view(self.plan)["boot"].textOr("");
+	}
 
-    class void require(string command) {
-        RecoveryArtifacts.checkInterrupted();
-        UnixShell().run(command, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
-        RecoveryArtifacts.checkInterrupted();
-    }
+	public string recovery() {
+		return JSON.view(self.plan)["recovery"].textOr("");
+	}
 
-    public bool ready(bool strict) {
-        var guard = self.plan.get("bootSafety").asString();
-        if (!guard.isEmpty()) { RecoveryArtifacts.require(ShellWords.quote(guard)); }
-        var shell = UnixShell();
-        if (!shell.run(f"mountpoint -q {ShellWords.quote(self.boot())}", logFailure=false).ok() ||
-            !shell.run(f"mountpoint -q {ShellWords.quote(self.recovery())}", logFailure=false).ok()) {
-            if (strict) { throw "Recovery and boot filesystems must both be mounted"; }
-            Console.error("Skipping recovery boot artifacts because a filesystem is not mounted.");
-            return false;
-        }
-        return self.credentialsReady(strict);
-    }
+	public bool signing() {
+		return JSON.view(self.plan)["signingRequired"].booleanOr(false);
+	}
 
-    public bool credentialsReady(bool strict) {
-        if (self.signing() && (!FileSystem.isFile(self.publicKey()) || !FileSystem.isFile(self.privateKey()))) {
-            if (strict) { throw "Secure-Boot recovery artifacts require the sbctl db certificate and private key"; }
-            Console.error("Skipping Secure-Boot recovery artifacts because sbctl db keys are not available yet.");
-            return false;
-        }
-        return true;
-    }
+	public string publicKey() {
+		return JSON.view(self.plan)["publicKey"].textOr("");
+	}
 
-    public string manifest() {
-        var result = self.plan.stringify() + "\n";
-        if (self.signing()) { result = result + UnixShell().run(f"sha256sum {ShellWords.quote(self.publicKey())}", throwOnFailure=true).stdout(); }
-        return result;
-    }
+	public string privateKey() {
+		return JSON.view(self.plan)["privateKey"].textOr("");
+	}
 
-    public bool current(string manifest) {
-        var installed = self.recovery() + "/.nixos-recovery-artifacts.manifest";
-        var checksums = self.recovery() + "/.nixos-recovery-checksums";
-        if (!FileSystem.isFile(installed) || Path.readAll(installed) != manifest || !FileSystem.isFile(checksums)) { return false; }
-        for artifact in self.plan.get("artifacts").elements() {
-            var target = artifact.get("target").asString();
-            if (!FileSystem.isFile(target)) { return false; }
-            if (artifact.get("signed").asBool() && !UnixShell().run(
-                f"sbverify --cert {ShellWords.quote(self.publicKey())} {ShellWords.quote(target)}", logFailure=false).ok()) { return false; }
-        }
-        return UnixShell().run(f"sha256sum --check --status {ShellWords.quote(checksums)}", logFailure=false).ok();
-    }
+	public void requireTarget(string target) {
+		if ((!target.startsWith(self.boot() + "/") && !target.startsWith(self.recovery() + "/")) || target.split("/").contains("..")) {
+			throw Error(f"Recovery artifact escapes its mount: {target}");
+		}
+	}
 
-    class long long fullCheckSeconds() { return 604800LL; }  // every byte is read again weekly
+	public void checkInterrupted() {
+		if (self.signals?.next(0) != null) {
+			self.interrupted = true;
+		}
+		if (self.interrupted) {
+			throw Error("Recovery artifact installation interrupted");
+		}
+	}
 
-    public string stampFile() { return self.recovery() + "/.nixos-recovery-stamp"; }
+	void requireProgram(string program, Vector<string> args) {
+		self.checkInterrupted();
+		ChildProcess child = Process.spawn(program, args);
+		i32 code = 1;
+		try {
+			code = child.wait();
+		} finally {
+			child.close();
+		}
+		self.checkInterrupted();
+		if (code != 0) {
+			throw Error(f"{program} failed with exit code {code}");
+		}
+	}
 
-    public string shape(string manifest) {  // empty when something is missing
-        Vector<string> lines = [SHA256.digest(manifest)];
-        Vector<string> files = [self.recovery() + "/.nixos-recovery-artifacts.manifest", self.recovery() + "/.nixos-recovery-checksums"];
-        for artifact in self.plan.get("artifacts").elements() { files.push(artifact.get("target").asString()); }
-        for file in files {
-            var status = FileSystem.stat(file);
-            if (!status.isFile()) { return ""; }
-            lines.push(f"{status.size} {status.mtimeSeconds} {file}");
-        }
-        return lines.join("\n") + "\n";
-    }
+	public bool ready(bool strict) {
+		string guard = JSON.view(self.plan)["bootSafety"].textOr("");
+		if (!guard.isEmpty) {
+			self.requireProgram(guard, []);
+		}
+		if (Process.runStatus("mountpoint", ["-q", self.boot()]) != 0 || Process.runStatus("mountpoint", ["-q", self.recovery()]) != 0) {
+			if (strict) {
+				throw Error("Recovery and boot filesystems must both be mounted");
+			}
+			Console.printError("Skipping recovery boot artifacts because a filesystem is not mounted.");
+			return false;
+		}
+		return self.credentialsReady(strict);
+	}
 
-    public bool unchanged(string manifest, long long now) {  // same plan, sizes and times as when last read in full
-        if (!FileSystem.isFile(self.stampFile())) { return false; }
-        var stamp = Path.readAll(self.stampFile());
-        var firstLine = stamp.indexOf("\n");
-        var shape = self.shape(manifest);
-        if (firstLine <= 0 || shape.isEmpty() || stamp.substring(firstLine + 1, stamp.length - firstLine - 1) != shape) { return false; }
-        var age = now - stamp.substring(0, firstLine).toLong();
-        return age >= 0LL && age < RecoveryArtifacts.fullCheckSeconds();
-    }
+	public bool credentialsReady(bool strict) {
+		if (self.signing() && (!RecoveryArtifacts.isFile(self.publicKey()) || !RecoveryArtifacts.isFile(self.privateKey()))) {
+			if (strict) {
+				throw Error("Secure-Boot recovery artifacts require the sbctl db certificate and private key");
+			}
+			Console.printError("Skipping Secure-Boot recovery artifacts because sbctl db keys are not available yet.");
+			return false;
+		}
+		return true;
+	}
 
-    public void remember(string manifest, long long now) {
-        var shape = self.shape(manifest);
-        if (shape.isEmpty() || !FileSystem.writeAtomic(self.stampFile(), f"{now}\n{shape}", 0o600)) { FileSystem.removeIfExists(self.stampFile()); }  // no stamp: the next run reads everything
-    }
+	public string manifest() {
+		string result = JSON.stringify(self.plan, sortKeys = true) + "\n";
+		if (self.signing()) {
+			ProcessOutput sum = Process.run("sha256sum", [self.publicKey()]);
+			if (!sum.isSuccess) {
+				throw Error(f"sha256sum failed: {sum.stderr.trim()}");
+			}
+			result = result + sum.stdout;
+		}
+		return result;
+	}
 
-    public void stage(string source, string target) {
-        RecoveryArtifacts.require(f"mkdir -p {ShellWords.quote(PathTools.dirname(target))}");
-        var temporary = UnixShell().run(f"mktemp {ShellWords.quote(target + ".XXXXXX")}", throwOnFailure=true).stdout().trim();
-        self.staged.push(temporary);
-        self.targets.push(target);
-        RecoveryArtifacts.require(f"install -m 0644 {ShellWords.quote(source)} {ShellWords.quote(temporary)}");
-        RecoveryArtifacts.require(f"sync -f {ShellWords.quote(temporary)}");
-    }
+	public bool current(string manifest) {
+		string installed = self.recovery() + "/.nixos-recovery-artifacts.manifest";
+		string checksums = self.recovery() + "/.nixos-recovery-checksums";
+		if (!RecoveryArtifacts.isFile(installed) || File.readText(installed) != manifest || !RecoveryArtifacts.isFile(checksums)) {
+			return false;
+		}
+		for artifact in JSON.view(self.plan)["artifacts"].items {
+			string target = artifact["target"].textOr("");
+			if (!RecoveryArtifacts.isFile(target)) {
+				return false;
+			}
+			if (artifact["signed"].booleanOr(false) && Process.runStatus("sbverify", ["--cert", self.publicKey(), target]) != 0) {
+				return false;
+			}
+		}
+		return Process.runStatus("sha256sum", ["--check", "--status", checksums]) == 0;
+	}
 
-    public void install(long long at = -1LL) {
-        var manifest = self.manifest();
-        var now = at >= 0LL ? at : DateTime.now().toUnix();
-        if (self.unchanged(manifest, now)) { print("Recovery boot artifacts unchanged since they were last read in full."); return; }
-        var alreadyCurrent = self.current(manifest);
-        RecoveryArtifacts.checkInterrupted();
-        if (alreadyCurrent) {
-            self.remember(manifest, now);
-            print("Recovery boot artifacts already current.");
-            return;
-        }
-        FileSystem.removeIfExists(self.stampFile());  // nothing vouches for files about to be replaced
-        var created = FileSystem.createTemporaryDirectory("nixos-recovery-sign");
-        if (!created.ok()) { throw "Cannot create recovery staging directory"; }
-        var scratch = created.value();
-        self.staged = []; self.targets = [];
-        try {
-            for artifact in self.plan.get("artifacts").elements() {
-                var source = artifact.get("source").asString();
-                if (artifact.get("signed").asBool()) {
-                    var signedFile = scratch.path() + "/signed";
-                    RecoveryArtifacts.require(f"sbsign --key {ShellWords.quote(self.privateKey())} --cert {ShellWords.quote(self.publicKey())} --output {ShellWords.quote(signedFile)} {ShellWords.quote(source)}");
-                    RecoveryArtifacts.require(f"sbverify --cert {ShellWords.quote(self.publicKey())} {ShellWords.quote(signedFile)}");
-                    source = signedFile;
-                }
-                self.stage(source, artifact.get("target").asString());
-            }
-            // Every payload is staged and verified before any bootable file is
-            // replaced. A signed UKI is complete within its single rename.
-            for (int i = 0; i < self.staged.length; i++) {
-                RecoveryArtifacts.require(f"mv -f {ShellWords.quote(self.staged.get(i))} {ShellWords.quote(self.targets.get(i))}");
-            }
-            RecoveryArtifacts.require(f"sync -f {ShellWords.quote(self.boot())}");
-            RecoveryArtifacts.require(f"sync -f {ShellWords.quote(self.recovery())}");
-            for obsolete in self.plan.get("obsolete").elements() { RecoveryArtifacts.require(f"rm -f {ShellWords.quote(obsolete.asString())}"); }
-            Vector<string> quoted = [];
-            for target in self.targets { quoted.push(ShellWords.quote(target)); }
-            var checksums = UnixShell().run("sha256sum " + quoted.join(" "), throwOnFailure=true).stdout();
-            var checksumsFile = scratch.path() + "/checksums";
-            var manifestFile = scratch.path() + "/manifest";
-            if (!Path.writeAll(checksumsFile, checksums) || !Path.writeAll(manifestFile, manifest)) { throw "Cannot write recovery artifact metadata"; }
-            RecoveryArtifacts.require(f"install -m 0600 {ShellWords.quote(checksumsFile)} {ShellWords.quote(self.recovery() + "/.nixos-recovery-checksums")}");
-            RecoveryArtifacts.require(f"install -m 0600 {ShellWords.quote(manifestFile)} {ShellWords.quote(self.recovery() + "/.nixos-recovery-artifacts.manifest")}");
-            self.remember(manifest, now);
-        } finally {
-            for temporary in self.staged { FileSystem.removeIfExists(temporary); }
-            scratch.close();
-        }
-    }
+	public static i64 fullCheckSeconds() {
+		return FULL_CHECK_SECONDS;
+	}
+
+	public string stampFile() {
+		return self.recovery() + "/.nixos-recovery-stamp";
+	}
+
+	public string shape(string manifest) { // empty when something is missing
+		Vector<string> lines = [SHA256.hashStringHex(manifest)];
+		Vector<string> files = [self.recovery() + "/.nixos-recovery-artifacts.manifest", self.recovery() + "/.nixos-recovery-checksums"];
+		for artifact in JSON.view(self.plan)["artifacts"].items {
+			files.push(artifact["target"].textOr(""));
+		}
+		for file in files {
+			try {
+				FileInfo status = File.info(file);
+				if (!status.isFile) {
+					return "";
+				}
+				lines.push(f"{status.size} {status.modifiedSec} {file}");
+			} catch (PlatformError ignored) {
+				return "";
+			}
+		}
+		return string.join(lines, "\n") + "\n";
+	}
+
+	public bool unchanged(string manifest, i64 now) { // same plan, sizes and times as when last read in full
+		if (!RecoveryArtifacts.isFile(self.stampFile())) {
+			return false;
+		}
+		string stamp = File.readText(self.stampFile());
+		i64 firstLine = stamp.indexOf("\n");
+		string shape = self.shape(manifest);
+		if (firstLine <= 0 || shape.isEmpty || stamp.sliceFrom(firstLine + 1) != shape) {
+			return false;
+		}
+		i64? recorded = stamp.slice(0, firstLine).parseI64();
+		if (recorded == null) {
+			return false;
+		}
+		i64 age = now - recorded;
+		return age >= 0 && age < FULL_CHECK_SECONDS;
+	}
+
+	public void remember(string manifest, i64 now) {
+		string shape = self.shape(manifest);
+		if (shape.isEmpty) {
+			RecoveryArtifacts.removeIfExists(self.stampFile());
+			return;
+		}
+		try {
+			File.atomicWriteText(self.stampFile(), f"{now}\n{shape}", 0o600);
+		} catch (IError ignored) {
+			RecoveryArtifacts.removeIfExists(self.stampFile()); // no stamp: the next run reads everything
+		}
+	}
+
+	public void stage(string source, string target) {
+		self.requireProgram("mkdir", ["-p", Path.parent(target)]);
+		ProcessOutput mktemp = Process.run("mktemp", [target + ".XXXXXX"]);
+		if (!mktemp.isSuccess) {
+			throw Error(f"mktemp failed: {mktemp.stderr.trim()}");
+		}
+		string temporary = mktemp.stdout.trim();
+		self.staged.push(temporary);
+		self.targets.push(target);
+		self.requireProgram("install", ["-m", "0644", source, temporary]);
+		self.requireProgram("sync", ["-f", temporary]);
+	}
+
+	public void install(i64 at = -1) {
+		string manifest = self.manifest();
+		i64 now = at >= 0 ? at : Clock.unixSeconds();
+		if (self.unchanged(manifest, now)) {
+			Console.print("Recovery boot artifacts unchanged since they were last read in full.");
+			return;
+		}
+		bool alreadyCurrent = self.current(manifest);
+		self.checkInterrupted();
+		if (alreadyCurrent) {
+			self.remember(manifest, now);
+			Console.print("Recovery boot artifacts already current.");
+			return;
+		}
+		RecoveryArtifacts.removeIfExists(self.stampFile()); // nothing vouches for files about to be replaced
+		string scratch = Directory.makeTempDir("nixos-recovery-sign-");
+		self.staged = [];
+		self.targets = [];
+		try {
+			JSONNode planNode = JSON.view(self.plan);
+			for artifact in planNode["artifacts"].items {
+				string source = artifact["source"].textOr("");
+				if (artifact["signed"].booleanOr(false)) {
+					string signedFile = Path.join(scratch, "signed");
+					self.requireProgram("sbsign", ["--key", self.privateKey(), "--cert", self.publicKey(), "--output", signedFile, source]);
+					self.requireProgram("sbverify", ["--cert", self.publicKey(), signedFile]);
+					source = signedFile;
+				}
+				self.stage(source, artifact["target"].textOr(""));
+			}
+			// Every payload is staged and verified before any bootable file is
+			// replaced. A signed UKI is complete within its single rename.
+			for (i64 i = 0; i < self.staged.length; i += 1) {
+				self.requireProgram("mv", ["-f", self.staged[i], self.targets[i]]);
+			}
+			self.requireProgram("sync", ["-f", self.boot()]);
+			self.requireProgram("sync", ["-f", self.recovery()]);
+			if (planNode["obsolete"].kind == JSONTapeKind.Array) {
+				for obsolete in planNode["obsolete"].items {
+					self.requireProgram("rm", ["-f", obsolete.textOr("")]);
+				}
+			}
+			ProcessOutput sum = Process.run("sha256sum", self.targets);
+			if (!sum.isSuccess) {
+				throw Error(f"sha256sum failed: {sum.stderr.trim()}");
+			}
+			string checksumsFile = Path.join(scratch, "checksums");
+			string manifestFile = Path.join(scratch, "manifest");
+			File.writeText(checksumsFile, sum.stdout);
+			File.writeText(manifestFile, manifest);
+			self.requireProgram("install", ["-m", "0600", checksumsFile, self.recovery() + "/.nixos-recovery-checksums"]);
+			self.requireProgram("install", ["-m", "0600", manifestFile, self.recovery() + "/.nixos-recovery-artifacts.manifest"]);
+			self.remember(manifest, now);
+		} finally {
+			for temporary in self.staged {
+				RecoveryArtifacts.removeIfExists(temporary);
+			}
+			try {
+				Directory.removeAll(scratch);
+			} catch (IError ignored) {}
+		}
+	}
 }

@@ -1,0 +1,6 @@
+[package]
+name = "OpportunisticUnlockBin"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+OpportunisticUnlock = { path = "../.." }

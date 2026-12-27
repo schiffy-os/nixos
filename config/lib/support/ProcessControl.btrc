@@ -1,0 +1,19 @@
+//! Small POSIX process helpers not exposed on `Library.System.Process`.
+
+import NixosSupport.RawPosix;
+
+/// Process umask and `execvp` wrappers.
+public class ProcessControl {
+	/// Sets the process file creation mask.
+	public static void setUmask(u32 mask) {
+		nixosSetUmask(mask);
+	}
+
+	/// Replaces the current process image with `command[0]` and its arguments.
+	public static void exec(Vector<string> command) {
+		if (command.isEmpty) {
+			throw InvalidArgumentError("ProcessControl.exec requires a non-empty command");
+		}
+		nixosExecvp(command[0], command);
+	}
+}

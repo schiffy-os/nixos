@@ -1,142 +1,164 @@
-import Library.System.FileSystem;
-import Library.System.Process;
-import ../../lib/ModTree.btrc;
+//! Reconciles declared and local Assetto Corsa mods with backup and user-edit preservation.
 
-class AssettoMods {
-    class string digest(string path) {
-        return UnixShell().run(f"sha256sum --zero -- {ShellWords.quote(path)}", stderr=COMMAND_OUTPUT_COLLECT, throwOnFailure=true).stdout().substring(0, 64);
-    }
+import GamingLib.ModTree;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Crypto.SHA256;
+import Library.System.File;
 
-    class JSONValue digests(Vector<string> paths) {
-        var result = JSONValue.makeObject();
-        // Bound argv size and avoid spawning a process for every mod file.
-        for (int start = 0; start < paths.length; start = start + 64) {
-            var end = start + 64 < paths.length ? start + 64 : paths.length;
-            var batch = paths.slice(start, end);
-            var command = Command("sha256sum").arg("--").args(batch);
-            var lines = Strings.split(UnixShell().run(command.render(), stderr=COMMAND_OUTPUT_COLLECT, throwOnFailure=true).stdout().trim(), "\n");
-            if (lines.length != batch.length) { throw "Unexpected SHA-256 output"; }
-            for (int index = 0; index < batch.length; index++) {
-                // Coreutils escapes filenames containing newlines/backslashes
-                // and prefixes that line with a backslash; each file stays one line.
-                var line = lines.get(index);
-                var offset = line.startsWith("\\") ? 1 : 0;
-                if (line.length < offset + 66) { throw "Incomplete SHA-256 output"; }
-                result.set(batch.get(index), JSONValue.makeString(line.substring(offset, 64)));
-            }
-        }
-        return result;
-    }
+/// Merges and reconciles mod file trees inside an Assetto Corsa installation.
+public class AssettoMods {
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
 
-    class void merge(string destination, Vector<string> sources) {
-        Vector<string> names = [];
-        for source in sources {
-            for name in ModTree.files(source) {
-                var key = name.toLower();
-                if (names.contains(key) || key.startsWith(".nix-assettocorsa") || key.endsWith(".nix-new")) {
-                    throw f"Mods overlap or use a reserved name: {name}";
-                }
-                names.push(key);
-                ModTree.copy(ModTree.inside(source, name), ModTree.inside(destination, name));
-            }
-        }
-    }
+	public static string digest(string path) {
+		return SHA256.hashHex(ModTree.read(path));
+	}
 
-    class void reconcile(string game, string payload) {
-        Vector<string> sources = [];
-        if (!payload.isEmpty()) { sources.push(payload); }
-        AssettoMods.reconcileSources(game, sources);
-    }
+	public static Map<string, string> digests(Vector<string> paths) {
+		Map<string, string> result = {};
+		for path in paths {
+			result[path] = AssettoMods.digest(path);
+		}
+		return result;
+	}
 
-    class void reconcileSources(string game, Vector<string> payloads) {
-        var state = ModTree.inside(game, ".nix-assettocorsa");
-        var stateFile = ModTree.inside(state, "files.json");
-        var previous = FileSystem.exists(stateFile) ? Path.readJSON(stateFile) : JSONValue.makeObject();
-        if (!previous.isObject()) { throw f"Invalid mod manifest: {stateFile}"; }
-        var desired = JSONValue.makeObject();
-        var sources = JSONValue.makeObject();
-        var casing = JSONValue.makeObject();
-        for payload in payloads {
-            var files = ModTree.files(payload);
-            Vector<string> paths = [];
-            for name in files {
-                if (name.toLower().startsWith(".nix-assettocorsa") || name.endsWith(".nix-new")) { throw f"Reserved mod path: {name}"; }
-                paths.push(ModTree.inside(payload, name));
-            }
-            var hashes = AssettoMods.digests(paths);
-            for name in files {
-                var source = ModTree.inside(payload, name);
-                var key = name.toLower();
-                if (casing.has(key)) {
-                    var prior = casing.get(key).asString();
-                    if (desired.get(prior).asString() != hashes.get(source).asString()) {
-                        throw f"Conflicting mod versions for {name}: {sources.get(prior).asString()} and {source}. Keep only the version you want in your content directory.";
-                    }
-                    continue;
-                }
-                casing.set(key, JSONValue.makeString(name));
-                desired.set(name, hashes.get(source));
-                sources.set(name, JSONValue.makeString(source));
-            }
-        }
-        var names = previous.keys();
-        for name in desired.keys() { if (!names.contains(name)) { names.push(name); } }
-        names.sort();
-        Vector<string> existing = [];
-        for name in names {
-            var target = ModTree.inside(game, name);
-            if (FileSystem.isFile(target)) { existing.push(target); }
-        }
-        var actual = AssettoMods.digests(existing);
-        // Validate the whole plan before touching a managed game file.
-        for name in names {
-            var target = ModTree.inside(game, name);
-            ModTree.inside(game, f"{name}.nix-new");
-            var old = previous.get(name);
-            if (previous.has(name) && (!old.get("hash").isString() || !old.get("original").isBool())) {
-                throw f"Invalid mod record: {name}";
-            }
-            var backup = ModTree.inside(state, f"originals/{name}");
-            if (old.get("original").asBool() && !FileSystem.isFile(backup)) { throw f"Missing original backup: {name}"; }
-            if (FileSystem.exists(target) && !FileSystem.isFile(target)) { throw f"Expected a file: {target}"; }
-            if (previous.has(name) && FileSystem.exists(target)) {
-                var hash = actual.get(target).asString();
-                ModTree.inside(state, f"edits/{hash}/{name}");
-            }
-        }
-        var records = JSONValue.makeObject();
-        for name in names {
-            var target = ModTree.inside(game, name);
-            var backup = ModTree.inside(state, f"originals/{name}");
-            var original = previous.get(name).get("original").asBool();
-            var unchanged = previous.has(name) && desired.has(name)
-                && previous.get(name).get("hash").asString() == desired.get(name).asString();
-            // AC/CSP update AI splines and other mod data while playing. Keep
-            // those edits until the declared package changes; archive them
-            // before an upgrade or removal so neither version is lost.
-            if (!unchanged && previous.has(name) && actual.has(target)
-                && actual.get(target).asString() != previous.get(name).get("hash").asString()
-                && actual.get(target).asString() != desired.get(name).asString()) {
-                var hash = actual.get(target).asString();
-                ModTree.copy(target, ModTree.inside(state, f"edits/{hash}/{name}"));
-            }
-            if (!previous.has(name) && FileSystem.exists(target)) {
-                ModTree.copy(target, backup);
-                original = true;
-            }
-            if (desired.has(name)) {
-                if (!actual.has(target) || (!unchanged && actual.get(target).asString() != desired.get(name).asString())) {
-                    ModTree.copy(sources.get(name).asString(), target);
-                }
-                var record = JSONValue.makeObject();
-                record.set("hash", desired.get(name));
-                record.set("original", JSONValue.makeBool(original));
-                records.set(name, record);
-            } else if (original) {
-                ModTree.copy(backup, target);
-                ModTree.remove(backup);
-            } else if (FileSystem.exists(target)) { ModTree.remove(target); }
-        }
-        ModTree.write(stateFile, records.stringify() + "\n");
-    }
+	public static void merge(string destination, Vector<string> sources) {
+		Vector<string> names = [];
+		for source in sources {
+			for name in ModTree.files(source) {
+				string key = name.toLowerASCII();
+				if (names.contains(key) || key.startsWith(".nix-assettocorsa") || key.endsWith(".nix-new")) {
+					throw Error(f"Mods overlap or use a reserved name: {name}");
+				}
+				names.push(key);
+				ModTree.copy(ModTree.inside(source, name), ModTree.inside(destination, name));
+			}
+		}
+	}
+
+	public static void reconcile(string game, string payload) {
+		Vector<string> sources = [];
+		if (!payload.isEmpty) {
+			sources.push(payload);
+		}
+		AssettoMods.reconcileSources(game, sources);
+	}
+
+	public static void reconcileSources(string game, Vector<string> payloads) {
+		string state = ModTree.inside(game, ".nix-assettocorsa");
+		string stateFile = ModTree.inside(state, "files.json");
+		JSONValue previousVal = File.exists(stateFile) ? JSON.parse(File.readText(stateFile)) : JSONValue.Object({});
+		Map<string, JSONValue>? previousMap = JSON.asObject(previousVal);
+		if (previousMap == null) {
+			throw Error(f"Invalid mod manifest: {stateFile}");
+		}
+		Map<string, string> desired = {};
+		Map<string, string> sources = {};
+		Map<string, string> casing = {};
+		for payload in payloads {
+			Vector<string> files = ModTree.files(payload);
+			Vector<string> paths = [];
+			for name in files {
+				if (name.toLowerASCII().startsWith(".nix-assettocorsa") || name.endsWith(".nix-new")) {
+					throw Error(f"Reserved mod path: {name}");
+				}
+				paths.push(ModTree.inside(payload, name));
+			}
+			Map<string, string> hashes = AssettoMods.digests(paths);
+			for name in files {
+				string source = ModTree.inside(payload, name);
+				string key = name.toLowerASCII();
+				string? prior = casing[key];
+				string sourceHash = hashes[source] || "";
+				if (prior != null) {
+					if ((desired[prior] || "") != sourceHash) {
+						throw Error(f"Conflicting mod versions for {name}: {sources[prior] || ""} and {source}. Keep only the version you want in your content directory.");
+					}
+					continue;
+				}
+				casing[key] = name;
+				desired[name] = sourceHash;
+				sources[name] = source;
+			}
+		}
+		Vector<string> names = previousMap.keys();
+		for name in desired.keys() {
+			if (!names.contains(name)) {
+				names.push(name);
+			}
+		}
+		names.sort();
+		Vector<string> existing = [];
+		for name in names {
+			string target = ModTree.inside(game, name);
+			if (AssettoMods.isFile(target)) {
+				existing.push(target);
+			}
+		}
+		Map<string, string> actual = AssettoMods.digests(existing);
+		// Validate the whole plan before touching a managed game file.
+		for name in names {
+			string target = ModTree.inside(game, name);
+			ModTree.inside(game, f"{name}.nix-new");
+			bool hasPrevious = previousMap.has(name);
+			JSONNode old = JSON.view(previousMap[name] || JSONValue.Null);
+			if (hasPrevious && (old.kind != JSONTapeKind.Object || old["hash"].kind != JSONTapeKind.Text || old["original"].kind != JSONTapeKind.Bool)) {
+				throw Error(f"Invalid mod record: {name}");
+			}
+			string backup = ModTree.inside(state, f"originals/{name}");
+			if (hasPrevious && old["original"].boolean && !AssettoMods.isFile(backup)) {
+				throw Error(f"Missing original backup: {name}");
+			}
+			if (File.exists(target) && !AssettoMods.isFile(target)) {
+				throw Error(f"Expected a file: {target}");
+			}
+			if (hasPrevious && File.exists(target)) {
+				string hash = actual[target] || "";
+				ModTree.inside(state, f"edits/{hash}/{name}");
+			}
+		}
+		Map<string, JSONValue> records = {};
+		for name in names {
+			string target = ModTree.inside(game, name);
+			string backup = ModTree.inside(state, f"originals/{name}");
+			bool hasPrevious = previousMap.has(name);
+			JSONNode old = JSON.view(previousMap[name] || JSONValue.Null);
+			bool original = hasPrevious && old["original"].booleanOr(false);
+			string oldHash = hasPrevious ? old["hash"].textOr("") : "";
+			bool hasDesired = desired.has(name);
+			string desiredHash = desired[name] || "";
+			bool unchanged = hasPrevious && hasDesired && oldHash == desiredHash;
+			string? actualHash = actual[target];
+			// AC/CSP update AI splines and other mod data while playing. Keep
+			// those edits until the declared package changes; archive them
+			// before an upgrade or removal so neither version is lost.
+			if (!unchanged && hasPrevious && actualHash != null && actualHash != oldHash && actualHash != desiredHash) {
+				ModTree.copy(target, ModTree.inside(state, f"edits/{actualHash}/{name}"));
+			}
+			if (!hasPrevious && File.exists(target)) {
+				ModTree.copy(target, backup);
+				original = true;
+			}
+			if (hasDesired) {
+				if (actualHash == null || (!unchanged && actualHash != desiredHash)) {
+					ModTree.copy(sources[name] || "", target);
+				}
+				records[name] = JSONValue.Object({
+					"hash": JSONValue.Text(desiredHash),
+					"original": JSONValue.Bool(original),
+				});
+			} else if (original) {
+				ModTree.copy(backup, target);
+				ModTree.remove(backup);
+			} else if (File.exists(target)) {
+				ModTree.remove(target);
+			}
+		}
+		ModTree.write(stateFile, JSON.stringify(JSONValue.Object(records), sortKeys = true) + "\n");
+	}
 }

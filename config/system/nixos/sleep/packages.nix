@@ -1,17 +1,32 @@
 { pkgs, inputs, plymouth ? pkgs.plymouth }:
 let
   build = inputs.btrc.lib.buildPackage pkgs;
-  src = ./helpers;
   blank = build {
     name = "sleep-lock-blank";
-    inherit src;
-    programs.sleep-lock-blank = "Blank.btrc";
+    src = pkgs.lib.fileset.toSource {
+      root = ./helpers;
+      fileset = pkgs.lib.fileset.unions [
+        ./helpers/btrc.toml
+        ./helpers/LockedConsole.btrc
+        ./helpers/posix.h
+        ./helpers/blank
+      ];
+    };
+    package = "blank";
     buildInputs = [ pkgs.libdrm ];
   };
   native = build {
     name = "sleep-lock-native";
-    inherit src;
-    programs.sleep-lock-native = "Authenticate.btrc";
+    src = pkgs.lib.fileset.toSource {
+      root = ./helpers;
+      fileset = pkgs.lib.fileset.unions [
+        ./helpers/btrc.toml
+        ./helpers/LockedConsole.btrc
+        ./helpers/posix.h
+        ./helpers/native
+      ];
+    };
+    package = "native";
     buildInputs = [ pkgs.pam ];
     wrapperArgs = [ "--add-flags" "${plymouth}/bin/plymouth" ];
   };

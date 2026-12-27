@@ -1,0 +1,7 @@
+[package]
+name = "SunshineSshLoginBin"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+SunshineSshLogin = { path = "../.." }
+NixosSupport = { path = "../../../../../../lib/support" }

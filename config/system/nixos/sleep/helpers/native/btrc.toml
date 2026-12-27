@@ -1,0 +1,40 @@
+[package]
+name = "SleepLockNative"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosSleepConsole = { path = ".." }
+
+[[native.libraries]]
+os = ["linux"]
+system = "pam"
+modules = ["SleepLockNative.RawPam"]
+
+[[native.bindings]]
+module = "SleepLockNative.RawPam"
+os = ["linux"]
+header = ["pam.h"]
+symbols = [
+	"sleepPamMaxResponseSize",
+	"sleepPasswordReadPrompt",
+	"sleepPasswordClose",
+	"sleepPasswordRelease",
+	"sleepPasswordLength",
+	"sleepPasswordEquals",
+	"sleepPamLockMemory",
+	"sleepPamAuthenticate",
+]
+
+[native.bindings.resources.SleepPassword]
+types = ["SleepPasswordStorage"]
+release = "sleepPasswordRelease"
+nullable = true
+
+[native.bindings.overrides]
+sleepPamMaxResponseSize = { status = "none" }
+sleepPasswordReadPrompt = { status = "none", result = "nullable_handle:SleepPassword", parameters = { executable = "text", label = "text" } }
+sleepPasswordClose = { status = "none" }
+sleepPasswordLength = { status = "none" }
+sleepPasswordEquals = { status = "none", parameters = { expected = "text" } }
+sleepPamLockMemory = { status = "none" }
+sleepPamAuthenticate = { status = "none", parameters = { user = "text", plymouth = "text" } }

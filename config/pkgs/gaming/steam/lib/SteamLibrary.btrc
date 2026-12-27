@@ -1,0 +1,117 @@
+//! Discovers Steam library folders, installed games, and per-user `localconfig.vdf` files.
+
+import GamingLib.ModTree;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{Directory, File};
+import NixosSteamLib.SteamVdf;
+
+/// An installed Steam application manifest entry.
+public class SteamGame {
+	public const string id;
+	public const string library;
+	public const JSONValue manifest;
+
+	public SteamGame(string id, string library, JSONValue manifest) {
+		self.id = id;
+		self.library = library;
+		self.manifest = manifest;
+	}
+
+	public string directory() {
+		return ModTree.inside(f"{self.library}/steamapps/common", JSON.view(self.manifest)["installdir"].textOr(""));
+	}
+
+	public string prefix() {
+		return f"{self.library}/steamapps/compatdata/{self.id}/pfx";
+	}
+
+	public bool ready() {
+		return JSON.view(self.manifest)["StateFlags"].textOr("") == "4";
+	}
+}
+
+/// Inspects a Steam root directory and its configured library folders.
+public class SteamLibrary {
+	public const string root;
+
+	public SteamLibrary(string root) {
+		self.root = root;
+	}
+
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
+
+	static Vector<string> listNames(string path) {
+		Vector<string> names = [];
+		try {
+			for entry in Directory.list(path) {
+				names.push(entry.name);
+			}
+		} catch (PlatformError ignored) {}
+		return names;
+	}
+
+	public Vector<string> paths() {
+		Vector<string> paths = [self.root];
+		string file = f"{self.root}/steamapps/libraryfolders.vdf";
+		if (File.exists(file)) {
+			JSONNode folders = JSON.view(SteamVdf.read(file))["libraryfolders"];
+			if (folders.kind == JSONTapeKind.Object) {
+				for field in folders.fields {
+					if (field.value.kind == JSONTapeKind.Object) {
+						string path = field.value["path"].textOr("");
+						if (!path.isEmpty && !paths.contains(path)) {
+							paths.push(path);
+						}
+					}
+				}
+			}
+		}
+		return paths;
+	}
+
+	public Vector<SteamGame> games() {
+		Vector<SteamGame> games = [];
+		Vector<string> seen = [];
+		for library in self.paths() {
+			for name in SteamLibrary.listNames(f"{library}/steamapps") {
+				if (!name.startsWith("appmanifest_") || !name.endsWith(".acf")) {
+					continue;
+				}
+				string id = name.slice(12, name.length - 4);
+				if (seen.contains(id)) {
+					continue;
+				}
+				seen.push(id);
+				JSONNode manifestNode = JSON.view(SteamVdf.read(f"{library}/steamapps/{name}"))["AppState"];
+				games.push(SteamGame(id, library, manifestNode.exists ? manifestNode.value : JSONValue.Object({})));
+			}
+		}
+		return games;
+	}
+
+	public SteamGame game(string id) {
+		for game in self.games() {
+			if (game.id == id) {
+				return game;
+			}
+		}
+		throw Error(f"Steam has not installed app {id} yet");
+	}
+
+	public Vector<string> userConfigs() {
+		Vector<string> result = [];
+		for user in SteamLibrary.listNames(f"{self.root}/userdata") {
+			string path = f"{self.root}/userdata/{user}/config/localconfig.vdf";
+			if (SteamLibrary.isFile(path)) {
+				result.push(path);
+			}
+		}
+		return result;
+	}
+}

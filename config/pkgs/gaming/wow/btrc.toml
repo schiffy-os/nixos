@@ -1,19 +1,6 @@
-manifest-version = 1
-
 [package]
-name = "nixos_wow"
-exports = ["Files", "Install", "Lock", "Settings"]
+name = "Wow"
+stdlib = ["Library.Core", "Library.Crypto", "Library.System"]
 
-[[native.bindings]]
-module = "Files"
-header = "files.h"
-language = "c"
-standard = "c11"
-symbols = ["addonFileMove", "addonFileRemove", "addonLockPublish"]
-read-only-borrows = ["addonFileMove.source", "addonFileMove.target", "addonFileRemove.path", "addonLockPublish.path", "addonLockPublish.pattern", "addonLockPublish.text"]
-
-[[native.defines]]
-name = "_POSIX_C_SOURCE"
-value = "200809L"
-modules = ["Files"]
-os = ["linux"]
+[dependencies]
+NixosSupport = { path = "../../../lib/support" }

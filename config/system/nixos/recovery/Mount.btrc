@@ -1,120 +1,159 @@
-import Library.System.FileSystem;
-import Library.System.Process;
+//! Unlocks LUKS and mounts installed NixOS Btrfs subvolumes, persistence dirs, and boot/recovery partitions.
 
-class RecoveryMount {
-    public JSONValue plan;
-    public string target;
-    public string top = "/run/nixos-top";
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{Directory, File, Path, Process};
 
-    public RecoveryMount(JSONValue plan, string target) {
-        if (!target.startsWith("/")) { throw f"target must be absolute: {target}"; }
-        self.plan = plan;
-        self.target = target;
-        while (self.target.length > 1 && self.target.endsWith("/")) {
-            self.target = self.target.substring(0, self.target.length - 1);
-        }
-    }
+/// Mounts the installed NixOS filesystem hierarchy under `target` from a recovery environment.
+public class RecoveryMount {
+	public const JSONValue plan;
+	public const string target;
+	public const string top = "/run/nixos-top";
 
-    class string device(string source) {
-        var bracket = source.indexOf("[");
-        return bracket < 0 ? source : source.substring(0, bracket);
-    }
+	public RecoveryMount(JSONValue plan, string target) {
+		if (!target.startsWith("/")) {
+			throw Error(f"target must be absolute: {target}");
+		}
+		string cleaned = target;
+		while (cleaned.length > 1 && cleaned.endsWith("/")) {
+			cleaned = cleaned.slice(0, cleaned.length - 1);
+		}
+		self.plan = plan;
+		self.target = cleaned;
+	}
 
-    class bool option(string options, string expected) {
-        return Strings.split(options, ",").contains(expected);
-    }
+	public static string device(string source) {
+		i64 bracket = source.indexOf("[");
+		return bracket < 0 ? source : source.slice(0, bracket);
+	}
 
-    class bool subvolume(JSONValue mount, string name) {
-        return mount.get("source").asString().endsWith(f"[{name}]")
-            || RecoveryMount.option(mount.get("options").asString(), f"subvol={name}")
-            || RecoveryMount.option(mount.get("options").asString(), f"subvol=/{name}");
-    }
+	public static bool option(string options, string expected) {
+		return options.split(",").contains(expected);
+	}
 
-    class bool covered(Vector<string> selected, string path) {
-        for parent in selected {
-            if (path.startsWith(parent == "/" ? "/" : f"{parent}/") && path != parent) { return true; }
-        }
-        return false;
-    }
+	public static bool subvolume(JSONValue mount, string name) {
+		JSONNode node = JSON.view(mount);
+		string options = node["options"].textOr("");
+		return node["source"].textOr("").endsWith(f"[{name}]") || RecoveryMount.option(options, f"subvol={name}") || RecoveryMount.option(options, f"subvol=/{name}");
+	}
 
-    public string path(string absolute) {
-        if (absolute == "/") { return self.target; }
-        return self.target == "/" ? absolute : f"{self.target}{absolute}";
-    }
+	public static bool covered(Vector<string> selected, string path) {
+		for parent in selected {
+			if (path.startsWith(parent == "/" ? "/" : f"{parent}/") && path != parent) {
+				return true;
+			}
+		}
+		return false;
+	}
 
-    class void require(string command) {
-        UnixShell().run(command, foreground=true, stdout=COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, throwOnFailure=true);
-    }
+	public string path(string absolute) {
+		if (absolute == "/") {
+			return self.target;
+		}
+		return self.target == "/" ? absolute : f"{self.target}{absolute}";
+	}
 
-    class JSONValue mounted(string target) {
-        var result = UnixShell().run(f"findmnt --json --mountpoint {ShellWords.quote(target)} --output SOURCE,FSTYPE,OPTIONS", logFailure=false);
-        if (!result.ok()) { return JSONValue.makeNull(); }
-        var mounts = JSONValue.parse(result.stdout()).get("filesystems");
-        if (!mounts.isArray() || mounts.elements().length != 1) { throw f"Cannot identify mount at {target}"; }
-        return mounts.elements().get(0);
-    }
+	static void requireProgram(string program, Vector<string> args) {
+		ChildProcess child = Process.spawn(program, args);
+		i32 code = 1;
+		try {
+			code = child.wait();
+		} finally {
+			child.close();
+		}
+		if (code != 0) {
+			throw Error(f"{program} failed with exit code {code}");
+		}
+	}
 
-    class bool sameDevice(string left, string right) {
-        var resolved = FileSystem.realPath(RecoveryMount.device(left));
-        return !resolved.isEmpty() && resolved == FileSystem.realPath(RecoveryMount.device(right));
-    }
+	static JSONValue mounted(string target) {
+		ProcessOutput result = Process.run("findmnt", ["--json", "--mountpoint", target, "--output", "SOURCE,FSTYPE,OPTIONS"]);
+		if (!result.isSuccess) {
+			return JSONValue.Null;
+		}
+		JSONNode mounts = JSON.read(result.stdout)["filesystems"];
+		if (mounts.kind != JSONTapeKind.Array || mounts.items.length != 1) {
+			throw Error(f"Cannot identify mount at {target}");
+		}
+		return mounts.items[0].value;
+	}
 
-    public void mountBtrfs(string target, string subvolume, string options, bool topLevel = false) {
-        FileSystem.mkdirp(target);
-        var current = RecoveryMount.mounted(target);
-        var device = self.plan.get("rootDevice").asString();
-        if (!current.isNull()) {
-            var matches = RecoveryMount.subvolume(current, subvolume);
-            if (topLevel) { matches = RecoveryMount.option(current.get("options").asString(), "subvolid=5"); }
-            if (current.get("fstype").asString() == "btrfs" && RecoveryMount.sameDevice(current.get("source").asString(), device) && matches) { return; }
-            throw f"mountpoint already mounted differently: {target}";
-        }
-        var selection = topLevel ? "ro,subvolid=5" : f"subvol={subvolume}";
-        if (!options.isEmpty()) { selection = f"{selection},{options}"; }
-        RecoveryMount.require(f"mount -t btrfs -o {ShellWords.quote(selection)} {ShellWords.quote(device)} {ShellWords.quote(target)}");
-    }
+	static bool sameDevice(string left, string right) {
+		try {
+			string resolvedLeft = File.realPath(RecoveryMount.device(left));
+			string resolvedRight = File.realPath(RecoveryMount.device(right));
+			return !resolvedLeft.isEmpty && resolvedLeft == resolvedRight;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
 
-    public void mountDevice(string path, string device, bool required) {
-        var target = self.path(path);
-        FileSystem.mkdirp(target);
-        var current = RecoveryMount.mounted(target);
-        if (!current.isNull()) {
-            if (RecoveryMount.sameDevice(current.get("source").asString(), device)) { return; }
-            throw f"mountpoint already mounted differently: {target}";
-        }
-        if (!FileSystem.exists(device)) {
-            if (required) { throw f"missing device: {device}"; }
-            return;
-        }
-        RecoveryMount.require(f"mount {ShellWords.quote(device)} {ShellWords.quote(target)}");
-    }
+	public void mountBtrfs(string target, string subvolume, string options, bool topLevel = false) {
+		Directory.createAll(target);
+		JSONValue current = RecoveryMount.mounted(target);
+		string device = JSON.view(self.plan)["rootDevice"].textOr("");
+		if (!JSON.isNull(current)) {
+			JSONNode currentNode = JSON.view(current);
+			bool matches = topLevel ? RecoveryMount.option(currentNode["options"].textOr(""), "subvolid=5") : RecoveryMount.subvolume(current, subvolume);
+			if (currentNode["fstype"].textOr("") == "btrfs" && RecoveryMount.sameDevice(currentNode["source"].textOr(""), device) && matches) {
+				return;
+			}
+			throw Error(f"mountpoint already mounted differently: {target}");
+		}
+		string selection = topLevel ? "ro,subvolid=5" : f"subvol={subvolume}";
+		if (!options.isEmpty) {
+			selection = f"{selection},{options}";
+		}
+		RecoveryMount.requireProgram("mount", ["-t", "btrfs", "-o", selection, device, target]);
+	}
 
-    public void run() {
-        var root = self.plan.get("rootDevice").asString();
-        if (self.plan.get("encrypted").asBool() && !FileSystem.exists(root)) {
-            var partition = ShellWords.quote(self.plan.get("rootPartition").asString());
-            var name = ShellWords.quote(self.plan.get("rootName").asString());
-            RecoveryMount.require(f"cryptsetup open {partition} {name}");
-        }
-        for volume in self.plan.get("volumes").elements() {
-            self.mountBtrfs(self.path(volume.get("mountPoint").asString()), volume.get("name").asString(), volume.get("options").asString());
-        }
-        var temporary = self.path("/tmp");
-        FileSystem.mkdirp(temporary);
-        RecoveryMount.require(f"chmod 1777 {ShellWords.quote(temporary)}");
-        self.mountBtrfs(self.top, "", "", true);
-        Vector<string> selected = [];
-        for mount in self.plan.get("persist").elements() {
-            var target = self.path(mount.get("path").asString());
-            var subvolume = mount.get("subvolume").asString();
-            if (RecoveryMount.covered(selected, target)) { continue; }
-            var source = PathTools.join(self.top, subvolume);
-            if (!UnixShell().run(f"btrfs subvolume show {ShellWords.quote(source)}", logFailure=false).ok()) { continue; }
-            self.mountBtrfs(target, subvolume, "compress=zstd,noatime");
-            selected.push(target);
-        }
-        self.mountDevice("/boot", self.plan.get("bootPartition").asString(), true);
-        self.mountDevice("/recovery", self.plan.get("recoveryPartition").asString(), false);
-        RecoveryMount.require(f"findmnt -R {ShellWords.quote(self.target)}");
-    }
+	public void mountDevice(string path, string device, bool required) {
+		string target = self.path(path);
+		Directory.createAll(target);
+		JSONValue current = RecoveryMount.mounted(target);
+		if (!JSON.isNull(current)) {
+			if (RecoveryMount.sameDevice(JSON.view(current)["source"].textOr(""), device)) {
+				return;
+			}
+			throw Error(f"mountpoint already mounted differently: {target}");
+		}
+		if (!File.exists(device)) {
+			if (required) {
+				throw Error(f"missing device: {device}");
+			}
+			return;
+		}
+		RecoveryMount.requireProgram("mount", [device, target]);
+	}
+
+	public void run() {
+		JSONNode node = JSON.view(self.plan);
+		string root = node["rootDevice"].textOr("");
+		if (node["encrypted"].booleanOr(false) && !File.exists(root)) {
+			RecoveryMount.requireProgram("cryptsetup", ["open", node["rootPartition"].textOr(""), node["rootName"].textOr("")]);
+		}
+		for volume in node["volumes"].items {
+			self.mountBtrfs(self.path(volume["mountPoint"].textOr("")), volume["name"].textOr(""), volume["options"].textOr(""));
+		}
+		string temporary = self.path("/tmp");
+		Directory.createAll(temporary);
+		RecoveryMount.requireProgram("chmod", ["1777", temporary]);
+		self.mountBtrfs(self.top, "", "", true);
+		Vector<string> selected = [];
+		for mount in node["persist"].items {
+			string target = self.path(mount["path"].textOr(""));
+			string subvolume = mount["subvolume"].textOr("");
+			if (RecoveryMount.covered(selected, target)) {
+				continue;
+			}
+			string source = Path.join(self.top, subvolume);
+			if (Process.runStatus("btrfs", ["subvolume", "show", source]) != 0) {
+				continue;
+			}
+			self.mountBtrfs(target, subvolume, "compress=zstd,noatime");
+			selected.push(target);
+		}
+		self.mountDevice("/boot", node["bootPartition"].textOr(""), true);
+		self.mountDevice("/recovery", node["recoveryPartition"].textOr(""), false);
+		RecoveryMount.requireProgram("findmnt", ["-R", self.target]);
+	}
 }

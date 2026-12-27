@@ -1,81 +1,231 @@
-import Library.System.FileSystem;
-import ../../wine/src/WinePrefix.btrc;
-import ./AssettoMods.btrc;
+//! Pure-BTRC Content Manager `Values.data` codec (plain UTF-8, LZF, raw DEFLATE) and configuration.
 
-class ContentManager {
-    // Values.data v2 is plain UTF-8, LZF (0x0b), or raw DEFLATE (0x00).
-    class string decode(Bytes bytes) {
-        if (bytes.length == 0) { throw "Empty Content Manager settings"; }
-        if (bytes.get(0) != 0 && bytes.get(0) != 11) { return bytes.toString(); }
-        var decoded = contentSettingsDecodeHex(bytes.toHex());
-        if (decoded == null) { throw "Invalid or oversized compressed Content Manager settings"; }
-        var content = contentSettingsText(decoded);
-        if (content == null) { throw "Cannot read decoded Content Manager settings"; }
-        return content;
-    }
+import GamingLib.ModTree;
+import Library.Core.Bytes.ByteWriter;
+import Library.Core.Compression.Deflate;
+import Library.Core.Data.JSON;
+import Library.System.{File, Path};
+import NixosAssetto.AssettoMods;
+import NixosWine.WinePrefix;
 
-    class Bytes packLzf(string text) {
-        var packed = contentSettingsPackLzf(text);
-        if (packed == null) { throw "Cannot compress Content Manager LZF settings"; }
-        var bytes = contentSettingsBytes(packed);
-        if (bytes == null) { throw "Cannot copy Content Manager LZF settings"; }
-        return bytes;
-    }
+const i64 MAX_SETTINGS_BYTES = 16 * 1024 * 1024;
+const i64 LZF_HASH_SIZE = 16384;
+const i64 LZF_MAX_OFFSET = 8192;
+const i64 LZF_MAX_MATCH = 264;
+const i64 LZF_MAX_LIT = 32;
 
-    class Bytes packDeflate(string text) {
-        var packed = contentSettingsPackDeflate(text);
-        if (packed == null) { throw "Cannot compress Content Manager DEFLATE settings"; }
-        var bytes = contentSettingsBytes(packed);
-        if (bytes == null) { throw "Cannot copy Content Manager DEFLATE settings"; }
-        return bytes;
-    }
+/// Pure-BTRC Marc Lehmann LZF codec and Content Manager prefix configuration.
+public class ContentManager {
+	static MemoryRange<u8> lzfDecompress(const MemoryRange<u8> input, i64 maxOutput) {
+		ByteWriter out = ByteWriter();
+		Vector<u8> decoded = [];
+		i64 ip = 0;
+		while (ip < input.length) {
+			i64 ctrl = i64(input[ip]);
+			ip += 1;
+			if (ctrl < 32) {
+				i64 run = ctrl + 1;
+				if (ip + run > input.length || decoded.length + run > maxOutput) {
+					throw FormatError("Invalid or oversized LZF Content Manager settings");
+				}
+				for (i64 k = 0; k < run; k += 1) {
+					u8 b = input[ip + k];
+					decoded.push(b);
+					out.writeU8(b);
+				}
+				ip += run;
+			} else {
+				i64 length = ctrl >> 5;
+				i64 ref = decoded.length - ((ctrl & 0x1F) << 8) - 1;
+				if (length == 7) {
+					if (ip >= input.length) {
+						throw FormatError("Truncated LZF Content Manager settings");
+					}
+					length += i64(input[ip]);
+					ip += 1;
+				}
+				if (ip >= input.length) {
+					throw FormatError("Truncated LZF Content Manager settings");
+				}
+				ref -= i64(input[ip]);
+				ip += 1;
+				length += 2;
+				if (ref < 0 || decoded.length + length > maxOutput) {
+					throw FormatError("Invalid LZF back-reference in Content Manager settings");
+				}
+				for (i64 k = 0; k < length; k += 1) {
+					u8 b = decoded[ref + k];
+					decoded.push(b);
+					out.writeU8(b);
+				}
+			}
+		}
+		return out.take();
+	}
 
-    class JSONValue entries(string text) {
-        if (!text.startsWith("version: 2\n") && text != "version: 2") { throw "Unsupported Content Manager settings format"; }
-        var result = JSONValue.makeObject();
-        for line in Strings.split(text, "\n") {
-            var tab = Strings.find(line, "\t", 0);
-            if (tab < 0) { continue; }
-            result.set(line.substring(0, tab), JSONValue.makeString(line.substring(tab + 1, line.length - tab - 1)));
-        }
-        return result;
-    }
+	static void flushLiterals(ByteWriter out, Vector<u8> literals) {
+		if (literals.isEmpty) {
+			return;
+		}
+		out.writeU8(u8(literals.length - 1));
+		for b in literals {
+			out.writeU8(b);
+		}
+		literals.clear();
+	}
 
-    class string escape(string value) { return value.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t"); }
+	static i64 lzfHash(const MemoryRange<u8> input, i64 pos) {
+		u32 v = (u32(input[pos]) << 16) | (u32(input[pos + 1]) << 8) | u32(input[pos + 2]);
+		return i64(((v >> 9) ^ v) * 2654435761 >> 18) & (LZF_HASH_SIZE - 1);
+	}
 
-    class void configure(string steam, string game, string prefix) {
-        // Wine otherwise bitmap-scales this WPF launcher from 96 DPI, including
-        // its resize coordinates. Keep the display-derived DPI in the shared wrapper.
-        WineRegistry.setDword(f"{prefix}/system.reg", "Software\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\Content Manager.exe", "dpiAwareness", 2);
-        // The pinned CM font archive also contains its Windows UI font. WPF
-        // needs it in the prefix's font directory, not just AC's content tree.
-        var font = f"{game}/content/fonts/system/segoeui.ttf";
-        var installedFont = f"{prefix}/drive_c/windows/Fonts/segoeui.ttf";
-        if (FileSystem.isFile(font) && !FileSystem.exists(installedFont) && !FileSystem.isSymlink(installedFont)) {
-            ModTree.directory(PathTools.dirname(installedFont));
-            if (FileSystem.symlink(font, installedFont) != 0) { throw "Cannot install Content Manager's UI font"; }
-        }
-        var folder = f"{prefix}/drive_c/users/steamuser/AppData/Local/AcTools Content Manager";
-        var path = f"{folder}/Values.data";
-        var values = ContentManager.entries(FileSystem.exists(path) ? ContentManager.decode(FileSystem.readBytes(path)) : "version: 2");
-        values.set("_ac_root", JSONValue.makeString(ContentManager.escape("Z:" + game.replace("/", "\\"))));
-        values.set("Settings.CommonSettings.UpdatePeriod", JSONValue.makeString("00:00:00"));
-        values.set("PatchUpdater.AutoUpdateMode", JSONValue.makeString("disabled"));
-        var backup = f"{folder}/Values.before-nix";
-        if (FileSystem.exists(path) && !FileSystem.exists(backup)) { ModTree.copy(path, backup); }
-        var text = "version: 2\n";
-        for key in values.keys() { text = text + key + "\t" + values.get(key).asString() + "\n"; }
-        ModTree.write(path, text);
-        var login = f"{prefix}/drive_c/Program Files (x86)/Steam/config/loginusers.vdf";
-        if (!FileSystem.exists(login) && !FileSystem.isSymlink(login) && FileSystem.exists(f"{steam}/config/loginusers.vdf")) {
-            ModTree.directory(PathTools.dirname(login));
-            if (FileSystem.symlink(f"{steam}/config/loginusers.vdf", login) != 0) { throw "Cannot link Steam account discovery"; }
-        }
-        var pending = f"{game}/Content Manager.update.exe";
-        if (FileSystem.isFile(pending)) {
-            var saved = ModTree.inside(game, f".nix-assettocorsa/disabled-updates/{AssettoMods.digest(pending)}.exe");
-            ModTree.directory(PathTools.dirname(saved));
-            if (FileSystem.rename(pending, saved) != 0) { throw "Cannot preserve pending Content Manager update"; }
-        }
-    }
+	static MemoryRange<u8> lzfCompress(const MemoryRange<u8> input) {
+		ByteWriter out = ByteWriter(input.length + 16);
+		Vector<i64> table = Vector<i64>();
+		table.resize(LZF_HASH_SIZE, -1);
+		Vector<u8> literals = [];
+		i64 ip = 0;
+		while (ip < input.length) {
+			if (ip + 2 < input.length) {
+				i64 slot = ContentManager.lzfHash(input, ip);
+				i64 ref = table[slot];
+				table[slot] = ip;
+				if (ref >= 0 && ip - ref <= LZF_MAX_OFFSET && input[ref] == input[ip] && input[ref + 1] == input[ip + 1] && input[ref + 2] == input[ip + 2]) {
+					ContentManager.flushLiterals(out, literals);
+					i64 maxLen = Math.min(LZF_MAX_MATCH, input.length - ip);
+					i64 len = 3;
+					while (len < maxLen && input[ref + len] == input[ip + len]) {
+						len += 1;
+					}
+					i64 off = ip - ref - 1;
+					i64 encLen = len - 2;
+					if (encLen < 7) {
+						out.writeU8(u8((encLen << 5) | (off >> 8)));
+					} else {
+						out.writeU8(u8((7 << 5) | (off >> 8)));
+						out.writeU8(u8(encLen - 7));
+					}
+					out.writeU8(u8(off & 0xFF));
+					ip += len;
+					if (ip >= 2 && ip + 2 < input.length) {
+						table[ContentManager.lzfHash(input, ip - 2)] = ip - 2;
+						table[ContentManager.lzfHash(input, ip - 1)] = ip - 1;
+					}
+					continue;
+				}
+			}
+			literals.push(input[ip]);
+			ip += 1;
+			if (literals.length == LZF_MAX_LIT) {
+				ContentManager.flushLiterals(out, literals);
+			}
+		}
+		ContentManager.flushLiterals(out, literals);
+		return out.take();
+	}
+
+	// Values.data v2 is plain UTF-8, LZF (0x0b), or raw DEFLATE (0x00).
+	public static string decode(const MemoryRange<u8> bytes) {
+		if (bytes.length == 0) {
+			throw Error("Empty Content Manager settings");
+		}
+		if (bytes[0] != 0 && bytes[0] != 11) {
+			return string.fromBytes(bytes);
+		}
+		if (bytes.length < 2) {
+			throw Error("Invalid or oversized compressed Content Manager settings");
+		}
+		MemoryRange<u8> decoded = bytes[0] == 11 ? ContentManager.lzfDecompress(bytes.sliceFrom(1), MAX_SETTINGS_BYTES) : Deflate.decompress(bytes.sliceFrom(1), MAX_SETTINGS_BYTES);
+		if (decoded.length == 0) {
+			throw Error("Invalid or oversized compressed Content Manager settings");
+		}
+		return string.fromBytes(decoded);
+	}
+
+	public static MemoryRange<u8> packLzf(string text) {
+		MemoryRange<u8> body = ContentManager.lzfCompress(text.toBytes());
+		ByteWriter out = ByteWriter(body.length + 1);
+		out.writeU8(11);
+		out.writeBytes(body);
+		return out.take();
+	}
+
+	public static MemoryRange<u8> packDeflate(string text) {
+		MemoryRange<u8> body = Deflate.compress(text.toBytes());
+		ByteWriter out = ByteWriter(body.length + 1);
+		out.writeU8(0);
+		out.writeBytes(body);
+		return out.take();
+	}
+
+	public static Map<string, string> entries(string text) {
+		if (!text.startsWith("version: 2\n") && text != "version: 2") {
+			throw Error("Unsupported Content Manager settings format");
+		}
+		Map<string, string> result = {};
+		for line in text.split("\n") {
+			i64 tab = line.indexOf("\t");
+			if (tab < 0) {
+				continue;
+			}
+			result[line.slice(0, tab)] = line.sliceFrom(tab + 1);
+		}
+		return result;
+	}
+
+	public static string escape(string value) {
+		return value.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t");
+	}
+
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
+
+	public static void configure(string steam, string game, string prefix) {
+		// Wine otherwise bitmap-scales this WPF launcher from 96 DPI, including
+		// its resize coordinates. Keep the display-derived DPI in the shared wrapper.
+		WineRegistry.setDword(f"{prefix}/system.reg", "Software\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\Content Manager.exe", "dpiAwareness", 2);
+		// The pinned CM font archive also contains its Windows UI font. WPF
+		// needs it in the prefix's font directory, not just AC's content tree.
+		string font = f"{game}/content/fonts/system/segoeui.ttf";
+		string installedFont = f"{prefix}/drive_c/windows/Fonts/segoeui.ttf";
+		if (ContentManager.isFile(font) && !File.exists(installedFont) && !File.isSymlink(installedFont)) {
+			ModTree.directory(Path.parent(installedFont));
+			File.symlink(font, installedFont);
+		}
+		string folder = f"{prefix}/drive_c/users/steamuser/AppData/Local/AcTools Content Manager";
+		string path = f"{folder}/Values.data";
+		Map<string, string> values = ContentManager.entries(File.exists(path) ? ContentManager.decode(File.readBytes(path)) : "version: 2");
+		values["_ac_root"] = ContentManager.escape("Z:" + game.replace("/", "\\"));
+		values["Settings.CommonSettings.UpdatePeriod"] = "00:00:00";
+		values["PatchUpdater.AutoUpdateMode"] = "disabled";
+		string backup = f"{folder}/Values.before-nix";
+		if (File.exists(path) && !File.exists(backup)) {
+			ModTree.copy(path, backup);
+		}
+		StringBuilder text = StringBuilder();
+		text.append("version: 2\n");
+		for key in values.keys() {
+			text.append(key);
+			text.append("\t");
+			text.append(values[key] || "");
+			text.append("\n");
+		}
+		ModTree.write(path, text.toString());
+		string login = f"{prefix}/drive_c/Program Files (x86)/Steam/config/loginusers.vdf";
+		if (!File.exists(login) && !File.isSymlink(login) && File.exists(f"{steam}/config/loginusers.vdf")) {
+			ModTree.directory(Path.parent(login));
+			File.symlink(f"{steam}/config/loginusers.vdf", login);
+		}
+		string pending = f"{game}/Content Manager.update.exe";
+		if (ContentManager.isFile(pending)) {
+			string saved = ModTree.inside(game, f".nix-assettocorsa/disabled-updates/{AssettoMods.digest(pending)}.exe");
+			ModTree.directory(Path.parent(saved));
+			File.rename(pending, saved);
+		}
+	}
 }

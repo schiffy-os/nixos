@@ -1,0 +1,6 @@
+[package]
+name = "RecoveryMountBin"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Recovery = { path = "../.." }

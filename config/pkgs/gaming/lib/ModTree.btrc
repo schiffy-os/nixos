@@ -1,68 +1,86 @@
-import Library.System.FileSystem;
+//! Safe directory traversal and atomic file updates inside managed game directories.
 
-class ModTree {
-    class void directory(string path) {
-        if (FileSystem.mkdirp(path) != 0) { throw f"Cannot create directory: {path}"; }
-    }
+import Library.System.{Directory, File, Path};
 
-    class Bytes read(string path) {
-        var file = File(path, "rb");
-        if (!file.ok()) { throw f"Cannot read: {path}"; }
-        var content = file.readBytes();
-        file.close();
-        return content;
-    }
+/// Symlink-safe helpers for reading, walking, copying, and atomically writing files in a mod tree.
+public class ModTree {
+	public static void directory(string path) {
+		Directory.createAll(path);
+	}
 
-    class void writeBytes(string path, Bytes content) {
-        ModTree.directory(PathTools.dirname(path));
-        var temporary = f"{path}.nix-new";
-        if (FileSystem.isSymlink(temporary)) { throw f"Refusing symlink: {temporary}"; }
-        var file = File(temporary, "wb");
-        if (!file.ok() || !file.writeBytes(content) || !file.close() || FileSystem.chmod(temporary, 0o644) != 0 || FileSystem.rename(temporary, path) != 0) {
-            throw f"Cannot write: {path}";
-        }
-    }
+	public static MemoryRange<u8> read(string path) {
+		return File.readBytes(path);
+	}
 
-    class void write(string path, string content) {
-        ModTree.writeBytes(path, Bytes.fromString(content));
-    }
+	public static void writeBytes(string path, const MemoryRange<u8> content) {
+		ModTree.directory(Path.parent(path));
+		string temporary = f"{path}.nix-new";
+		if (File.isSymlink(temporary)) {
+			throw Error(f"Refusing symlink: {temporary}");
+		}
+		File.writeBytes(temporary, content);
+		File.setPermissions(temporary, 0o644);
+		File.rename(temporary, path);
+	}
 
-    class void copy(string source, string target) {
-        var content = ModTree.read(source);
-        ModTree.writeBytes(target, content);
-    }
+	public static void write(string path, string content) {
+		ModTree.writeBytes(path, content.toBytes());
+	}
 
-    class void remove(string path) {
-        if (FileSystem.removeFile(path) != 0) { throw f"Cannot remove: {path}"; }
-    }
+	public static void copy(string source, string target) {
+		ModTree.writeBytes(target, ModTree.read(source));
+	}
 
-    class string inside(string root, string relative) {
-        if (relative.isEmpty() || PathTools.isAbsolute(relative)) { throw f"Invalid relative path: {relative}"; }
-        var path = root;
-        if (FileSystem.isSymlink(path)) { throw f"Refusing symlink: {path}"; }
-        for part in Strings.split(relative, "/") {
-            if (part == ".." || part == "." || part.isEmpty()) { throw f"Invalid relative path: {relative}"; }
-            path = PathTools.join(path, part);
-            if (FileSystem.isSymlink(path)) { throw f"Refusing symlink: {path}"; }
-        }
-        return path;
-    }
+	public static void remove(string path) {
+		File.remove(path);
+	}
 
-    class void walk(string root, string relative, Vector<string> files) {
-        var folder = relative.isEmpty() ? root : ModTree.inside(root, relative);
-        for name in FileSystem.listDir(folder).sorted() {
-            var child = relative.isEmpty() ? name : f"{relative}/{name}";
-            var path = ModTree.inside(root, child);
-            if (FileSystem.isDir(path)) { ModTree.walk(root, child, files); }
-            else if (FileSystem.isFile(path)) { files.push(child); }
-            else { throw f"Unsupported mod file: {path}"; }
-        }
-    }
+	public static string inside(string root, string relative) {
+		if (relative.isEmpty || Path.isAbsolute(relative)) {
+			throw Error(f"Invalid relative path: {relative}");
+		}
+		string path = root;
+		if (File.isSymlink(path)) {
+			throw Error(f"Refusing symlink: {path}");
+		}
+		for part in relative.split("/") {
+			if (part == ".." || part == "." || part.isEmpty) {
+				throw Error(f"Invalid relative path: {relative}");
+			}
+			path = Path.join(path, part);
+			if (File.isSymlink(path)) {
+				throw Error(f"Refusing symlink: {path}");
+			}
+		}
+		return path;
+	}
 
-    class Vector<string> files(string root) {
-        Vector<string> files = [];
-        if (!FileSystem.isDir(root)) { throw f"Missing directory: {root}"; }
-        ModTree.walk(root, "", files);
-        return files;
-    }
+	static void walk(string root, string relative, Vector<string> files) {
+		string folder = relative.isEmpty ? root : ModTree.inside(root, relative);
+		for entry in Directory.list(folder) {
+			string child = relative.isEmpty ? entry.name : f"{relative}/{entry.name}";
+			string path = ModTree.inside(root, child);
+			FileInfo info = File.linkInfo(path);
+			if (info.isDirectory) {
+				ModTree.walk(root, child, files);
+			} else if (info.isFile) {
+				files.push(child);
+			} else {
+				throw Error(f"Unsupported mod file: {path}");
+			}
+		}
+	}
+
+	public static Vector<string> files(string root) {
+		Vector<string> files = [];
+		bool rootIsDir = false;
+		try {
+			rootIsDir = File.info(root).isDirectory;
+		} catch (PlatformError ignored) {}
+		if (!rootIsDir) {
+			throw Error(f"Missing directory: {root}");
+		}
+		ModTree.walk(root, "", files);
+		return files;
+	}
 }

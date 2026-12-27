@@ -1,70 +1,126 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
+//! Reconciles declarative hidden aliases for Chrome Progressive Web Apps.
+
+import ChromeLaunchers.DesktopEntry;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
 import Library.Core.Text.Regex;
-import ./DesktopEntry.btrc;
+import Library.System.{Directory, File, Path};
 
-class ChromeLaunchers {
-    class string marker() { return "# Managed by nixos chrome-launchers\n"; }
+/// Synchronizes `chrome-app-*.desktop` aliases against Chrome's exported `.desktop` files.
+public class ChromeLaunchers {
+	static Regex ExportNamePattern = Regex.compile("^chrome-[a-p]{32}-.+\\.desktop$");
+	static Regex AppIdPattern = Regex.compile("^--app-id=[a-p]{32}$");
+	static Regex AppKeyPattern = Regex.compile("^[a-zA-Z0-9_-]+$");
 
-    class Map<string, Vector<string>> installed(string directory, string profile) {
-        Map<string, Vector<string>> installed = {};
-        for name in FileSystem.listDir(directory).sorted() {
-            if (!Regex.fullMatch("chrome-[a-p]{32}-.+\\.desktop", name)) { continue; }
-            var path = PathTools.join(directory, name);
-            try {
-                var entry = DesktopEntry(path);
-                var arguments = entry.arguments();
-                var hasAppId = false;
-                for argument in arguments {
-                    if (Regex.fullMatch("--app-id=[a-p]{32}", argument)) { hasAppId = true; }
-                }
-                if (!arguments.contains(f"--profile-directory={profile}") || !hasAppId || entry.hidden()) { continue; }
-                var title = entry.value("Name");
-                if (!installed.has(title)) { installed.put(title, []); }
-                installed.get(title).push(ChromeLaunchers.marker() + entry.alias());
-            } catch (string error) { Console.error(f"Skipping {path}: {error}"); }
-        }
-        return installed;
-    }
+	public static string marker() {
+		return "# Managed by nixos chrome-launchers\n";
+	}
 
-    class bool managed(string path) {
-        return !FileSystem.isSymlink(path) && FileSystem.isFile(path)
-            && Path.readAll(path).startsWith(ChromeLaunchers.marker());
-    }
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
 
-    class void sync(string directory, JSONValue declaration) {
-        var names = declaration.get("apps");
-        if (!declaration.get("profile").isString() || !names.isObject()) { throw "Invalid Chrome app declaration"; }
-        for key in names.keys() {
-            if (!Regex.fullMatch("[a-zA-Z0-9_-]+", key) || !names.get(key).isString()) { throw f"Invalid Chrome app: {key}"; }
-        }
-        if (FileSystem.mkdirp(directory) != 0) { throw f"Cannot create applications directory: {directory}"; }
-        var profile = declaration.get("profile").asString();
-        var installed = ChromeLaunchers.installed(directory, profile);
-        Map<string, string> desired = {};
-        for key in names.keys() {
-            var name = names.get(key).asString();
-            if (!installed.has(name)) { continue; }
-            var matches = installed.get(name);
-            if (matches.length == 1) { desired.put(f"chrome-app-{key}.desktop", matches.get(0)); }
-            else { Console.error(f"Ambiguous Chrome app {name} in profile {profile}; no alias created"); }
-        }
-        for filename in FileSystem.listDir(directory) {
-            var path = PathTools.join(directory, filename);
-            if (filename.startsWith("chrome-app-") && filename.endsWith(".desktop")
-                    && !desired.has(filename) && ChromeLaunchers.managed(path)) {
-                DesktopEntry.remove(path);
-            }
-        }
-        for filename in desired.keys() {
-            var path = PathTools.join(directory, filename);
-            if (FileSystem.isSymlink(path) || (FileSystem.exists(path) && !ChromeLaunchers.managed(path))) {
-                Console.error(f"Preserving unmanaged launcher {path}");
-                continue;
-            }
-            var content = desired.get(filename);
-            if (FileSystem.isFile(path) && Path.readAll(path) == content) { continue; }
-            DesktopEntry.publish(path, content);
-        }
-    }
+	static Vector<string> listNames(string directory) {
+		Vector<string> names = [];
+		for entry in Directory.list(directory) {
+			names.push(entry.name);
+		}
+		return names;
+	}
+
+	static Map<string, Vector<string>> installed(string directory, string profile) {
+		Map<string, Vector<string>> found = {};
+		for name in ChromeLaunchers.listNames(directory) {
+			if (!ChromeLaunchers.ExportNamePattern.isMatch(name)) {
+				continue;
+			}
+			string path = Path.join(directory, name);
+			try {
+				DesktopEntry entry = DesktopEntry(path);
+				Vector<string> arguments = entry.arguments();
+				bool hasAppId = false;
+				for argument in arguments {
+					if (ChromeLaunchers.AppIdPattern.isMatch(argument)) {
+						hasAppId = true;
+					}
+				}
+				if (!arguments.contains(f"--profile-directory={profile}") || !hasAppId || entry.hidden()) {
+					continue;
+				}
+				string title = entry.value("Name");
+				Vector<string>? existing = found[title];
+				if (existing != null) {
+					existing.push(ChromeLaunchers.marker() + entry.alias());
+				} else {
+					found[title] = [ChromeLaunchers.marker() + entry.alias()];
+				}
+			} catch (IError error) {
+				Console.printError(f"Skipping {path}: {error.message()}");
+			}
+		}
+		return found;
+	}
+
+	static bool managed(string path) {
+		if (File.isSymlink(path) || !ChromeLaunchers.isFile(path)) {
+			return false;
+		}
+		try {
+			return File.readText(path).startsWith(ChromeLaunchers.marker());
+		} catch (IError ignored) {
+			return false;
+		}
+	}
+
+	/// Synchronizes Chrome PWA aliases in `directory` from `declaration`.
+	public static void sync(string directory, JSONValue declaration) {
+		JSONNode root = JSON.view(declaration);
+		if (root["profile"].kind != JSONTapeKind.Text || root["apps"].kind != JSONTapeKind.Object) {
+			throw Error("Invalid Chrome app declaration");
+		}
+		string profile = root["profile"].text;
+		Map<string, string> declaredApps = {};
+		for field in root["apps"].fields {
+			if (!ChromeLaunchers.AppKeyPattern.isMatch(field.key) || field.value.kind != JSONTapeKind.Text) {
+				throw Error(f"Invalid Chrome app: {field.key}");
+			}
+			declaredApps[field.key] = field.value.text;
+		}
+		Directory.createAll(directory);
+		Map<string, Vector<string>> installed = ChromeLaunchers.installed(directory, profile);
+		Map<string, string> desired = {};
+		for key in declaredApps.keys() {
+			string name = declaredApps[key] || "";
+			Vector<string>? matches = installed[name];
+			if (matches == null) {
+				continue;
+			}
+			if (matches.length == 1) {
+				desired[f"chrome-app-{key}.desktop"] = matches[0];
+			} else {
+				Console.printError(f"Ambiguous Chrome app {name} in profile {profile}; no alias created");
+			}
+		}
+		for filename in ChromeLaunchers.listNames(directory) {
+			string path = Path.join(directory, filename);
+			if (filename.startsWith("chrome-app-") && filename.endsWith(".desktop") && !desired.has(filename) && ChromeLaunchers.managed(path)) {
+				DesktopEntry.remove(path);
+			}
+		}
+		for filename in desired.keys() {
+			string path = Path.join(directory, filename);
+			if (File.isSymlink(path) || (File.exists(path) && !ChromeLaunchers.managed(path))) {
+				Console.printError(f"Preserving unmanaged launcher {path}");
+				continue;
+			}
+			string content = desired[filename] || "";
+			if (ChromeLaunchers.isFile(path) && File.readText(path) == content) {
+				continue;
+			}
+			DesktopEntry.publish(path, content);
+		}
+	}
 }

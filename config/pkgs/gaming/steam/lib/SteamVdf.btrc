@@ -1,0 +1,181 @@
+//! Steam text KeyValues (VDF) parser and serializer. Binary `shortcuts.vdf` is a different format.
+
+import GamingLib.ModTree;
+import Library.Core.Data.JSON;
+import Library.System.File;
+
+/// Parser and serializer for Steam's text KeyValues (`.vdf` / `.acf`) format.
+public class SteamVdf {
+	private const string source;
+	private i64 offset = 0;
+
+	public SteamVdf(string source) {
+		self.source = source;
+	}
+
+	private void whitespace() {
+		while (self.offset < self.source.length) {
+			u8 c = self.source.byteAt(self.offset);
+			if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+				self.offset += 1;
+			} else if (c == '/' && self.offset + 1 < self.source.length && self.source.byteAt(self.offset + 1) == '/') {
+				while (self.offset < self.source.length && self.source.byteAt(self.offset) != '\n') {
+					self.offset += 1;
+				}
+			} else {
+				return;
+			}
+		}
+	}
+
+	private string token() {
+		self.whitespace();
+		if (self.offset >= self.source.length) {
+			throw Error("Unexpected end of Steam VDF");
+		}
+		bool quoted = self.source.byteAt(self.offset) == '"';
+		if (quoted) {
+			self.offset += 1;
+		}
+		StringBuilder value = StringBuilder();
+		while (self.offset < self.source.length) {
+			u8 c = self.source.byteAt(self.offset);
+			if (quoted && c == '"') {
+				self.offset += 1;
+				return value.toString();
+			}
+			if (!quoted && (c == '{' || c == '}' || c == ' ' || c == '\t' || c == '\r' || c == '\n')) {
+				if (value.isEmpty) {
+					throw Error("Expected Steam VDF token");
+				}
+				return value.toString();
+			}
+			if (quoted && c == '\\' && self.offset + 1 < self.source.length) {
+				self.offset += 1;
+				u8 escaped = self.source.byteAt(self.offset);
+				if (escaped == 'n') {
+					value.appendByte('\n');
+				} else if (escaped == 't') {
+					value.appendByte('\t');
+				} else if (escaped == 'r') {
+					value.appendByte('\r');
+				} else if (escaped == '\\' || escaped == '"') {
+					value.appendByte(escaped);
+				} else {
+					value.appendByte('\\');
+					value.appendByte(escaped);
+				}
+			} else {
+				value.appendByte(c);
+			}
+			self.offset += 1;
+		}
+		if (quoted) {
+			throw Error("Unterminated Steam VDF string");
+		}
+		return value.toString();
+	}
+
+	public JSONValue object(bool nested = false, i64 depth = 0) {
+		if (depth > 128) {
+			throw Error("Steam VDF nesting exceeds 128");
+		}
+		Map<string, JSONValue> result = {};
+		while (true) {
+			self.whitespace();
+			if (self.offset == self.source.length) {
+				if (nested) {
+					throw Error("Unclosed Steam VDF object");
+				}
+				return JSONValue.Object(result);
+			}
+			if (self.source.byteAt(self.offset) == '}') {
+				if (!nested) {
+					throw Error("Unexpected Steam VDF closing brace");
+				}
+				self.offset += 1;
+				return JSONValue.Object(result);
+			}
+			string key = self.token();
+			self.whitespace();
+			if (result.has(key)) {
+				throw Error(f"Duplicate Steam VDF key: {key}");
+			}
+			if (self.offset < self.source.length && self.source.byteAt(self.offset) == '{') {
+				self.offset += 1;
+				result[key] = self.object(true, depth + 1);
+			} else {
+				result[key] = JSONValue.Text(self.token());
+			}
+		}
+		return JSONValue.Object(result);
+	}
+
+	public static JSONValue read(string path) {
+		return SteamVdf(File.readText(path)).object();
+	}
+
+	public static string quote(string text) {
+		return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\"";
+	}
+
+	public static string render(JSONValue object, string indent = "") {
+		Map<string, JSONValue>? fields = JSON.asObject(object);
+		if (fields == null) {
+			throw Error("Expected Steam VDF object");
+		}
+		StringBuilder text = StringBuilder();
+		for key in fields.keys() {
+			JSONValue value = fields[key] || JSONValue.Null;
+			Map<string, JSONValue>? childObj = JSON.asObject(value);
+			string? childStr = JSON.asString(value);
+			if (childObj != null) {
+				text.append(indent);
+				text.append(SteamVdf.quote(key));
+				text.append("\n");
+				text.append(indent);
+				text.append("{\n");
+				text.append(SteamVdf.render(value, indent + "\t"));
+				text.append(indent);
+				text.append("}\n");
+			} else if (childStr != null) {
+				text.append(indent);
+				text.append(SteamVdf.quote(key));
+				text.append("\t\t");
+				text.append(SteamVdf.quote(childStr));
+				text.append("\n");
+			} else {
+				throw Error(f"Invalid Steam VDF value: {key}");
+			}
+		}
+		return text.toString();
+	}
+
+	public static Map<string, JSONValue> section(Map<string, JSONValue> parent, string name) {
+		string wanted = name.toLowerASCII();
+		for key in parent.keys() {
+			if (key.toLowerASCII() == wanted) {
+				Map<string, JSONValue>? child = JSON.asObject(parent[key]);
+				if (child == null) {
+					throw Error(f"Expected Steam VDF object: {name}");
+				}
+				return child;
+			}
+		}
+		Map<string, JSONValue> child = {};
+		parent[name] = JSONValue.Object(child);
+		return child;
+	}
+
+	public static Map<string, JSONValue> at(Map<string, JSONValue> parent, Vector<string> names) {
+		Map<string, JSONValue> current = parent;
+		for name in names {
+			current = SteamVdf.section(current, name);
+		}
+		return current;
+	}
+
+	public static void save(string path, JSONValue document) {
+		ModTree.write(path, SteamVdf.render(document));
+	}
+}

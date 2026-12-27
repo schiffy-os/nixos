@@ -1,15 +1,19 @@
-import Library.System.CLI;
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import ./Launchers.btrc;
+//! CLI entry point for `chrome-launchers`.
 
-int main(Vector<string> arguments) {
-    try {
-        var args = CLIArgs.from(arguments);
-        if (args.length != 2) { throw "Usage: chrome-launchers DECLARATION APPLICATIONS_DIRECTORY"; }
-        var declaration = Path.readJSON(args.get(0));
-        if (declaration.isError()) { throw "Cannot read Chrome app declaration"; }
-        ChromeLaunchers.sync(args.get(1), declaration);
-        return 0;
-    } catch (string error) { Console.error(f"chrome-launchers: {error}"); return 1; }
+import ChromeLaunchers.Launchers;
+import Library.Core.Data.JSON;
+import Library.System.File;
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length != 3) {
+			throw Error("Usage: chrome-launchers DECLARATION APPLICATIONS_DIRECTORY");
+		}
+		JSONValue declaration = JSON.parse(File.readText(arguments[1]));
+		ChromeLaunchers.sync(arguments[2], declaration);
+		return 0;
+	} catch (IError error) {
+		Console.printError(f"chrome-launchers: {error.message()}");
+		return 1;
+	}
 }

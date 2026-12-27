@@ -1,1 +1,0 @@
-{"manifest-hash":"e793524e77b20b4f66a8ccb6420abfaae64d5e53bdc165fadd148388b32db442","packages":[{"dependencies":{},"manifest-hash":"f196d6a36284dfea8cbe8d210c4c80da81b95bbc2cacf46ad47399b15c04add0","name":"nixos_sunshine_ssh_login","source":{"path":"."}}],"root":"nixos_sunshine_ssh_login","schema":3}

@@ -1,51 +1,22 @@
-manifest-version = 1
-
 [package]
-name = "nixos_sunshine_ssh_login"
-exports = ["Client"]
+name = "SunshineSshLogin"
+stdlib = ["Library.Core", "Library.System"]
 
-[[native.pkg-config]]
-name = "libcurl"
-modules = ["Client"]
+[dependencies]
+NixosSupport = { path = "../../../../lib/support" }
 
-[[native.pkg-config]]
-name = "openssl"
-modules = ["Client"]
+[[native.libraries]]
+pkg-config = "libcurl"
+modules = ["SunshineSshLogin.RawHttp"]
+
+[[native.libraries]]
+pkg-config = "openssl"
 
 [[native.bindings]]
-module = "Client"
-header = "native.h"
-language = "c"
-standard = "c11"
-symbols = [
-    "SunshineHttpResponseHandle",
-    "sunshineHttpsPost",
-    "sunshineHttpResponseRelease",
-    "sunshineHttpResponseStatus",
-    "sunshineHttpResponseCode",
-    "sunshineHttpResponseBytes",
-    "sunshineHttpResponseLength"
-]
-owned-results = ["sunshineHttpsPost"]
-read-only-borrows = [
-    "sunshineHttpsPost.url",
-    "sunshineHttpsPost.body",
-    "sunshineHttpsPost.certificate"
-]
-borrowed-parameters = [
-    "sunshineHttpResponseStatus.response",
-    "sunshineHttpResponseCode.response",
-    "sunshineHttpResponseBytes.response",
-    "sunshineHttpResponseLength.response"
-]
+module = "SunshineSshLogin.RawHttp"
+header = ["native.h"]
+symbols = ["sunshineHttpsPost"]
 
-[native.bindings.resources.SunshineHttpResponseHandle]
-ownership = "unique"
-release = "sunshineHttpResponseRelease"
-
-[native.bindings.copied-results.sunshineHttpResponseBytes]
-kind = "bytes"
-owner = "response"
-length-function = "sunshineHttpResponseLength"
-length-arguments = ["response"]
-length-preserves-result = true
+[native.bindings.overrides.sunshineHttpsPost]
+status = "none"
+parameters = { url = "text", body = "text", certificate = "text", outBuf = "buffer:outCap", outLen = "out", outHttpCode = "out" }

@@ -1,0 +1,3 @@
+[package]
+name = "GamingLib"
+stdlib = ["Library.Core", "Library.System"]

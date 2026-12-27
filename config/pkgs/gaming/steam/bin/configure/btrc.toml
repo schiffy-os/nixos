@@ -1,0 +1,7 @@
+[package]
+name = "ConfigureSteamApps"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosSteamLib = { path = "../../lib" }
+NixosSupport = { path = "../../../../../lib/support" }

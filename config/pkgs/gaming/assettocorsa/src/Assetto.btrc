@@ -1,111 +1,154 @@
-import Library.System.CLI;
-import Library.System.Terminal.Console;
-import Library.System.Platform;
-import Library.System.Process;
-import ../../steam/src/SteamLibrary.btrc;
-import ./ContentManager.btrc;
-import ./ContentDirectory.btrc;
-import ./PresetLinks.btrc;
-import ./GameSettings.btrc;
-import ./ControlBindings.btrc;
+//! Manages Assetto Corsa mod reconciliation, Content Manager config, presets, and launch flow.
 
-class Assetto {
-    class void idle() {
-        // CSP renames the running game's main thread (and Linux comm).
-        for name in ["acs.exe", "acs_x86.exe", "AC: main thread", "Content Manager", "AssettoCorsa.ex"] {
-            if (UnixShell().run(f"pgrep -x {ShellWords.quote(name)}", logFailure=false).ok()) {
-                throw "Close Assetto Corsa and Content Manager first";
-            }
-        }
-    }
+import GamingLib.ModTree;
+import Library.Core.Data.JSON;
+import Library.System.{Env, File, Path, Process};
+import NixosAssetto.{AssettoMods, ContentDirectory, ContentManager, ControlBindings, GameSettings, PresetLinks};
+import NixosSteamLib.SteamLibrary;
+import NixosSupport.{ArgParser, FileLock, ProcessControl};
 
-    class Vector<string> launchCommand(Vector<string> original, string game) {
-        Vector<string> command = [];
-        var replaced = 0;
-        for value in original {
-            if (PathTools.basename(value).toLower() == "assettocorsa.exe") {
-                command.push(f"{game}/Content Manager.exe"); replaced++;
-            } else { command.push(value); }
-        }
-        if (replaced != 1) { throw "Expected Steam's %command% containing AssettoCorsa.exe"; }
-        return command;
-    }
+/// Top-level command runner for the `assetto` CLI tool.
+public class Assetto {
+	public static void idle() {
+		// CSP renames the running game's main thread (and Linux comm).
+		for name in ["acs.exe", "acs_x86.exe", "AC: main thread", "Content Manager", "AssettoCorsa.ex"] {
+			if (Process.runStatus("pgrep", ["-x", name]) == 0) {
+				throw Error("Close Assetto Corsa and Content Manager first");
+			}
+		}
+	}
 
-    class bool prerequisitesReady(string prefix) {
-        var log = f"{prefix}/winetricks.log";
-        if (!FileSystem.isFile(log)) { return false; }
-        var verbs = Strings.split(Path.readAll(log), "\n");
-        for verb in ["dotnet48", "d3dx11_43", "d3dcompiler_47", "win10"] {
-            if (!verbs.contains(verb)) { return false; }
-        }
-        return true;
-    }
+	public static Vector<string> launchCommand(Vector<string> original, string game) {
+		Vector<string> command = [];
+		i64 replaced = 0;
+		for value in original {
+			if (Path.fileName(value).toLowerASCII() == "assettocorsa.exe") {
+				command.push(f"{game}/Content Manager.exe");
+				replaced += 1;
+			} else {
+				command.push(value);
+			}
+		}
+		if (replaced != 1) {
+			throw Error("Expected Steam's %command% containing AssettoCorsa.exe");
+		}
+		return command;
+	}
 
-    class void run(CLIArgs args) {
-        var options = CLICommandLine.parseFrom(args, 1);
-        var action = args.command();
-        if (action == "merge") {
-            if (options.operandCount() < 2) { throw "Usage: assetto merge DESTINATION SOURCE..."; }
-            AssettoMods.merge(options.operand(0), options.operands.slice(1, options.operandCount()));
-            return;
-        }
-        if (action != "status" && action != "apply" && action != "restore" && action != "launch") {
-            throw "Usage: assetto <status|apply|restore|launch -- STEAM-COMMAND...>";
-        }
-        var steam = Environment.get("STEAM_DIR", Environment.get("HOME", "") + "/.local/share/Steam");
-        var installation = SteamLibrary(steam).game("244210");
-        var game = installation.directory();
-        var prefix = installation.prefix();
-        if (!installation.ready() || !FileSystem.isFile(f"{game}/acs.exe")) { throw "Assetto Corsa is still downloading/updating. Let Steam finish first."; }
-        var payload = Environment.get("ASSETTO_MODS", "");
-        var content = Environment.get("ASSETTO_CONTENT_DIRECTORY", "");
-        if (action == "status") { print(f"Game: {game}\nPrefix: {prefix}\nMod pack: {payload}\nContent directory: {ContentDirectory.expand(content)}"); return; }
-        var command = action == "launch" ? Assetto.launchCommand(options.operands, game) : options.operands;
-        Assetto.idle();
-        var lockPath = ModTree.inside(game, ".nix-assettocorsa.lock");
-        var acquired = AdvisoryFileLock.acquire(lockPath);
-        if (!acquired.ok()) { throw "Assetto deployment is already running, or its lock cannot be opened"; }
-        var lock = acquired.value();
-        try {
-            Vector<string> sources = [];
-            if (action != "restore") {
-                if (!payload.isEmpty()) { sources.push(payload); }
-                var cache = Environment.get("XDG_CACHE_HOME", Environment.get("HOME", "") + "/.cache") + "/assettocorsa/content-v1";
-                for source in ContentDirectory.sources(content, cache) { sources.push(source); }
-            }
-            AssettoMods.reconcileSources(game, sources);
-            var presets = Environment.get("ASSETTO_PRESETS", "");
-            PresetLinks.apply(prefix, action == "restore" || presets.isEmpty() ? JSONValue.makeObject() : Path.readJSON(presets));
-            if (action != "restore") {
-                ContentManager.configure(steam, game, prefix);
-                GameSettings.configure(prefix, Environment.get("ASSETTO_UI_SCALE", ""));
-                var gameSettings = Environment.get("ASSETTO_GAME_SETTINGS", "");
-                if (!gameSettings.isEmpty()) { GameSettings.apply(prefix, Path.readJSON(gameSettings)); }
-                var bindings = Environment.get("ASSETTO_CONTROL_BINDINGS", "");
-                if (!bindings.isEmpty()) {
-                    ControlBindings.configure(prefix, Path.readJSON(bindings),
-                        presets.isEmpty() ? JSONValue.makeObject() : Path.readJSON(presets),
-                        Environment.get("ASSETTO_BRAKE_GAMMA", ""));
-                }
-            }
-        } finally { lock.close(); }
-        if (action != "launch") { print(f"Assetto Corsa mods: {action} complete."); return; }
-        Platform.setEnv("PROTON_ENABLE_WAYLAND", "0");
-        Platform.setEnv("PROTON_ENABLE_HDR", "0");
-        Platform.setEnv("DXVK_HDR", "0");
-        Platform.setEnv("WINEDLLOVERRIDES", "dwrite=n,b");
-        // Wine's new PDB reader loses folded aliases/public symbols that CSP
-        // needs to locate AC functions. Keep our shared Proton; select its
-        // compatible reader only for AC and CM's child game process.
-        Platform.setEnv("WINE_DBGHELP_OLD_PDB", "1");
-        var wrapper = Environment.get("ASSETTO_WHEEL_LAUNCHER", "");
-        // Starting the relay during GE's prerequisite installers keeps Wine alive
-        // and deadlocks their wineserver wait. The guard applies to any GE build.
-        if (!wrapper.isEmpty() && Assetto.prerequisitesReady(prefix)) {
-            Vector<string> wrapped = [wrapper];
-            for argument in command { wrapped.push(argument); }
-            command = wrapped;
-        }
-        Process.exec(command);
-    }
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
+
+	public static bool prerequisitesReady(string prefix) {
+		string log = f"{prefix}/winetricks.log";
+		if (!Assetto.isFile(log)) {
+			return false;
+		}
+		Vector<string> verbs = File.readText(log).split("\n");
+		for verb in ["dotnet48", "d3dx11_43", "d3dcompiler_47", "win10"] {
+			if (!verbs.contains(verb)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	public static void run(Vector<string> arguments) {
+		string action = arguments.length > 1 ? arguments[1] : "";
+		ParsedArgs options = ParsedArgs.parse(arguments, start = 2);
+		if (action == "merge") {
+			if (options.operandCount() < 2) {
+				throw Error("Usage: assetto merge DESTINATION SOURCE...");
+			}
+			AssettoMods.merge(options.operand(0), options.operands.slice(1, options.operandCount()));
+			return;
+		}
+		if (action != "status" && action != "apply" && action != "restore" && action != "launch") {
+			throw Error("Usage: assetto <status|apply|restore|launch -- STEAM-COMMAND...>");
+		}
+		string home = Env.getOr("HOME", "");
+		string steam = Env.getOr("STEAM_DIR", home + "/.local/share/Steam");
+		SteamGame installation = SteamLibrary(steam).game("244210");
+		string game = installation.directory();
+		string prefix = installation.prefix();
+		if (!installation.ready() || !Assetto.isFile(f"{game}/acs.exe")) {
+			throw Error("Assetto Corsa is still downloading/updating. Let Steam finish first.");
+		}
+		string payload = Env.getOr("ASSETTO_MODS", "");
+		string content = Env.getOr("ASSETTO_CONTENT_DIRECTORY", "");
+		if (action == "status") {
+			Console.print(f"Game: {game}\nPrefix: {prefix}\nMod pack: {payload}\nContent directory: {ContentDirectory.expand(content)}");
+			return;
+		}
+		Vector<string> command = action == "launch" ? Assetto.launchCommand(options.operands, game) : options.operands;
+		Assetto.idle();
+		string lockPath = ModTree.inside(game, ".nix-assettocorsa.lock");
+		FileLock? lock = null;
+		try {
+			lock = FileLock.acquire(lockPath, blocking = false);
+		} catch (IError ignored) {
+			throw Error("Assetto deployment is already running, or its lock cannot be opened");
+		}
+		try {
+			Vector<string> sources = [];
+			if (action != "restore") {
+				if (!payload.isEmpty) {
+					sources.push(payload);
+				}
+				string cache = Env.getOr("XDG_CACHE_HOME", home + "/.cache") + "/assettocorsa/content-v1";
+				for source in ContentDirectory.sources(content, cache) {
+					sources.push(source);
+				}
+			}
+			AssettoMods.reconcileSources(game, sources);
+			string presets = Env.getOr("ASSETTO_PRESETS", "");
+			PresetLinks.apply(prefix, action == "restore" || presets.isEmpty ? JSONValue.Object({}) : JSON.parse(File.readText(presets)));
+			if (action != "restore") {
+				ContentManager.configure(steam, game, prefix);
+				GameSettings.configure(prefix, Env.getOr("ASSETTO_UI_SCALE", ""));
+				string gameSettings = Env.getOr("ASSETTO_GAME_SETTINGS", "");
+				if (!gameSettings.isEmpty) {
+					GameSettings.apply(prefix, JSON.parse(File.readText(gameSettings)));
+				}
+				string bindings = Env.getOr("ASSETTO_CONTROL_BINDINGS", "");
+				if (!bindings.isEmpty) {
+					ControlBindings.configure(
+						prefix,
+						JSON.parse(File.readText(bindings)),
+						presets.isEmpty ? JSONValue.Object({}) : JSON.parse(File.readText(presets)),
+						Env.getOr("ASSETTO_BRAKE_GAMMA", ""),
+					);
+				}
+			}
+		} finally {
+			lock?.close();
+		}
+		if (action != "launch") {
+			Console.print(f"Assetto Corsa mods: {action} complete.");
+			return;
+		}
+		Env.set("PROTON_ENABLE_WAYLAND", "0");
+		Env.set("PROTON_ENABLE_HDR", "0");
+		Env.set("DXVK_HDR", "0");
+		Env.set("WINEDLLOVERRIDES", "dwrite=n,b");
+		// Wine's new PDB reader loses folded aliases/public symbols that CSP
+		// needs to locate AC functions. Keep our shared Proton; select its
+		// compatible reader only for AC and CM's child game process.
+		Env.set("WINE_DBGHELP_OLD_PDB", "1");
+		string wrapper = Env.getOr("ASSETTO_WHEEL_LAUNCHER", "");
+		// Starting the relay during GE's prerequisite installers keeps Wine alive
+		// and deadlocks their wineserver wait. The guard applies to any GE build.
+		if (!wrapper.isEmpty && Assetto.prerequisitesReady(prefix)) {
+			Vector<string> wrapped = [wrapper];
+			for argument in command {
+				wrapped.push(argument);
+			}
+			command = wrapped;
+		}
+		ProcessControl.exec(command);
+	}
 }

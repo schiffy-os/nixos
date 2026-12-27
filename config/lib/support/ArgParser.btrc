@@ -1,0 +1,128 @@
+//! Simple GNU-style CLI option and operand parser for NixOS command-line tools.
+
+/// Parsed CLI options (`--name value`, `--name=value`, boolean flags) and positional operands.
+public class ParsedArgs {
+	public const Vector<string> operands;
+	public const Vector<string> optionNames;
+	public const Vector<string> errors;
+	private const Map<string, Vector<string>> optionValues;
+	private const Set<string> flags;
+
+	private ParsedArgs(
+		Vector<string> operands,
+		Vector<string> optionNames,
+		Vector<string> errors,
+		Map<string, Vector<string>> optionValues,
+		Set<string> flags,
+	) {
+		self.operands = operands;
+		self.optionNames = optionNames;
+		self.errors = errors;
+		self.optionValues = optionValues;
+		self.flags = flags;
+	}
+
+	/// Whether parsing completed without syntax errors.
+	public bool isOk { get => self.errors.isEmpty; }
+
+	/// Whether `--name` was passed as either a flag or a valued option.
+	public bool has(string name) {
+		return self.flags.has(name) || self.optionValues.has(name);
+	}
+
+	/// Whether `--name` was passed as a flag (or without a value).
+	public bool flag(string name) {
+		return self.flags.has(name);
+	}
+
+	/// Returns the last value passed for `--name`, or `fallback`.
+	public string option(string name, string fallback = "") {
+		Vector<string>? found = self.optionValues[name];
+		if (found == null || found.isEmpty) {
+			return fallback;
+		}
+		return found[found.length - 1];
+	}
+
+	/// Returns all values passed for `--name` in order.
+	public Vector<string> values(string name) {
+		Vector<string>? found = self.optionValues[name];
+		return found == null ? [] : found.clone();
+	}
+
+	/// Number of positional operands.
+	public i64 operandCount() {
+		return self.operands.length;
+	}
+
+	/// Returns positional operand at `index`, or `fallback` if out of range.
+	public string operand(i64 index, string fallback = "") {
+		return index >= 0 && index < self.operands.length ? self.operands[index] : fallback;
+	}
+
+	/// Parses `arguments` starting at `start` (default 1, skipping argv[0]).
+	/// Options listed in `flagNames` never consume the following argument.
+	public static ParsedArgs parse(Vector<string> arguments, i64 start = 1, Vector<string>? flagNames = null) {
+		Set<string> knownFlags = Set<string>();
+		if (flagNames != null) {
+			for name in flagNames {
+				knownFlags.add(name);
+			}
+		}
+		Vector<string> operands = [];
+		Vector<string> optionNames = [];
+		Vector<string> errors = [];
+		Map<string, Vector<string>> optionValues = {};
+		Set<string> flags = Set<string>();
+		bool afterDoubleDash = false;
+		i64 index = start < 0 ? 0 : start;
+		while (index < arguments.length) {
+			string token = arguments[index];
+			index += 1;
+			if (afterDoubleDash) {
+				operands.push(token);
+				continue;
+			}
+			if (token == "--") {
+				afterDoubleDash = true;
+				continue;
+			}
+			if (token.startsWith("--") && token.length > 2) {
+				i64 eq = token.indexOf("=");
+				if (eq > 0) {
+					string name = token.slice(0, eq);
+					string val = token.sliceFrom(eq + 1);
+					if (!optionNames.contains(name)) {
+						optionNames.push(name);
+					}
+					Vector<string>? existing = optionValues[name];
+					if (existing != null) {
+						existing.push(val);
+					} else {
+						optionValues[name] = [val];
+					}
+				} else if (knownFlags.has(token) || index >= arguments.length || arguments[index].startsWith("--")) {
+					if (!optionNames.contains(token)) {
+						optionNames.push(token);
+					}
+					flags.add(token);
+				} else {
+					string val = arguments[index];
+					index += 1;
+					if (!optionNames.contains(token)) {
+						optionNames.push(token);
+					}
+					Vector<string>? existing = optionValues[token];
+					if (existing != null) {
+						existing.push(val);
+					} else {
+						optionValues[token] = [val];
+					}
+				}
+			} else {
+				operands.push(token);
+			}
+		}
+		return ParsedArgs(operands, optionNames, errors, optionValues, flags);
+	}
+}

@@ -1,0 +1,7 @@
+[package]
+name = "RecoveryArtifactsBin"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Recovery = { path = "../.." }
+NixosSupport = { path = "../../../../../lib/support" }

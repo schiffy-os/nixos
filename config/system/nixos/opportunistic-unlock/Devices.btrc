@@ -1,132 +1,208 @@
-import Library.System.FileSystem;
+//! Sysfs block-device discovery, overlap checking, and diskseq attachment verification.
 
-class BlockVolume {
-    public string name;
-    public string number;
-    public string disk;
-    public long sequence;
-    public long start;
-    public long size;
+import Library.System.{Directory, File, Path};
+import OpportunisticUnlock.RawNative;
 
-    class string formatNumber(long long encoded) {
-        if (encoded < 0LL) { return ""; }
-        int majorNumber = (int)((encoded >> 32) & 0xFFFFFFFFLL);
-        int minorNumber = (int)(encoded & 0xFFFFFFFFLL);
-        return f"{majorNumber}:{minorNumber}";
-    }
+/// A candidate physical block device or partition inspected from `/sys/class/block`.
+public class BlockVolume {
+	public const string name;
+	public const string number;
+	public const string disk;
+	public const i64 sequence;
+	public const i64 start;
+	public const i64 size;
 
-    class string numberAt(string path) {
-        return BlockVolume.formatNumber(unlockBlockDeviceAt(path));
-    }
+	private BlockVolume(string name, string number, string disk, i64 sequence, i64 start, i64 size) {
+		self.name = name;
+		self.number = number;
+		self.disk = disk;
+		self.sequence = sequence;
+		self.start = start;
+		self.size = size;
+	}
 
-    class long readNumber(string path) {
-        var text = Path.readAll(path).trim();
-        var value = text.toLong();
-        if (!text.isDigit() || value < 0 || f"{value}" != text) { throw "Invalid block metadata"; }
-        return value;
-    }
+	public static string formatNumber(i64 encoded) {
+		if (encoded < 0) {
+			return "";
+		}
+		i64 majorNumber = (encoded >> 32) & 0xFFFFFFFF;
+		i64 minorNumber = encoded & 0xFFFFFFFF;
+		return f"{majorNumber}:{minorNumber}";
+	}
 
-    class BlockVolume? inspect(string name) {
-        try {
-            var path = FileSystem.realPath(f"/sys/class/block/{name}");
-            if (path.isEmpty() || path.contains("/virtual/block/") || path.contains("/session") ||
-                path.contains("/rport-") || path.contains("/nvme-fabrics/")) { return null; }
-            var partition = FileSystem.exists(path + "/partition");
-            var disk = partition ? PathTools.dirname(path) : path;
-            if (PathTools.basename(disk).startsWith("nvme") && Path.readAll(disk + "/device/transport").trim() != "pcie") { return null; }
-            var volume = BlockVolume();
-            volume.name = name;
-            volume.number = Path.readAll(path + "/dev").trim();
-            volume.disk = Path.readAll(disk + "/dev").trim();
-            volume.sequence = BlockVolume.readNumber(disk + "/diskseq");
-            volume.start = partition ? BlockVolume.readNumber(path + "/start") : 0;
-            volume.size = BlockVolume.readNumber(path + "/size");
-            if (volume.number.isEmpty() || volume.disk.isEmpty() || volume.sequence == 0 || volume.size == 0 || volume.start > unlockMaxOffset() - volume.size ||
-                FileStatus(volume.path()).isSymlink() || BlockVolume.numberAt(volume.path()) != volume.number) { return null; }
-            return volume;
-        } catch (string error) { return null; }
-    }
+	public static string numberAt(string path) {
+		return BlockVolume.formatNumber(unlockBlockDeviceAt(path));
+	}
 
-    public string path() { return f"/dev/{self.name}"; }
-    public string mapping() { return f"opportunistic-{self.number.replace(":", "-")}-{self.sequence}"; }
+	static bool isAllDigits(string text) {
+		if (text.isEmpty) {
+			return false;
+		}
+		for (i64 i = 0; i < text.length; i += 1) {
+			u8 c = text.byteAt(i);
+			if (c < '0' || c > '9') {
+				return false;
+			}
+		}
+		return true;
+	}
 
-    public bool overlaps(BlockVolume other) {
-        return self.disk == other.disk && self.sequence == other.sequence &&
-            self.start < other.start + other.size && other.start < self.start + self.size;
-    }
+	static i64 readNumber(string path) {
+		string text = File.readText(path).trim();
+		i64? value = text.parseI64();
+		if (!BlockVolume.isAllDigits(text) || value == null || value < 0 || f"{value}" != text) {
+			throw Error("Invalid block metadata");
+		}
+		return value;
+	}
 
-    public bool sameAttachment(int descriptor) {
-        var parts = Strings.split(self.number, ":");
-        if (parts.length != 2 || !parts.get(0).isDigit() || !parts.get(1).isDigit()) { return false; }
-        if (!unlockBlockFdMatches(descriptor, parts.get(0).toInt(), parts.get(1).toInt(), self.sequence)) { return false; }
-        var current = BlockVolume.inspect(self.name);
-        return current != null && current.number == self.number && current.disk == self.disk &&
-            current.sequence == self.sequence && current.start == self.start && current.size == self.size;
-    }
+	public static BlockVolume? inspect(string name) {
+		try {
+			string path = File.realPath(f"/sys/class/block/{name}");
+			if (path.isEmpty || path.contains("/virtual/block/") || path.contains("/session") || path.contains("/rport-") || path.contains("/nvme-fabrics/")) {
+				return null;
+			}
+			bool partition = File.exists(path + "/partition");
+			string disk = partition ? Path.parent(path) : path;
+			if (Path.fileName(disk).startsWith("nvme") && File.readText(disk + "/device/transport").trim() != "pcie") {
+				return null;
+			}
+			string number = File.readText(path + "/dev").trim();
+			string diskNumber = File.readText(disk + "/dev").trim();
+			i64 sequence = BlockVolume.readNumber(disk + "/diskseq");
+			i64 start = partition ? BlockVolume.readNumber(path + "/start") : 0;
+			i64 size = BlockVolume.readNumber(path + "/size");
+			string devPath = f"/dev/{name}";
+			if (number.isEmpty || diskNumber.isEmpty || sequence == 0 || size == 0 || start > unlockMaxOffset() - size || File.isSymlink(devPath) || BlockVolume.numberAt(devPath) != number) {
+				return null;
+			}
+			return BlockVolume(name, number, diskNumber, sequence, start, size);
+		} catch (IError ignored) {
+			return null;
+		}
+	}
 
-    public bool inUse(Vector<string> mounted) {
-        var holders = Directory(f"/sys/class/block/{self.name}/holders");
-        var names = holders.entries();
-        if (holders.failed()) { throw "Cannot inspect block holders"; }
-        if (!names.isEmpty()) { return true; }
-        for number in mounted { if (number == self.number) { return true; } }
-        return false;
-    }
+	public string path() {
+		return f"/dev/{self.name}";
+	}
+
+	public string mapping() {
+		return f"opportunistic-{self.number.replace(":", "-")}-{self.sequence}";
+	}
+
+	public bool overlaps(BlockVolume other) {
+		return self.disk == other.disk && self.sequence == other.sequence && self.start < other.start + other.size && other.start < self.start + self.size;
+	}
+
+	public bool sameAttachment(i32 descriptor) {
+		Vector<string> parts = self.number.split(":");
+		if (parts.length != 2 || !BlockVolume.isAllDigits(parts[0]) || !BlockVolume.isAllDigits(parts[1])) {
+			return false;
+		}
+		i64? major = parts[0].parseI64();
+		i64? minor = parts[1].parseI64();
+		if (major == null || minor == null) {
+			return false;
+		}
+		if (!unlockBlockFdMatches(descriptor, i32(major), i32(minor), self.sequence)) {
+			return false;
+		}
+		BlockVolume? current = BlockVolume.inspect(self.name);
+		return current != null && current.number == self.number && current.disk == self.disk && current.sequence == self.sequence && current.start == self.start && current.size == self.size;
+	}
+
+	public bool inUse(Vector<string> mounted) {
+		Vector<DirEntry> holders = Directory.list(f"/sys/class/block/{self.name}/holders");
+		if (!holders.isEmpty) {
+			return true;
+		}
+		return mounted.contains(self.number);
+	}
 }
 
-class VolumeInventory {
-    public Vector<BlockVolume> volumes = [];
-    private Vector<BlockVolume> root = [];
+/// Discovers local non-root block volumes that are free to probe.
+public class VolumeInventory {
+	public const Vector<BlockVolume> volumes;
+	private Vector<BlockVolume> root = [];
 
-    public VolumeInventory(string rootMapping) {
-        if (rootMapping.isEmpty() || rootMapping.contains("/")) { throw "Invalid root mapping"; }
-        var number = BlockVolume.numberAt(f"/dev/mapper/{rootMapping}");
-        var path = f"/sys/dev/block/{number}";
-        if (!Path.readAll(path + "/dm/uuid").startsWith("CRYPT-LUKS")) { throw "Root is not a LUKS mapping"; }
-        self.findRoot(path, 0);
-        self.volumes = VolumeInventory.present();
-    }
+	public VolumeInventory(string rootMapping) {
+		if (rootMapping.isEmpty || rootMapping.contains("/")) {
+			throw Error("Invalid root mapping");
+		}
+		string number = BlockVolume.numberAt(f"/dev/mapper/{rootMapping}");
+		string path = f"/sys/dev/block/{number}";
+		if (!File.readText(path + "/dm/uuid").startsWith("CRYPT-LUKS")) {
+			throw Error("Root is not a LUKS mapping");
+		}
+		Vector<BlockVolume> rootVolumes = [];
+		VolumeInventory.collectRoot(path, 0, rootVolumes);
+		self.root = rootVolumes;
+		self.volumes = VolumeInventory.present();
+	}
 
-    class Vector<string> names(string path) {
-        var directory = Directory(path);
-        var names = directory.entries();
-        if (directory.failed()) { throw "Cannot inspect block devices"; }
-        names.sort();
-        return names;
-    }
+	static Vector<string> names(string path) {
+		Vector<string> out = [];
+		for entry in Directory.list(path) {
+			out.push(entry.name);
+		}
+		return out;
+	}
 
-    class Vector<BlockVolume> present() {
-        Vector<BlockVolume> volumes = [];
-        for name in VolumeInventory.names("/sys/class/block") {
-            var volume = BlockVolume.inspect(name);
-            if (volume != null) { volumes.push(volume); }
-        }
-        return volumes;
-    }
+	static Vector<BlockVolume> present() {
+		Vector<BlockVolume> volumes = [];
+		for name in VolumeInventory.names("/sys/class/block") {
+			BlockVolume? volume = BlockVolume.inspect(name);
+			if (volume != null) {
+				volumes.push(volume);
+			}
+		}
+		return volumes;
+	}
 
-    private void findRoot(string path, int depth) {
-        if (depth > 8) { throw "Cannot resolve root storage"; }
-        var volume = BlockVolume.inspect(PathTools.basename(FileSystem.realPath(path)));
-        if (volume != null) { self.root.push(volume); return; }
-        var slaves = VolumeInventory.names(path + "/slaves");
-        if (slaves.isEmpty()) { throw "Cannot resolve root storage"; }
-        for name in slaves { self.findRoot(f"/sys/class/block/{name}", depth + 1); }
-    }
+	static void collectRoot(string path, i64 depth, Vector<BlockVolume> rootVolumes) {
+		if (depth > 8) {
+			throw Error("Cannot resolve root storage");
+		}
+		BlockVolume? volume = BlockVolume.inspect(Path.fileName(File.realPath(path)));
+		if (volume != null) {
+			rootVolumes.push(volume);
+			return;
+		}
+		Vector<string> slaves = VolumeInventory.names(path + "/slaves");
+		if (slaves.isEmpty) {
+			throw Error("Cannot resolve root storage");
+		}
+		for name in slaves {
+			VolumeInventory.collectRoot(f"/sys/class/block/{name}", depth + 1, rootVolumes);
+		}
+	}
 
-    public bool available(BlockVolume volume) {
-        try {
-            for root in self.root { if (volume.overlaps(root)) { return false; } }
-            var mounts = Path.readAll("/proc/self/mountinfo");
-            if (mounts.isEmpty()) { return false; }
-            Vector<string> mounted = [];
-            for line in Strings.split(mounts, "\n") {
-                var fields = Strings.split(line, " ");
-                if (fields.length >= 3) { mounted.push(fields.get(2)); }
-            }
-            for other in VolumeInventory.present() {
-                if (volume.overlaps(other) && other.inUse(mounted)) { return false; }
-            }
-            return true;
-        } catch (string error) { return false; }
-    }
+	public bool available(BlockVolume volume) {
+		try {
+			for rootVol in self.root {
+				if (volume.overlaps(rootVol)) {
+					return false;
+				}
+			}
+			string mounts = File.readText("/proc/self/mountinfo");
+			if (mounts.isEmpty) {
+				return false;
+			}
+			Vector<string> mounted = [];
+			for line in mounts.split("\n") {
+				Vector<string> fields = line.split(" ");
+				if (fields.length >= 3) {
+					mounted.push(fields[2]);
+				}
+			}
+			for other in VolumeInventory.present() {
+				if (volume.overlaps(other) && other.inUse(mounted)) {
+					return false;
+				}
+			}
+			return true;
+		} catch (IError ignored) {
+			return false;
+		}
+	}
 }

@@ -1,0 +1,113 @@
+//! Installs declared non-Steam shortcuts and default grid artwork across Steam profiles.
+
+import GamingLib.ModTree;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Crypto.SHA256;
+import Library.System.{File, Path};
+import NixosSteamLib.SteamLibrary;
+import Steam.SteamShortcuts;
+
+/// Reconciles declared shortcuts in every profile's binary `shortcuts.vdf`.
+public class DeclaredShortcuts {
+	public static string executable(JSONValue shortcut) {
+		JSONNode node = JSON.view(shortcut);
+		return node.kind == JSONTapeKind.Object ? node["exe"].textOr("") : node.textOr("");
+	}
+
+	public static SteamShortcuts declare(const MemoryRange<u8> current, JSONValue declared, string machine = "") {
+		SteamShortcuts shortcuts = SteamShortcuts.parse(current);
+		Map<string, JSONValue>? entries = JSON.asObject(declared);
+		if (entries == null) {
+			return shortcuts;
+		}
+		Vector<string> names = entries.keys();
+		names.sort();
+		for name in names {
+			JSONValue shortcut = entries[name] || JSONValue.Null;
+			SteamShortcut entry = shortcuts.ensure(name, DeclaredShortcuts.executable(shortcut), "", machine);
+			JSONNode node = JSON.view(shortcut);
+			if (node.kind == JSONTapeKind.Object) {
+				string icon = node["icon"].textOr("");
+				if (!icon.isEmpty) {
+					entry.setIcon(icon);
+				}
+			}
+		}
+		return shortcuts;
+	}
+
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
+
+	public static void pictures(SteamShortcut entry, string grid, string artwork) {
+		string legacyPath = f"{artwork}/legacy.json";
+		JSONValue legacy = DeclaredShortcuts.isFile(legacyPath) ? JSON.parse(File.readText(legacyPath)) : JSONValue.Object({});
+		JSONNode legacyNode = JSON.view(legacy);
+		Vector<SteamPicture> kinds = [SteamPicture.Portrait, SteamPicture.Landscape, SteamPicture.Hero, SteamPicture.Logo];
+		Vector<string> filenames = ["p", "landscape", "_hero", "_logo"];
+		for (i64 index = 0; index < kinds.length; index += 1) {
+			string target = entry.picture(grid, kinds[index]);
+			string filename = filenames[index];
+			string source = f"{artwork}/{filename}.png";
+			string record = f"{grid}/.nixos-artwork/{Path.fileName(target)}.sha256";
+			// Only our unchanged defaults may be upgraded. Artwork tools and
+			// Steam can replace files in place or choose another extension.
+			bool custom = false;
+			for extension in ["jpg", "jpeg", "webp"] {
+				if (File.exists(f"{target}.{extension}")) {
+					custom = true;
+				}
+			}
+			if (custom) {
+				continue;
+			}
+			if (File.exists(f"{target}.png")) {
+				MemoryRange<u8> existingBytes = ModTree.read(f"{target}.png");
+				string digest = SHA256.hashHex(existingBytes);
+				string previous = DeclaredShortcuts.isFile(record) ? File.readText(record).trim() : "";
+				if (digest != previous && digest != legacyNode[filename].textOr("")) {
+					continue;
+				}
+				if (ModTree.read(source) == existingBytes) {
+					continue;
+				}
+			}
+			ModTree.copy(source, f"{target}.png");
+			ModTree.write(record, SHA256.hashHex(ModTree.read(source)));
+		}
+	}
+
+	public static void install(SteamLibrary library, JSONValue declared, string machine = "") {
+		Map<string, JSONValue>? entries = JSON.asObject(declared);
+		if (library.root.isEmpty || entries == null) {
+			throw Error("Required: --steam-path PATH --shortcuts JSON");
+		}
+		for path in SteamShortcuts.files(library.root) {
+			MemoryRange<u8> current = DeclaredShortcuts.isFile(path) ? ModTree.read(path) : MemoryRange.allocate<u8>(0);
+			SteamShortcuts shortcuts = DeclaredShortcuts.declare(current, declared, machine);
+			for name in entries.keys() {
+				JSONNode shortcut = JSON.view(entries[name] || JSONValue.Null);
+				SteamShortcut? found = shortcuts.find(name);
+				if (found == null || shortcut.kind != JSONTapeKind.Object) {
+					continue;
+				}
+				string artwork = shortcut["artwork"].textOr("");
+				if (artwork.isEmpty) {
+					continue;
+				}
+				if (found.id != 0) {
+					DeclaredShortcuts.pictures(found, SteamShortcuts.pictures(path), artwork);
+				}
+			}
+			MemoryRange<u8> desired = shortcuts.render();
+			if (desired != current) {
+				ModTree.writeBytes(path, desired);
+			}
+		}
+	}
+}

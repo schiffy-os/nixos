@@ -1,93 +1,129 @@
-import Library.System.Platform;
-import ./LuksVolume.btrc;
+//! Bounded fork-based worker pool for opportunistic LUKS activation attempts.
 
-class ProcessLimits {
-    class bool singleThreaded() {
-        var tasks = Directory("/proc/self/task");
-        var names = tasks.entries();
-        return !tasks.failed() && names.length == 1;
-    }
+import Library.Core.Time.Clock;
+import Library.System.{Directory, Process};
+import OpportunisticUnlock.{Devices, LuksVolume, Secrets};
+import OpportunisticUnlock.RawNative;
 
-    class bool protectSecrets() {
-        return ProcessLimits.singleThreaded() && unlockDisableProcessDumps();
-    }
+const i64 NANOS_PER_MS = 1000000;
 
-    class bool child(int parent) {
-        return unlockPrepareChildLimits(parent);
-    }
+/// Process-level secret-dump and child address-space hardening helpers.
+public class ProcessLimits {
+	public static bool singleThreaded() {
+		try {
+			return Directory.list("/proc/self/task").length == 1;
+		} catch (IError ignored) {
+			return false;
+		}
+	}
 
-    class int forkChild() { return unlockForkProcess(); }
-    class void exitChild(int code) { unlockExitProcess(code); }
-    class bool waitChild(int pid) { return unlockWaitChildSuccess(pid); }
+	public static bool protectSecrets() {
+		return ProcessLimits.singleThreaded() && unlockDisableProcessDumps();
+	}
+
+	public static bool child(i32 parent) {
+		return unlockPrepareChildLimits(parent);
+	}
+
+	public static i32 forkChild() {
+		return unlockForkProcess();
+	}
+
+	public static void exitChild(i32 code) {
+		unlockExitProcess(code);
+	}
+
+	public static bool waitChild(i32 pid) {
+		return unlockWaitChildSuccess(pid);
+	}
 }
 
-class UnlockAttempt {
-    private int process = 0;
-    private long long deadline = 0;
+/// Tracks one forked unlock worker and enforces its wall-clock timeout.
+public class UnlockAttempt {
+	private i32 process = 0;
+	private i64 deadline = 0;
 
-    public void start(BlockVolume volume, VolumeInventory inventory, BootPassphrase passphrase) {
-        var parent = Platform.pid();
-        self.process = unlockForkProcess();
-        if (self.process == 0) {
-            // No runtime threads are started before fork. Managed metadata can
-            // be used normally; the inherited secret mapping must be relocked.
-            try {
-                if (ProcessLimits.child(parent) && passphrase.secret.lockAfterFork()) {
-                    LuksVolume.unlock(volume, inventory, passphrase);
-                }
-            } catch (string error) {}
-            passphrase.close();
-            unlockExitProcess(0);
-        }
-        if (self.process < 0) { self.process = 0; }
-        self.deadline = MonotonicClock.deadlineAfter(8000);
-    }
+	public UnlockAttempt() {}
 
-    public bool running() {
-        if (self.process == 0) { return false; }
-        if (!unlockChildRunning(self.process)) { self.process = 0; }
-        else if (self.deadline != 0 && !MonotonicClock.before(self.deadline)) { self.stop(); }
-        return self.process != 0;
-    }
+	public void start(BlockVolume volume, VolumeInventory inventory, BootPassphrase passphrase) {
+		i32 parent = Process.pid();
+		self.process = unlockForkProcess();
+		if (self.process == 0) {
+			// No runtime threads are started before fork. Managed metadata can
+			// be used normally; the inherited secret mapping must be relocked.
+			try {
+				if (ProcessLimits.child(parent) && passphrase.secret.lockAfterFork()) {
+					LuksVolume.unlock(volume, inventory, passphrase);
+				}
+			} catch (IError ignored) {}
+			passphrase.close();
+			unlockExitProcess(0);
+		}
+		if (self.process < 0) {
+			self.process = 0;
+		}
+		self.deadline = Clock.monotonicNanos() + 8000 * NANOS_PER_MS;
+	}
 
-    public void stop() {
-        if (self.process > 0) { unlockKillProcess(self.process); }
-        self.deadline = 0;
-        // Keep the slot until waitpid reaps it. Stuck kernel I/O must not turn
-        // one timed-out disk into an unbounded number of concurrent attempts.
-    }
+	public bool running() {
+		if (self.process == 0) {
+			return false;
+		}
+		if (!unlockChildRunning(self.process)) {
+			self.process = 0;
+		} else if (self.deadline != 0 && Clock.monotonicNanos() >= self.deadline) {
+			self.stop();
+		}
+		return self.process != 0;
+	}
+
+	public void stop() {
+		if (self.process > 0) {
+			unlockKillProcess(self.process);
+		}
+		self.deadline = 0;
+		// Keep the slot until waitpid reaps it. Stuck kernel I/O must not turn
+		// one timed-out disk into an unbounded number of concurrent attempts.
+	}
 }
 
-class UnlockSession {
-    private BootPassphrase passphrase;
-    private long long deadline;
+/// Coordinates up to two concurrent unlock workers with a 20-second session budget.
+public class UnlockSession {
+	private const BootPassphrase passphrase;
+	private const i64 deadline;
 
-    public UnlockSession(BootPassphrase passphrase) {
-        self.passphrase = passphrase;
-        self.deadline = MonotonicClock.deadlineAfter(20000);
-    }
+	public UnlockSession(BootPassphrase passphrase) {
+		self.passphrase = passphrase;
+		self.deadline = Clock.monotonicNanos() + 20000 * NANOS_PER_MS;
+	}
 
-    public void run(string rootMapping) {
-        var inventory = VolumeInventory(rootMapping);
-        Vector<UnlockAttempt> attempts = [UnlockAttempt(), UnlockAttempt()];
-        var next = 0;
-        try {
-            while (MonotonicClock.before(self.deadline)) {
-                var running = false;
-                for attempt in attempts {
-                    if (!attempt.running() && next < inventory.volumes.length) {
-                        attempt.start(inventory.volumes.get(next), inventory, self.passphrase);
-                        next++;
-                    }
-                    running = attempt.running() || running;
-                }
-                if (next == inventory.volumes.length) { self.passphrase.secret.erase(); }
-                if (!running && next == inventory.volumes.length) { break; }
-                Timer.sleepMillis(10);
-            }
-        } finally {
-            self.passphrase.close();
-            for attempt in attempts { attempt.stop(); }
-        }
-    }
+	public void run(string rootMapping) {
+		VolumeInventory inventory = VolumeInventory(rootMapping);
+		Vector<UnlockAttempt> attempts = [UnlockAttempt(), UnlockAttempt()];
+		i64 next = 0;
+		try {
+			while (Clock.monotonicNanos() < self.deadline) {
+				bool running = false;
+				for attempt in attempts {
+					if (!attempt.running() && next < inventory.volumes.length) {
+						attempt.start(inventory.volumes[next], inventory, self.passphrase);
+						next += 1;
+					}
+					running = attempt.running() || running;
+				}
+				if (next == inventory.volumes.length) {
+					self.passphrase.secret.erase();
+				}
+				if (!running && next == inventory.volumes.length) {
+					break;
+				}
+				Clock.sleepMillis(10);
+			}
+		} finally {
+			self.passphrase.close();
+			for attempt in attempts {
+				attempt.stop();
+			}
+		}
+	}
 }

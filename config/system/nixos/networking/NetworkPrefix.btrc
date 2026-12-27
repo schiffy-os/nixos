@@ -1,24 +1,76 @@
+//! Pure-BTRC CIDR prefix computation for IPv4 and IPv6 interface addresses.
 
-class NetworkPrefix {
-    private string network;
-    public int length;
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Net.IPAddr;
 
-    private NetworkPrefix(string network, int length) { self.network = network; self.length = length; }
+/// Masked IPv4 or IPv6 subnet prefix extracted from `ip -json address` output.
+public class NetworkPrefix {
+	private const string network;
+	public const i64 length;
 
-    class NetworkPrefix? fromAddress(JSONValue address) {
-        if (address.get("scope").asString() != "global") { return null; }
-        var family = address.get("family").asString();
-        var width = family == "inet" ? 32 : (family == "inet6" ? 128 : 0);
-        if (width == 0 || !address.get("prefixlen").isInt()) { return null; }
-        var length = address.get("prefixlen").asInt();
-        // An invalid or absent subnet must never grant universal access.
-        if (length <= 0 || length > width) { return null; }
-        var parsed = networkPrefixParse(address.get("local").asString(), width, length);
-        if (parsed == null) { return null; }
-        var network = networkPrefixText(parsed);
-        if (network == null) { return null; }
-        return NetworkPrefix(network, length);
-    }
+	private NetworkPrefix(string network, i64 length) {
+		self.network = network;
+		self.length = length;
+	}
 
-    public string cidr() { return self.network; }
+	static string? formatV4(string local, i64 prefixLen) {
+		IPv4Addr? parsed = IPv4Addr.tryParse(local);
+		if (parsed == null) {
+			return null;
+		}
+		u32 mask = prefixLen == 32 ? 0xFFFFFFFF : (~u32(0) << u32(32 - prefixLen));
+		u32 masked = parsed.toU32() & mask;
+		IPv4Addr net = IPv4Addr(
+			u8((masked >> 24) & 0xFF),
+			u8((masked >> 16) & 0xFF),
+			u8((masked >> 8) & 0xFF),
+			u8(masked & 0xFF),
+		);
+		return f"{net.toString()}/{prefixLen}";
+	}
+
+	static string? formatV6(string local, i64 prefixLen) {
+		IPv6Addr? parsed = IPv6Addr.tryParse(local);
+		if (parsed == null) {
+			return null;
+		}
+		u16[8] groups = [0; 8];
+		for (i64 g = 0; g < 8; g += 1) {
+			i64 startBit = g * 16;
+			if (prefixLen >= startBit + 16) {
+				groups[g] = parsed[g];
+			} else if (prefixLen > startBit) {
+				u32 shift = u32(16 - (prefixLen - startBit));
+				u16 mask = u16((0xFFFF << shift) & 0xFFFF);
+				groups[g] = parsed[g] & mask;
+			}
+		}
+		IPv6Addr net = IPv6Addr(groups[0], groups[1], groups[2], groups[3], groups[4], groups[5], groups[6], groups[7]);
+		return f"{net.toString()}/{prefixLen}";
+	}
+
+	/// Computes the masked CIDR prefix from an `ip -json address` `addr_info` object, or `null` if invalid/non-global.
+	public static NetworkPrefix? fromAddress(JSONValue address) {
+		JSONNode node = JSON.view(address);
+		if (node["scope"].textOr("") != "global") {
+			return null;
+		}
+		string family = node["family"].textOr("");
+		i64 width = family == "inet" ? 32 : (family == "inet6" ? 128 : 0);
+		if (width == 0 || node["prefixlen"].kind != JSONTapeKind.Int) {
+			return null;
+		}
+		i64 length = node["prefixlen"].integer;
+		// An invalid or absent subnet must never grant universal access.
+		if (length <= 0 || length > width) {
+			return null;
+		}
+		string local = node["local"].textOr("");
+		string? formatted = width == 32 ? NetworkPrefix.formatV4(local, length) : NetworkPrefix.formatV6(local, length);
+		return formatted == null ? null : NetworkPrefix(formatted, length);
+	}
+
+	public string cidr() {
+		return self.network;
+	}
 }

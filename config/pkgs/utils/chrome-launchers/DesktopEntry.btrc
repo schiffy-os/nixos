@@ -1,46 +1,167 @@
+//! Pure-BTRC parser and serializer for FreeDesktop `.desktop` entry files.
 
-// GLib owns desktop-entry syntax and Exec quoting; native results are copied
-// into managed strings before the next operation can replace their storage.
-class DesktopEntry {
-    private DesktopEntryHandle entry;
+import Library.System.{File, ShellWords};
 
-    public DesktopEntry(string path) {
-        var opened = desktopEntryOpen(path);
-        if (opened == null) { throw f"Invalid desktop entry: {path}"; }
-        self.entry = opened;
-    }
+/// Parses a `.desktop` file, reads `[Desktop Entry]` values, and renders hidden aliases.
+public class DesktopEntry {
+	private const Vector<string> lines;
+	private const Map<string, string> entryFields;
+	private const i64 entryStart;
+	private const i64 entryEnd;
 
-    public string value(string key) {
-        var value = desktopEntryValue(self.entry, key);
-        if (value == null) { throw f"Missing or invalid desktop entry key: {key}"; }
-        return value;
-    }
+	public DesktopEntry(string path) {
+		string raw = File.readText(path);
+		Vector<string> lines = raw.split("\n");
+		// Drop the trailing empty element produced by a final newline so serialization round-trips cleanly.
+		if (!lines.isEmpty && lines[lines.length - 1].isEmpty && raw.endsWith("\n")) {
+			lines.pop();
+		}
+		Map<string, string> entryFields = {};
+		string currentGroup = "";
+		i64 entryStart = -1;
+		i64 entryEnd = -1;
+		for (i64 index = 0; index < lines.length; index += 1) {
+			string line = lines[index];
+			string trimmed = line.trim();
+			if (trimmed.isEmpty || trimmed.startsWith("#")) {
+				continue;
+			}
+			if (trimmed.startsWith("[")) {
+				if (!trimmed.endsWith("]") || trimmed.length < 3) {
+					throw Error(f"Invalid desktop entry: {path}");
+				}
+				if (currentGroup == "Desktop Entry" && entryEnd < 0) {
+					entryEnd = index;
+				}
+				currentGroup = trimmed.slice(1, trimmed.length - 1);
+				if (currentGroup == "Desktop Entry" && entryStart < 0) {
+					entryStart = index;
+				}
+				continue;
+			}
+			if (currentGroup.isEmpty) {
+				throw Error(f"Invalid desktop entry: {path}");
+			}
+			i64 eq = line.indexOf("=");
+			if (eq <= 0) {
+				throw Error(f"Invalid desktop entry: {path}");
+			}
+			if (currentGroup == "Desktop Entry") {
+				string key = line.slice(0, eq).trim();
+				string val = line.sliceFrom(eq + 1);
+				entryFields[key] = val;
+			}
+		}
+		if (entryStart < 0) {
+			throw Error(f"Invalid desktop entry: {path}");
+		}
+		if (entryEnd < 0) {
+			entryEnd = lines.length;
+		}
+		self.lines = lines;
+		self.entryFields = entryFields;
+		self.entryStart = entryStart;
+		self.entryEnd = entryEnd;
+	}
 
-    public bool hidden() { return desktopEntryHidden(self.entry); }
+	static string unescape(string value) {
+		StringBuilder out = StringBuilder(value.length);
+		i64 index = 0;
+		while (index < value.length) {
+			u8 ch = value.byteAt(index);
+			if (ch == '\\' && index + 1 < value.length) {
+				u8 next = value.byteAt(index + 1);
+				switch (next) {
+					case 's':
+						out.appendByte(' ');
+						index += 2;
+					case 'n':
+						out.appendByte('\n');
+						index += 2;
+					case 't':
+						out.appendByte('\t');
+						index += 2;
+					case 'r':
+						out.appendByte('\r');
+						index += 2;
+					case '\\':
+						out.appendByte('\\');
+						index += 2;
+					default:
+						out.appendByte(ch);
+						index += 1;
+				}
+			} else {
+				out.appendByte(ch);
+				index += 1;
+			}
+		}
+		return out.toString();
+	}
 
-    public Vector<string> arguments() {
-        var count = desktopEntryParseArguments(self.entry, self.value("Exec"));
-        if (count < 0) { throw "Invalid desktop Exec arguments"; }
-        Vector<string> arguments = [];
-        for index in range(count) {
-            var argument = desktopEntryArgument(self.entry, index);
-            if (argument == null) { throw "Missing desktop Exec argument"; }
-            arguments.push(argument);
-        }
-        return arguments;
-    }
+	/// Returns the unescaped value of `key` in `[Desktop Entry]`.
+	public string value(string key) {
+		string? found = self.entryFields[key];
+		if (found == null) {
+			throw Error(f"Missing or invalid desktop entry key: {key}");
+		}
+		return DesktopEntry.unescape(found);
+	}
 
-    public string alias() {
-        var text = desktopEntryAlias(self.entry);
-        if (text == null) { throw "Cannot serialize desktop entry"; }
-        return text;
-    }
+	/// Whether `[Desktop Entry]` sets `Hidden=true`.
+	public bool hidden() {
+		string? found = self.entryFields["Hidden"];
+		return found != null && found.trim() == "true";
+	}
 
-    class void publish(string path, string text) {
-        if (!desktopEntryPublish(path, text)) { throw f"Cannot publish desktop alias: {path}"; }
-    }
+	/// Parses the `[Desktop Entry]` `Exec` command into argv tokens.
+	public Vector<string> arguments() {
+		Vector<string> parsed = ShellWords.split(self.value("Exec"));
+		if (parsed.isEmpty) {
+			throw Error("Invalid desktop Exec arguments");
+		}
+		return parsed;
+	}
 
-    class void remove(string path) {
-        if (!desktopEntryRemove(path)) { throw f"Cannot remove stale Chrome alias: {path}"; }
-    }
+	/// Serializes the desktop entry with `NoDisplay=true`, preserving translations, comments, and actions.
+	public string alias() {
+		Vector<string> out = [];
+		bool updated = false;
+		i64 insertAt = self.entryEnd;
+		while (insertAt > self.entryStart + 1 && self.lines[insertAt - 1].trim().isEmpty) {
+			insertAt -= 1;
+		}
+		for (i64 index = 0; index < self.lines.length; index += 1) {
+			if (index == insertAt && !updated) {
+				out.push("NoDisplay=true");
+				updated = true;
+			}
+			string line = self.lines[index];
+			if (index > self.entryStart && index < self.entryEnd) {
+				i64 eq = line.indexOf("=");
+				if (eq > 0 && line.slice(0, eq).trim() == "NoDisplay") {
+					if (!updated) {
+						out.push("NoDisplay=true");
+						updated = true;
+					}
+					continue;
+				}
+			}
+			out.push(line);
+		}
+		if (!updated) {
+			out.push("NoDisplay=true");
+		}
+		return string.join(out, "\n") + "\n";
+	}
+
+	/// Atomically writes a desktop alias file with mode `0644`.
+	public static void publish(string path, string text) {
+		File.atomicWriteText(path, text, 0o644);
+	}
+
+	/// Removes a stale Chrome desktop alias.
+	public static void remove(string path) {
+		File.remove(path);
+	}
 }

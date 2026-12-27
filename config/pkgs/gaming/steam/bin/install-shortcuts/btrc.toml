@@ -1,0 +1,8 @@
+[package]
+name = "InstallSteamShortcuts"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosSteamLib = { path = "../../lib" }
+NixosSteamShortcuts = { path = "../../shortcuts" }
+NixosSupport = { path = "../../../../../lib/support" }

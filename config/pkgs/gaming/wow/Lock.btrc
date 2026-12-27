@@ -1,82 +1,145 @@
-import ./Files.btrc;
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import Library.System.Platform;
-import Library.System.Process;
-import Library.Core.Text.Regex;
+//! Refreshes pinned World of Warcraft addon archive URLs and SHA-256 hashes.
 
-class AddonLock {
-    class Vector<string> feedTags(string feed) {
-        Vector<string> result = [];
-        for match in Regex.findAll("releases/tag/[^\"<[:space:]]+", feed) {
-            var tag = match.substring(13, match.length - 13).replace("%2F", "/").replace("%2B", "+");
-            if (!result.contains(tag)) { result.push(tag); }
-        }
-        return result;
-    }
-    class Vector<string> trainTags(string references, string train) {
-        Vector<string> result = [];
-        for line in Strings.split(references, "\n") {
-            int start = line.find("refs/tags/", 0); if (start < 0) { continue; }
-            var tag = line.substring(start + 10, line.length - start - 10).trim();
-            if (!tag.startsWith(train + "/") || tag.endsWith("^{}")) { continue; }
-            if (!tag.substring(train.length + 1, tag.length - train.length - 1).contains("/") && !result.contains(tag)) { result.push(tag); }
-        }
-        return result;
-    }
-    class string asset(string html, string repository, string wanted) {
-        Vector<string> candidates = [];
-        for candidate in Regex.findAll("/[^\"<>[:space:]]+[.]zip", html) {
-            if (candidate.startsWith("/" + repository + "/releases/download/") && !candidates.contains(candidate)) { candidates.push(candidate); }
-        }
-        var flavours = ["bcc", "cata", "classic", "forever", "mists", "titan", "titanreforged", "wrath", "retail", "nolib"];
-        var selected = "";
-        for candidate in candidates.sorted() {
-            var name = PathTools.basename(candidate); name = name.substring(0, name.length - 4);
-            var pieces = Strings.split(name, "-"); var suffix = pieces.get(pieces.length - 1);
-            if (wanted.isEmpty() ? !flavours.contains(suffix) : suffix == wanted) {
-                if (!selected.isEmpty()) { throw "Ambiguous addon assets in " + repository + ": " + selected + " and " + candidate; }
-                selected = candidate;
-            }
-        }
-        return selected;
-    }
-    class string command(string program, Vector<string> arguments, string input = "") {
-        var result = ChildProcess.run(program, arguments, stdinData=input);
-        if (!result.ok()) {
-            throw program + " failed: " + result.stderr();
-        }
-        return result.stdout();
-    }
-    class Vector<string> tags(string repository, string train) {
-        if (train.isEmpty()) { return AddonLock.feedTags(AddonLock.command("curl", ["-fsSL", "https://github.com/" + repository + "/releases.atom"])); }
-        var references = AddonLock.command("git", ["ls-remote", "--tags", "https://github.com/" + repository, "refs/tags/" + train + "/*"]);
-        var tags = AddonLock.trainTags(references, train);
-        var sorted = AddonLock.command("sort", ["-Vr"], tags.join("\n") + "\n");
-        Vector<string> result = []; for tag in Strings.split(sorted, "\n") { if (!tag.isEmpty()) { result.push(tag); } } return result;
-    }
-    class JSONValue refresh(JSONValue sources) {
-        if (!sources.isObject()) { throw "Addon sources must be a JSON object"; }
-        var result = JSONValue.makeObject();
-        for name in sources.keys().sorted() {
-            var source = sources.get(name); var url = source.get("url").asString(); var tag = "pinned URL";
-            if (url.isEmpty()) {
-                var repository = source.get("repo").asString(); if (repository.isEmpty()) { throw name + ": missing repo or URL"; }
-                var tags = AddonLock.tags(repository, source.get("train").asString());
-                if (tags.isEmpty()) { throw name + ": no release tags"; }
-                for candidate in tags {
-                    var html = AddonLock.command("curl", ["-fsSL", "https://github.com/" + repository + "/releases/expanded_assets/" + candidate]);
-                    var href = AddonLock.asset(html, repository, source.get("flavour").asString());
-                    if (!href.isEmpty()) { tag = candidate; url = "https://github.com" + href; break; }
-                }
-                if (url.isEmpty()) { throw name + ": no matching asset in any release"; }
-            }
-            var fetched = JSONValue.parse(AddonLock.command("nix", ["store", "prefetch-file", "--json", "--hash-type", "sha256", url]));
-            var hash = fetched.get("hash").asString(); if (hash.isEmpty()) { throw name + ": prefetch returned no hash"; }
-            var pin = JSONValue.makeObject(); pin.set("hash", JSONValue.makeString(hash)); pin.set("url", JSONValue.makeString(url)); result.set(name, pin);
-            Console.error(f"{name} {tag}");
-        }
-        return result;
-    }
-    class void publish(string path, JSONValue lock) { AddonFiles.publish(path, lock.document()); }
+import Library.Core.Data.{JSON, JSONNode};
+import Library.Core.Text.Regex;
+import Library.System.{File, Path, Process};
+
+/// Resolves GitHub release tags/assets and updates `addons.lock.json`.
+public class AddonLock {
+	static Regex FeedTagPattern = Regex.compile("releases/tag/[^\"<[[:space:]]+");
+	static Regex ZipAssetPattern = Regex.compile("/[^\"<>[[:space:]]+[.]zip");
+
+	/// Extracts unique release tags from a GitHub `releases.atom` feed.
+	public static Vector<string> feedTags(string feed) {
+		Vector<string> result = [];
+		for found in AddonLock.FeedTagPattern.findAll(feed) {
+			string tag = found.text.sliceFrom(13).replace("%2F", "/").replace("%2B", "+");
+			if (!result.contains(tag)) {
+				result.push(tag);
+			}
+		}
+		return result;
+	}
+
+	/// Extracts direct `<train>/<version>` tags from `git ls-remote --tags` output.
+	public static Vector<string> trainTags(string references, string train) {
+		Vector<string> result = [];
+		for line in references.split("\n") {
+			i64 start = line.indexOf("refs/tags/");
+			if (start < 0) {
+				continue;
+			}
+			string tag = line.sliceFrom(start + 10).trim();
+			if (!tag.startsWith(train + "/") || tag.endsWith("^{}")) {
+				continue;
+			}
+			if (!tag.sliceFrom(train.length + 1).contains("/") && !result.contains(tag)) {
+				result.push(tag);
+			}
+		}
+		return result;
+	}
+
+	/// Picks the single matching `.zip` release asset path from GitHub's expanded assets HTML.
+	public static string asset(string html, string repository, string wanted) {
+		Vector<string> candidates = [];
+		for found in AddonLock.ZipAssetPattern.findAll(html) {
+			string candidate = found.text;
+			if (candidate.startsWith("/" + repository + "/releases/download/") && !candidates.contains(candidate)) {
+				candidates.push(candidate);
+			}
+		}
+		candidates.sort();
+		Vector<string> flavours = ["bcc", "cata", "classic", "forever", "mists", "titan", "titanreforged", "wrath", "retail", "nolib"];
+		string selected = "";
+		for candidate in candidates {
+			string fileName = Path.fileName(candidate);
+			string stem = fileName.slice(0, fileName.length - 4);
+			Vector<string> pieces = stem.split("-");
+			string suffix = pieces[pieces.length - 1];
+			if (wanted.isEmpty ? !flavours.contains(suffix) : suffix == wanted) {
+				if (!selected.isEmpty) {
+					throw Error(f"Ambiguous addon assets in {repository}: {selected} and {candidate}");
+				}
+				selected = candidate;
+			}
+		}
+		return selected;
+	}
+
+	static string runCommand(string program, Vector<string> arguments, string? input = null) {
+		ProcessOutput result = Process.run(program, arguments, stdinData = input == null ? null : input.toBytes());
+		if (!result.isSuccess) {
+			throw Error(f"{program} failed: {result.stderr}");
+		}
+		return result.stdout;
+	}
+
+	static Vector<string> tags(string repository, string train) {
+		if (train.isEmpty) {
+			return AddonLock.feedTags(AddonLock.runCommand("curl", ["-fsSL", f"https://github.com/{repository}/releases.atom"]));
+		}
+		string references = AddonLock.runCommand("git", ["ls-remote", "--tags", f"https://github.com/{repository}", f"refs/tags/{train}/*"]);
+		Vector<string> found = AddonLock.trainTags(references, train);
+		string sorted = AddonLock.runCommand("sort", ["-Vr"], string.join(found, "\n") + "\n");
+		Vector<string> result = [];
+		for tag in sorted.split("\n") {
+			if (!tag.isEmpty) {
+				result.push(tag);
+			}
+		}
+		return result;
+	}
+
+	/// Refreshes all addon pins described by `sources` and returns the new lock object.
+	public static JSONValue refresh(JSONValue sources) {
+		Map<string, JSONValue>? entries = JSON.asObject(sources);
+		if (entries == null) {
+			throw Error("Addon sources must be a JSON object");
+		}
+		Vector<string> names = entries.keys();
+		names.sort();
+		Map<string, JSONValue> result = {};
+		for name in names {
+			JSONNode source = JSON.view(entries[name] || JSONValue.Null);
+			string url = source["url"].textOr("");
+			string tag = "pinned URL";
+			if (url.isEmpty) {
+				string repository = source["repo"].textOr("");
+				if (repository.isEmpty) {
+					throw Error(f"{name}: missing repo or URL");
+				}
+				Vector<string> candidateTags = AddonLock.tags(repository, source["train"].textOr(""));
+				if (candidateTags.isEmpty) {
+					throw Error(f"{name}: no release tags");
+				}
+				string flavour = source["flavour"].textOr("");
+				for candidate in candidateTags {
+					string html = AddonLock.runCommand("curl", ["-fsSL", f"https://github.com/{repository}/releases/expanded_assets/{candidate}"]);
+					string href = AddonLock.asset(html, repository, flavour);
+					if (!href.isEmpty) {
+						tag = candidate;
+						url = "https://github.com" + href;
+						break;
+					}
+				}
+				if (url.isEmpty) {
+					throw Error(f"{name}: no matching asset in any release");
+				}
+			}
+			JSONNode fetched = JSON.read(AddonLock.runCommand("nix", ["store", "prefetch-file", "--json", "--hash-type", "sha256", url]));
+			string hash = fetched["hash"].textOr("");
+			if (hash.isEmpty) {
+				throw Error(f"{name}: prefetch returned no hash");
+			}
+			result[name] = JSONValue.Object({"hash": JSONValue.Text(hash), "url": JSONValue.Text(url)});
+			Console.printError(f"{name} {tag}");
+		}
+		return JSONValue.Object(result);
+	}
+
+	/// Atomically publishes formatted lock JSON to `path`.
+	public static void publish(string path, JSONValue lock) {
+		File.atomicWriteText(path, JSON.stringify(lock, sortKeys = true, indent = 2) + "\n", 0o644);
+	}
 }

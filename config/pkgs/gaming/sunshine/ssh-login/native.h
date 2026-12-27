@@ -9,45 +9,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct SunshineHttpResponseStorage {
-    unsigned char bytes[20001];
+typedef struct SunshineHttpCapture {
+    unsigned char *bytes;
+    size_t capacity;
     size_t count;
-    long httpCode;
-    int status;
-} *SunshineHttpResponseHandle;
-
-static inline void sunshineHttpResponseRelease(SunshineHttpResponseHandle response) {
-    free(response);
-}
-
-static inline int sunshineHttpResponseStatus(SunshineHttpResponseHandle response) {
-    return response ? response->status : -3;
-}
-
-static inline long sunshineHttpResponseCode(SunshineHttpResponseHandle response) {
-    return response ? response->httpCode : 0;
-}
-
-static inline const unsigned char *sunshineHttpResponseBytes(SunshineHttpResponseHandle response) {
-    static const unsigned char empty = 0;
-    if (!response) return &empty;
-    return response->bytes;
-}
-
-static inline int sunshineHttpResponseLength(SunshineHttpResponseHandle response) {
-    return response ? (int)response->count : 0;
-}
+} SunshineHttpCapture;
 
 static inline size_t sunshineCaptureLoginResponse(char *data, size_t size, size_t count, void *context) {
-    SunshineHttpResponseHandle response = (SunshineHttpResponseHandle)context;
-    if (!response) return 0;
-    if (size != 0 && count > 20000u / size) return 0;
+    SunshineHttpCapture *capture = (SunshineHttpCapture *)context;
+    if (!capture || !capture->bytes) return 0;
+    if (size != 0 && count > capture->capacity / size) return 0;
     size_t length = size * count;
-    if (length > 20000u - response->count) return 0;
+    if (length > capture->capacity - capture->count) return 0;
     if (length > 0) {
-        memcpy(response->bytes + response->count, data, length);
-        response->count += length;
-        response->bytes[response->count] = '\0';
+        memcpy(capture->bytes + capture->count, data, length);
+        capture->count += length;
     }
     return length;
 }
@@ -83,27 +59,33 @@ static inline bool sunshineCertificatePin(const char *file, unsigned char digest
     return valid;
 }
 
-static inline SunshineHttpResponseHandle sunshineHttpsPost(const char *url, const char *body, const char *certificate) {
-    SunshineHttpResponseHandle response = calloc(1, sizeof(*response));
-    if (!response) return NULL;
+static inline int sunshineHttpsPost(
+    const char *url,
+    const char *body,
+    const char *certificate,
+    unsigned char *outBuf,
+    int outCap,
+    int *outLen,
+    long *outHttpCode
+) {
+    if (outLen) *outLen = 0;
+    if (outHttpCode) *outHttpCode = 0;
+    if (!url || !body || !outBuf || outCap <= 0) return -3;
     unsigned char pin[32];
     bool usePin = certificate != NULL && certificate[0] != '\0';
     if (usePin && !sunshineCertificatePin(certificate, pin)) {
-        response->status = -1;
-        return response;
+        return -1;
     }
     CURL *connection = curl_easy_init();
     if (!connection) {
-        response->status = -2;
-        return response;
+        return -2;
     }
     struct curl_slist *headers = curl_slist_append(NULL, "Content-Type: application/json");
-    if (!url || !body || !headers) {
+    if (!headers) {
         curl_easy_cleanup(connection);
-        curl_slist_free_all(headers);
-        response->status = -3;
-        return response;
+        return -3;
     }
+    SunshineHttpCapture capture = { outBuf, (size_t)outCap, 0 };
     bool configured = true;
     configured = (curl_easy_setopt(connection, CURLOPT_URL, url) == CURLE_OK) && configured;
     configured = (curl_easy_setopt(connection, CURLOPT_PROXY, "") == CURLE_OK) && configured;
@@ -112,7 +94,7 @@ static inline SunshineHttpResponseHandle sunshineHttpsPost(const char *url, cons
     configured = (curl_easy_setopt(connection, CURLOPT_POSTFIELDS, body) == CURLE_OK) && configured;
     configured = (curl_easy_setopt(connection, CURLOPT_POSTFIELDSIZE, (long)strlen(body)) == CURLE_OK) && configured;
     configured = (curl_easy_setopt(connection, CURLOPT_WRITEFUNCTION, sunshineCaptureLoginResponse) == CURLE_OK) && configured;
-    configured = (curl_easy_setopt(connection, CURLOPT_WRITEDATA, response) == CURLE_OK) && configured;
+    configured = (curl_easy_setopt(connection, CURLOPT_WRITEDATA, &capture) == CURLE_OK) && configured;
     if (usePin) {
         // Exact leaf pin replaces CA/hostname trust inside the TLS handshake
         // before libcurl sends any HTTP login payload.
@@ -122,10 +104,12 @@ static inline SunshineHttpResponseHandle sunshineHttpsPost(const char *url, cons
         configured = (curl_easy_setopt(connection, CURLOPT_SSL_CTX_DATA, (void *)pin) == CURLE_OK) && configured;
     }
     CURLcode status = configured ? curl_easy_perform(connection) : CURLE_FAILED_INIT;
-    curl_easy_getinfo(connection, CURLINFO_RESPONSE_CODE, &response->httpCode);
+    long httpCode = 0;
+    curl_easy_getinfo(connection, CURLINFO_RESPONSE_CODE, &httpCode);
     curl_easy_cleanup(connection);
     curl_slist_free_all(headers);
-    response->status = (status == CURLE_OK) ? 0 : -4;
-    return response;
+    if (outLen) *outLen = (int)capture.count;
+    if (outHttpCode) *outHttpCode = httpCode;
+    return (status == CURLE_OK) ? 0 : -4;
 }
 #endif

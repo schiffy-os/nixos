@@ -1,7 +1,14 @@
 { pkgs, inputs }:
 (inputs.btrc.lib.buildPackage pkgs) {
   name = "chrome-launchers";
-  src = ./.;
-  programs.chrome-launchers = "Main.btrc";
-  buildInputs = [ pkgs.glib ];
+  src = pkgs.lib.fileset.toSource {
+    root = ./.;
+    fileset = pkgs.lib.fileset.unions [
+      ./btrc.toml
+      ./DesktopEntry.btrc
+      ./Launchers.btrc
+      ./Main.btrc
+    ];
+  };
+  package = ".";
 }

@@ -1,0 +1,40 @@
+//! CLI entry point for `sleep-lock-blank`.
+
+import Library.System.{Directory, Path, Process};
+import NixosSleepConsole.LockedConsole;
+import SleepLockBlank.Display;
+
+i32 main() {
+	try {
+		if (Process.uid() != 0 || Process.effectiveUid() != 0) {
+			throw Error("Display clearing requires root");
+		}
+		LockedConsole console = LockedConsole();
+		try {
+			console.verify();
+		} finally {
+			console.close();
+		}
+		Vector<DirEntry> entries = Directory.list("/dev/dri");
+		bool safe = true;
+		bool found = false;
+		for entry in entries {
+			string name = entry.name;
+			if (!name.startsWith("card") || name.length < 5 || name.byteAt(4) < '0' || name.byteAt(4) > '9') {
+				continue;
+			}
+			found = true;
+			DisplayCard card = DisplayCard(Path.join("/dev/dri", name));
+			bool blank = card.blank();
+			bool closed = card.close();
+			if (!blank || !closed) {
+				Console.printError(f"Cannot safely clear {name}");
+				safe = false;
+			}
+		}
+		return safe && found ? 0 : 1;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

@@ -1,0 +1,32 @@
+[package]
+name = "NixosSupport"
+stdlib = ["Library.Core", "Library.System"]
+
+[[native.bindings]]
+module = "NixosSupport.RawPosix"
+os = ["macos", "linux"]
+header = ["posix.h"]
+symbols = [
+	"nixosOpenLockFile",
+	"nixosFlock",
+	"nixosUnlockClose",
+	"nixosSetUmask",
+	"nixosExecvp",
+]
+
+[native.bindings.overrides.nixosOpenLockFile]
+status = "errno"
+parameters = { path = "text" }
+
+[native.bindings.overrides.nixosFlock]
+status = "errno"
+
+[native.bindings.overrides.nixosUnlockClose]
+status = "none"
+
+[native.bindings.overrides.nixosSetUmask]
+status = "none"
+
+[native.bindings.overrides.nixosExecvp]
+status = "errno"
+parameters = { file = "text", argv = "str_array" }

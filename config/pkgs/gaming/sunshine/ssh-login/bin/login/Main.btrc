@@ -1,0 +1,37 @@
+//! CLI entry point for `sunshine-ssh-login`.
+
+import NixosSupport.ArgParser;
+import SunshineSshLogin.Client;
+
+i32 main(Vector<string> arguments) {
+	try {
+		Vector<string> normalized = [];
+		for (i64 index = 1; index < arguments.length; index += 1) {
+			string word = arguments[index];
+			normalized.push(word == "-i" ? "--identity" : word);
+		}
+		if (normalized.contains("-h") || normalized.contains("--help")) {
+			Console.print("Usage: sunshine-ssh-login HTTPS-ORIGIN -i PUBLIC-KEY --challenge ID [--certificate PEM]");
+			return 0;
+		}
+		ParsedArgs args = ParsedArgs.parse(normalized, start = 0);
+		for name in args.optionNames {
+			if (!["--identity", "--challenge", "--certificate"].contains(name)) {
+				throw Error(f"Unknown SSH login option: {name}");
+			}
+		}
+		if (args.operands.length != 1) {
+			throw Error("Usage: sunshine-ssh-login HTTPS-ORIGIN -i PUBLIC-KEY --challenge ID [--certificate PEM]");
+		}
+		string identity = args.option("--identity", "");
+		string challenge = args.option("--challenge", "");
+		if (identity.isEmpty || challenge.isEmpty) {
+			throw Error("An identity and browser challenge are required");
+		}
+		SunshineLogin.login(args.operands[0], identity, challenge, args.option("--certificate", ""));
+		return 0;
+	} catch (IError error) {
+		Console.printError(f"SSH login failed: {error.message()}");
+		return 1;
+	}
+}

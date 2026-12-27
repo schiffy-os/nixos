@@ -1,1 +1,0 @@
-{"manifest-hash":"837c1e70fd5cf4a0ffe77153eb9b40fc6ba84de0a0e374a68ff3080314918f3b","packages":[{"dependencies":{},"manifest-hash":"3a4e351649bfb3986fa94b9a929ca0efe8e2b66cd8601ddf8306b07b186be7f4","name":"nixos_assettocorsa","source":{"path":"."}}],"root":"nixos_assettocorsa","schema":3}

@@ -1,81 +1,154 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
+//! Approves Sunshine Web UI login challenges via `ssh-keygen -Y sign` over pinned HTTPS.
+
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
 import Library.System.Process;
+import NixosSupport.ByteCheck;
+import SunshineSshLogin.RawHttp;
 
-class SunshineLogin {
-    class string origin(string url) {
-        if (!url.startsWith("https://")) { throw "Use an HTTPS origin, for example https://deck:47990"; }
-        var authority = url.substring(8, url.length - 8);
-        if (authority.endsWith("/")) { authority = authority.substring(0, authority.length - 1); }
-        if (authority.isEmpty() || authority.contains("/") || authority.contains("@") || authority.contains("?") || authority.contains("#")) { throw "Expected an HTTPS origin without credentials, path, query, or fragment"; }
-        string host = "";
-        string port = "";
-        if (authority.startsWith("[")) {
-            var end = authority.indexOf("]");
-            if (end < 2) { throw "Invalid IPv6 origin"; }
-            host = authority.substring(0, end + 1).toLower();
-            for (int index = 1; index < end; index++) { if ("0123456789abcdef:.".indexOf(host.substring(index, 1)) < 0) { throw "Invalid IPv6 origin"; } }
-            var rest = authority.substring(end + 1, authority.length - end - 1);
-            if (!rest.isEmpty()) { if (!rest.startsWith(":")) { throw "Invalid origin port"; } port = rest.substring(1, rest.length - 1); }
-        } else {
-            var parts = Strings.split(authority, ":");
-            if (parts.length > 2) { throw "IPv6 origins require brackets"; }
-            host = parts.get(0).toLower();
-            if (parts.length == 2) { port = parts.get(1); if (port.isEmpty()) { throw "Invalid origin port"; } }
-            for (int index = 0; index < host.length; index++) { if ("abcdefghijklmnopqrstuvwxyz0123456789.-".indexOf(host.substring(index, 1)) < 0) { throw "Invalid origin hostname"; } }
-        }
-        if (host.isEmpty()) { throw "Missing origin hostname"; }
-        if (!port.isEmpty()) {
-            for (int index = 0; index < port.length; index++) { if (port[index] < '0' || port[index] > '9') { throw "Invalid origin port"; } }
-            var number = Strings.toInt(port);
-            if (port.length > 5 || number < 1 || number > 65535) { throw "Invalid origin port"; }
-            port = number == 443 ? "" : f":{number}";
-        }
-        return f"https://{host}{port}";
-    }
+const i64 MAX_RESPONSE_BYTES = 20000;
 
-    class string message(string origin, string identifier) {
-        if (identifier.length != 64) { throw "Invalid Sunshine challenge"; }
-        for (int index = 0; index < identifier.length; index++) { if ("0123456789abcdef".indexOf(identifier.substring(index, 1)) < 0) { throw "Invalid Sunshine challenge"; } }
-        return f"Sunshine Web UI login\nOrigin: {origin}\nChallenge: {identifier}\n";
-    }
+/// Origin validation, challenge verification, pinned HTTPS posting, and SSH signature approval.
+public class SunshineLogin {
+	public static string origin(string url) {
+		if (!url.startsWith("https://")) {
+			throw Error("Use an HTTPS origin, for example https://deck:47990");
+		}
+		string authority = url.sliceFrom(8);
+		if (authority.endsWith("/")) {
+			authority = authority.slice(0, authority.length - 1);
+		}
+		if (authority.isEmpty || authority.contains("/") || authority.contains("@") || authority.contains("?") || authority.contains("#")) {
+			throw Error("Expected an HTTPS origin without credentials, path, query, or fragment");
+		}
+		string host = "";
+		string port = "";
+		if (authority.startsWith("[")) {
+			i64 end = authority.indexOf("]");
+			if (end < 2) {
+				throw Error("Invalid IPv6 origin");
+			}
+			host = authority.slice(0, end + 1).toLowerASCII();
+			for (i64 index = 1; index < end; index += 1) {
+				u8 ch = host.byteAt(index);
+				bool ok = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || ch == ':' || ch == '.';
+				if (!ok) {
+					throw Error("Invalid IPv6 origin");
+				}
+			}
+			string rest = authority.sliceFrom(end + 1);
+			if (!rest.isEmpty) {
+				if (!rest.startsWith(":")) {
+					throw Error("Invalid origin port");
+				}
+				port = rest.sliceFrom(1);
+			}
+		} else {
+			Vector<string> parts = authority.split(":");
+			if (parts.length > 2) {
+				throw Error("IPv6 origins require brackets");
+			}
+			host = parts[0].toLowerASCII();
+			if (parts.length == 2) {
+				port = parts[1];
+				if (port.isEmpty) {
+					throw Error("Invalid origin port");
+				}
+			}
+			for (i64 index = 0; index < host.length; index += 1) {
+				u8 ch = host.byteAt(index);
+				bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-';
+				if (!ok) {
+					throw Error("Invalid origin hostname");
+				}
+			}
+		}
+		if (host.isEmpty) {
+			throw Error("Missing origin hostname");
+		}
+		if (!port.isEmpty) {
+			for (i64 index = 0; index < port.length; index += 1) {
+				u8 ch = port.byteAt(index);
+				if (ch < '0' || ch > '9') {
+					throw Error("Invalid origin port");
+				}
+			}
+			i64? number = port.parseI64();
+			if (port.length > 5 || number == null || number < 1 || number > 65535) {
+				throw Error("Invalid origin port");
+			}
+			port = number == 443 ? "" : f":{number}";
+		}
+		return f"https://{host}{port}";
+	}
 
-    class void challenge(JSONValue challenge, string origin, string identifier) {
-        var expected = SunshineLogin.message(origin, identifier);
-        if (challenge.get("challenge").asString() != identifier || challenge.get("namespace").asString() != "sunshine-web-login" || challenge.get("message").asString() != expected) { throw "Sunshine returned a challenge for a different destination or purpose"; }
-    }
+	public static string message(string origin, string identifier) {
+		if (identifier.length != 64) {
+			throw Error("Invalid Sunshine challenge");
+		}
+		for (i64 index = 0; index < identifier.length; index += 1) {
+			u8 ch = identifier.byteAt(index);
+			if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) {
+				throw Error("Invalid Sunshine challenge");
+			}
+		}
+		return f"Sunshine Web UI login\nOrigin: {origin}\nChallenge: {identifier}\n";
+	}
 
-    class JSONValue post(string url, JSONValue document, string certificate) {
-        SunshineHttpResponseHandle? response = sunshineHttpsPost(url, document.stringify(), certificate);
-        if (response == null) { throw "Cannot allocate HTTPS request"; }
-        int status = sunshineHttpResponseStatus(response);
-        if (status == -1) { throw "Invalid Sunshine certificate"; }
-        if (status == -2) { throw "Cannot initialize HTTPS"; }
-        if (status == -3) { throw "Cannot allocate HTTPS request"; }
-        if (status != 0) { throw "Sunshine HTTPS request failed (certificate, transport, or response limit)"; }
-        long http = sunshineHttpResponseCode(response);
-        if (http != 200L) { throw f"Sunshine refused the login request (HTTP {http})"; }
-        Bytes? maybeBytes = sunshineHttpResponseBytes(response);
-        if (maybeBytes == null) { throw "Invalid Sunshine login response"; }
-        Bytes bytes = maybeBytes;
-        if (!bytes.isNulFreeUtf8()) { throw "Invalid Sunshine login response"; }
-        var value = JSONValue.parse(bytes.toString());
-        if (!value.isObject()) { throw "Invalid Sunshine login response"; }
-        return value;
-    }
+	public static void challenge(JSONValue challenge, string origin, string identifier) {
+		string expected = SunshineLogin.message(origin, identifier);
+		JSONNode node = JSON.view(challenge);
+		if (node["challenge"].textOr("") != identifier || node["namespace"].textOr("") != "sunshine-web-login" || node["message"].textOr("") != expected) {
+			throw Error("Sunshine returned a challenge for a different destination or purpose");
+		}
+	}
 
-    class void login(string url, string identity, string identifier, string certificate) {
-        var origin = SunshineLogin.origin(url);
-        var message = SunshineLogin.message(origin, identifier);
-        var request = JSONValue.makeObject();
-        request.set("challenge", JSONValue.makeString(identifier));
-        SunshineLogin.challenge(SunshineLogin.post(origin + "/api/ssh/challenge", request, certificate), origin, identifier);
-        Console.error(f"Approve signing in to {origin} with your SSH key.");
-        var signature = ChildProcess.run("ssh-keygen", ["-Y", "sign", "-n", "sunshine-web-login", "-f", identity], stdinData=message, stderr=COMMAND_OUTPUT_STREAM, maxStdoutBytes=16384);
-        if (!signature.ok()) { throw "SSH agent signing failed"; }
-        request.set("signature", JSONValue.makeString(signature.stdout()));
-        var completed = SunshineLogin.post(origin + "/api/ssh/complete", request, certificate);
-        if (!completed.get("status").isBool() || !completed.get("status").asBool()) { throw "Sunshine did not approve the browser login"; }
-        Console.error("Login approved. Return to the browser that requested it.");
-    }
+	public static JSONValue post(string url, JSONValue document, string certificate) {
+		MemoryRange<u8> buffer = MemoryRange.allocate<u8>(MAX_RESPONSE_BYTES);
+		var (status, count, httpCode) = sunshineHttpsPost(url, JSON.stringify(document), certificate, buffer);
+		if (status == -1) {
+			throw Error("Invalid Sunshine certificate");
+		}
+		if (status == -2) {
+			throw Error("Cannot initialize HTTPS");
+		}
+		if (status == -3) {
+			throw Error("Cannot allocate HTTPS request");
+		}
+		if (status != 0) {
+			throw Error("Sunshine HTTPS request failed (certificate, transport, or response limit)");
+		}
+		if (httpCode != 200) {
+			throw Error(f"Sunshine refused the login request (HTTP {httpCode})");
+		}
+		MemoryRange<u8> bytes = buffer.subrange(0, i64(count));
+		if (!ByteCheck.isNulFreeUtf8(bytes)) {
+			throw Error("Invalid Sunshine login response");
+		}
+		JSONValue value = JSON.parse(string.fromBytes(bytes));
+		if (JSON.asObject(value) == null) {
+			throw Error("Invalid Sunshine login response");
+		}
+		return value;
+	}
+
+	public static void login(string url, string identity, string identifier, string certificate) {
+		string origin = SunshineLogin.origin(url);
+		string message = SunshineLogin.message(origin, identifier);
+		Map<string, JSONValue> requestMap = {"challenge": JSONValue.Text(identifier)};
+		SunshineLogin.challenge(SunshineLogin.post(origin + "/api/ssh/challenge", JSONValue.Object(requestMap), certificate), origin, identifier);
+		Console.printError(f"Approve signing in to {origin} with your SSH key.");
+		ProcessOutput signature = Process.run("ssh-keygen", ["-Y", "sign", "-n", "sunshine-web-login", "-f", identity], stdinData = message.toBytes(), maxOutputBytes = 16384);
+		if (!signature.isSuccess) {
+			if (!signature.stderr.isEmpty) {
+				Console.printError(signature.stderr);
+			}
+			throw Error("SSH agent signing failed");
+		}
+		requestMap["signature"] = JSONValue.Text(signature.stdout);
+		JSONNode completed = JSON.view(SunshineLogin.post(origin + "/api/ssh/complete", JSONValue.Object(requestMap), certificate));
+		if (completed["status"].kind != JSONTapeKind.Bool || !completed["status"].boolean) {
+			throw Error("Sunshine did not approve the browser login");
+		}
+		Console.printError("Login approved. Return to the browser that requested it.");
+	}
 }

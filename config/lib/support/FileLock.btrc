@@ -1,0 +1,36 @@
+//! Advisory POSIX file locking via `flock(2)`.
+
+import NixosSupport.RawPosix;
+
+/// An advisory exclusive file lock held on an open descriptor.
+public class FileLock {
+	private i32 descriptor;
+
+	private FileLock(i32 descriptor) {
+		self.descriptor = descriptor;
+	}
+
+	~FileLock() {
+		self.close();
+	}
+
+	/// Acquires an exclusive advisory lock on `path`, creating it if absent.
+	public static FileLock acquire(string path, bool blocking = true, i32 mode = 0o600) {
+		i32 fd = nixosOpenLockFile(path, mode);
+		try {
+			nixosFlock(fd, blocking);
+			return FileLock(fd);
+		} catch (IError error) {
+			nixosUnlockClose(fd);
+			throw error;
+		}
+	}
+
+	/// Releases the lock and closes the descriptor. Safe to call more than once.
+	@noThrow public void close() {
+		if (self.descriptor >= 0) {
+			nixosUnlockClose(self.descriptor);
+			self.descriptor = -1;
+		}
+	}
+}

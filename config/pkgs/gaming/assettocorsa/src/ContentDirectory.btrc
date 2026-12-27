@@ -1,101 +1,159 @@
-import Library.System.Platform;
-import ./AssettoMods.btrc;
+//! Normalizes local Assetto Corsa mod archives and loose folders into a content cache.
+
+import GamingLib.ModTree;
+import Library.System.{Directory, Env, File, Path, Process};
+import NixosAssetto.AssettoMods;
+import NixosSupport.TempDir;
 
 // Local downloads remain outside the Nix store. Only recognized AC content is
 // normalized; deployment still uses the same ownership and backup manifest.
-class ContentDirectory {
-    class string expand(string directory) {
-        if (directory.startsWith("~/")) { return Environment.get("HOME", "") + directory.substring(1, directory.length - 1); }
-        if (!directory.isEmpty() && !PathTools.isAbsolute(directory)) { throw "Assetto contentDirectory must be absolute or start with ~/"; }
-        return directory;
-    }
+public class ContentDirectory {
+	static bool isDir(string path) {
+		try {
+			return File.info(path).isDirectory;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
 
-    class void copyTree(string source, string destination) {
-        for name in ModTree.files(source) {
-            var from = ModTree.inside(source, name);
-            var to = ModTree.inside(destination, name);
-            if (FileSystem.exists(to)) {
-                if (AssettoMods.digest(from) != AssettoMods.digest(to)) { throw f"Conflicting content inside mod: {name}"; }
-            } else { ModTree.copy(from, to); }
-        }
-    }
+	static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (PlatformError ignored) {
+			return false;
+		}
+	}
 
-    class bool normalize(string directory, string destination) {
-        var found = false;
-        var kind = "";
-        if (FileSystem.isFile(ModTree.inside(directory, "ui/ui_car.json"))) { kind = "cars"; }
-        else {
-            var ui = ModTree.inside(directory, "ui");
-            if (FileSystem.isDir(ui)) {
-                for name in ModTree.files(ui) {
-                    if (PathTools.basename(name) == "ui_track.json") { kind = "tracks"; }
-                }
-            }
-        }
-        if (!kind.isEmpty()) {
-            ContentDirectory.copyTree(directory, ModTree.inside(destination, f"content/{kind}/{PathTools.basename(directory)}"));
-            return true;
-        }
-        for name in ["content", "extension", "apps", "system"] {
-            var source = ModTree.inside(directory, name);
-            if (FileSystem.isDir(source)) {
-                ContentDirectory.copyTree(source, ModTree.inside(destination, name));
-                found = true;
-            }
-        }
-        if (found) { return true; }
-        for name in FileSystem.listDir(directory).sorted() {
-            var child = ModTree.inside(directory, name);
-            if (FileSystem.isDir(child) && ContentDirectory.normalize(child, destination)) { found = true; }
-        }
-        return found;
-    }
+	public static string expand(string directory) {
+		if (directory.startsWith("~/")) {
+			return Env.getOr("HOME", "") + directory.sliceFrom(1);
+		}
+		if (!directory.isEmpty && !Path.isAbsolute(directory)) {
+			throw Error("Assetto contentDirectory must be absolute or start with ~/");
+		}
+		return directory;
+	}
 
-    class string archive(string path, string cache) {
-        var hash = AssettoMods.digest(path);
-        var entry = ModTree.inside(cache, hash);
-        var payload = ModTree.inside(entry, "payload");
-        if (FileSystem.isFile(ModTree.inside(entry, "complete"))) { return payload; }
-        ModTree.directory(cache);
-        var temporary = UnixShell().run(Command("mktemp").args(["-d", f"{cache}/unpack.XXXXXX"]).render(), throwOnFailure=true).trimmed();
-        if (temporary.isEmpty()) { throw "Cannot create mod extraction directory"; }
-        try {
-            ModTree.directory(f"{temporary}/unpacked");
-            // bsdtar's default security checks reject traversal and writes through
-            // symlinks. Never use -P, --insecure, or extract over the live game.
-            UnixShell().run(Command("bsdtar").args(["-xf", path, "-C", f"{temporary}/unpacked", "--no-same-owner", "--no-same-permissions"]).render(), stderr=COMMAND_OUTPUT_COLLECT, throwOnFailure=true);
-            ModTree.files(f"{temporary}/unpacked"); // Reject links and special files.
-            ModTree.directory(f"{temporary}/payload");
-            if (!ContentDirectory.normalize(f"{temporary}/unpacked", f"{temporary}/payload")) {
-                throw f"No recognizable Assetto Corsa content in {path}";
-            }
-            FileSystem.removeRecursive(f"{temporary}/unpacked");
-            ModTree.write(f"{temporary}/complete", "1\n");
-            if (FileSystem.exists(entry)) { FileSystem.removeRecursive(entry); }
-            if (FileSystem.rename(temporary, entry) != 0) { throw f"Cannot cache mod: {path}"; }
-        } catch (string error) { FileSystem.removeRecursive(temporary); throw error; }
-        return payload;
-    }
+	public static void copyTree(string source, string destination) {
+		for name in ModTree.files(source) {
+			string from = ModTree.inside(source, name);
+			string to = ModTree.inside(destination, name);
+			if (File.exists(to)) {
+				if (AssettoMods.digest(from) != AssettoMods.digest(to)) {
+					throw Error(f"Conflicting content inside mod: {name}");
+				}
+			} else {
+				ModTree.copy(from, to);
+			}
+		}
+	}
 
-    class Vector<string> sources(string directory, string cache) {
-        Vector<string> result = [];
-        if (directory.isEmpty()) { return result; }
-        var root = ContentDirectory.expand(directory);
-        if (!FileSystem.isDir(root)) { throw f"Create your Assetto Corsa content directory first: {root}"; }
-        if (FileSystem.isSymlink(root)) { throw f"Refusing symlink: {root}"; }
-        for name in ModTree.files(root) {
-            var lower = name.toLower();
-            if (lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".rar")) {
-                var source = ContentDirectory.archive(ModTree.inside(root, name), cache);
-                if (!result.contains(source)) { result.push(source); }
-            }
-        }
-        // Normalize loose content separately so downloads and readmes never
-        // become installed game files. This cache is rebuilt on every apply.
-        var loose = ModTree.inside(cache, "loose");
-        FileSystem.removeRecursive(loose);
-        ModTree.directory(loose);
-        if (ContentDirectory.normalize(root, loose)) { result.push(loose); }
-        return result;
-    }
+	public static bool normalize(string directory, string destination) {
+		bool found = false;
+		string kind = "";
+		if (ContentDirectory.isFile(ModTree.inside(directory, "ui/ui_car.json"))) {
+			kind = "cars";
+		} else {
+			string ui = ModTree.inside(directory, "ui");
+			if (ContentDirectory.isDir(ui)) {
+				for name in ModTree.files(ui) {
+					if (Path.fileName(name) == "ui_track.json") {
+						kind = "tracks";
+					}
+				}
+			}
+		}
+		if (!kind.isEmpty) {
+			ContentDirectory.copyTree(directory, ModTree.inside(destination, f"content/{kind}/{Path.fileName(directory)}"));
+			return true;
+		}
+		for name in ["content", "extension", "apps", "system"] {
+			string source = ModTree.inside(directory, name);
+			if (ContentDirectory.isDir(source)) {
+				ContentDirectory.copyTree(source, ModTree.inside(destination, name));
+				found = true;
+			}
+		}
+		if (found) {
+			return true;
+		}
+		for entry in Directory.list(directory) {
+			string child = ModTree.inside(directory, entry.name);
+			if (ContentDirectory.isDir(child) && ContentDirectory.normalize(child, destination)) {
+				found = true;
+			}
+		}
+		return found;
+	}
+
+	public static string archive(string path, string cache) {
+		string hash = AssettoMods.digest(path);
+		string entry = ModTree.inside(cache, hash);
+		string payload = ModTree.inside(entry, "payload");
+		if (ContentDirectory.isFile(ModTree.inside(entry, "complete"))) {
+			return payload;
+		}
+		ModTree.directory(cache);
+		string temporary = TempDir.createIn(cache, "unpack.");
+		try {
+			ModTree.directory(f"{temporary}/unpacked");
+			// bsdtar's default security checks reject traversal and writes through
+			// symlinks. Never use -P, --insecure, or extract over the live game.
+			ProcessOutput extracted = Process.run("bsdtar", ["-xf", path, "-C", f"{temporary}/unpacked", "--no-same-owner", "--no-same-permissions"]);
+			if (!extracted.isSuccess) {
+				throw Error(f"bsdtar failed for {path}: {extracted.stderr.trim()}");
+			}
+			ModTree.files(f"{temporary}/unpacked"); // Reject links and special files.
+			ModTree.directory(f"{temporary}/payload");
+			if (!ContentDirectory.normalize(f"{temporary}/unpacked", f"{temporary}/payload")) {
+				throw Error(f"No recognizable Assetto Corsa content in {path}");
+			}
+			Directory.removeAll(f"{temporary}/unpacked");
+			ModTree.write(f"{temporary}/complete", "1\n");
+			if (File.exists(entry) || File.isSymlink(entry)) {
+				Directory.removeAll(entry);
+			}
+			File.rename(temporary, entry);
+		} catch (IError error) {
+			try {
+				Directory.removeAll(temporary);
+			} catch (IError ignored) {}
+			throw error;
+		}
+		return payload;
+	}
+
+	public static Vector<string> sources(string directory, string cache) {
+		Vector<string> result = [];
+		if (directory.isEmpty) {
+			return result;
+		}
+		string root = ContentDirectory.expand(directory);
+		if (!ContentDirectory.isDir(root)) {
+			throw Error(f"Create your Assetto Corsa content directory first: {root}");
+		}
+		if (File.isSymlink(root)) {
+			throw Error(f"Refusing symlink: {root}");
+		}
+		for name in ModTree.files(root) {
+			string lower = name.toLowerASCII();
+			if (lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".rar")) {
+				string source = ContentDirectory.archive(ModTree.inside(root, name), cache);
+				if (!result.contains(source)) {
+					result.push(source);
+				}
+			}
+		}
+		// Normalize loose content separately so downloads and readmes never
+		// become installed game files. This cache is rebuilt on every apply.
+		string loose = ModTree.inside(cache, "loose");
+		if (File.exists(loose) || File.isSymlink(loose)) {
+			Directory.removeAll(loose);
+		}
+		ModTree.directory(loose);
+		if (ContentDirectory.normalize(root, loose)) {
+			result.push(loose);
+		}
+		return result;
+	}
 }

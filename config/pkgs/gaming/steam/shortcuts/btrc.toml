@@ -1,0 +1,8 @@
+[package]
+name = "NixosSteamShortcuts"
+stdlib = ["Library.Core", "Library.Crypto", "Library.System"]
+
+[dependencies]
+GamingLib = { path = "../../lib" }
+NixosSteamLib = { path = "../lib" }
+Steam = { path = "../steam-cli" }

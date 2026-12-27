@@ -1,0 +1,18 @@
+//! CLI entry point for `wow-addons-install`.
+
+import Library.Core.Data.JSON;
+import Library.System.File;
+import Wow.Install;
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length != 2) {
+			throw Error("Usage: wow-addons-install SETTINGS.json");
+		}
+		AddonInstall(JSON.parse(File.readText(arguments[1]))).apply();
+		return 0;
+	} catch (IError error) {
+		Console.printError(f"wow-addons-install: {error.message()}");
+		return 1;
+	}
+}

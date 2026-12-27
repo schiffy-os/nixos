@@ -17,7 +17,7 @@ let
   controller = (import ../lib/build-tools.nix { inherit pkgs inputs; }) {
     name = "sunshine-virtual-display";
     sources = [ ./virtual-display ];
-    programs.sunshine-virtual-display = "sunshine/virtual-display/Main.btrc";
+    package = "sunshine/virtual-display";
     runtimeInputs = [ pkgs.coreutils pkgs.kdePackages.krfb pkgs.kdePackages.libkscreen ];
   };
   startVirtualDisplay = pkgs.writeShellApplication {

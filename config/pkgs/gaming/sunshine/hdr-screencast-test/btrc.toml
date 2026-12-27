@@ -1,0 +1,6 @@
+[package]
+name = "HdrScreencastTest"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosSupport = { path = "../../../../lib/support" }

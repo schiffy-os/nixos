@@ -1,0 +1,32 @@
+//! DRM display blanking wrapper for Gaming Mode sleep locking.
+
+import SleepLockBlank.RawDrm;
+
+// Own DRM master and its enumerations only while clearing this card. Nothing
+// saves the game's scanout or restores it on error; Plymouth redraws the lock.
+public class DisplayCard {
+	private DisplayCardNative? handle = null;
+
+	public DisplayCard(string path) {
+		self.handle = displayCardOpen(path);
+	}
+
+	~DisplayCard() {
+		self.close();
+	}
+
+	public bool blank() {
+		DisplayCardNative? current = self.handle;
+		return current != null && displayCardBlank(current);
+	}
+
+	@noThrow public bool close() {
+		DisplayCardNative? current = self.handle;
+		if (current == null) {
+			return true;
+		}
+		bool closed = displayCardClose(current);
+		self.handle = null;
+		return closed;
+	}
+}

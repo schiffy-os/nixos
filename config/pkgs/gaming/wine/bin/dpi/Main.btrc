@@ -1,0 +1,47 @@
+//! CLI entry point for `wine-prefix-dpi`.
+
+import NixosSupport.{ArgParser, ProcessControl};
+import NixosWine.{ActiveDisplay, WinePrefix};
+
+i32 main(Vector<string> arguments) {
+	try {
+		string commandName = arguments.length > 1 ? arguments[1] : "";
+		ParsedArgs options = ParsedArgs.parse(arguments, start = 2, flagNames = ["--follow-display"]);
+		i64? parsedDpi = options.option("--dpi", "96").parseI64();
+		if (parsedDpi == null) {
+			throw Error("Invalid DPI value");
+		}
+		i64 dpi = parsedDpi;
+		if (options.flag("--follow-display") || commandName == "display") {
+			dpi = ActiveDisplay.current(dpi);
+		}
+		if (commandName == "display") {
+			Console.print(f"{dpi}");
+		} else if (commandName == "exec") {
+			WinePrefix.fromEnvironment().setDpi(dpi);
+			// Existing callers can put environment assignments before the command.
+			Vector<string> command = ["env"];
+			for value in options.operands {
+				command.push(value);
+			}
+			ProcessControl.exec(command);
+		} else if (commandName == "set" || commandName == "get") {
+			if (options.operandCount() == 0) {
+				throw Error("Supply at least one Wine prefix");
+			}
+			for path in options.operands {
+				WinePrefix prefix = WinePrefix(path);
+				if (commandName == "set") {
+					prefix.setDpi(dpi);
+				}
+				Console.print(f"{path}: {prefix.dpi()}");
+			}
+		} else {
+			throw Error("Usage: wine-prefix-dpi <display|get|set|exec> [--dpi N] [--follow-display] [--] PREFIX/COMMAND...");
+		}
+	} catch (IError error) {
+		Console.printError(f"wine-prefix-dpi: {error.message()}");
+		return 1;
+	}
+	return 0;
+}

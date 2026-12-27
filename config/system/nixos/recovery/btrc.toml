@@ -1,12 +1,6 @@
-manifest-version = 1
-
 [package]
-name = "nixos_recovery"
-exports = ["Artifacts", "Mount"]
+name = "Recovery"
+stdlib = ["Library.Core", "Library.Crypto", "Library.System"]
 
-[[native.bindings]]
-module = "Artifacts"
-header = "signals.h"
-language = "c"
-standard = "c11"
-symbols = ["recoveryArtifactsHandleInterruptions", "recoveryArtifactsCaughtSignal"]
+[dependencies]
+NixosSupport = { path = "../../../lib/support" }
