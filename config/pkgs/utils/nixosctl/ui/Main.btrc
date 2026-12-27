@@ -1,14 +1,293 @@
-//! `nixosctl-tray` system tray icon for quick rebuilds, caffeine, power profiles, and module actions.
+//! `nixosctl-tray` system tray icon built on `Library.UI.Services.TrayItem`.
 
+import Library.Commands.{Command, Commands};
+import Library.Core.Concurrency.{Atomic, BlockingQueue, JobQueue, MainQueue, Task};
 import Library.Core.Data.{JSON, JSONNode, JSONTape};
-import Library.System.{Env, File};
+import Library.System.{Env, File, Process};
+import Library.UI.Services.{Menu, TrayItem};
 import NixosCtlLib.core.NixosPaths;
 import NixosCtlLib.desktop.PowerManager;
-import NixosCtlTray.StatusNotifier;
 
-/// Loads declarative tray menu and status entries from JSON files.
-class TrayMenu {
-	static Vector<string> sortedKeys(JSONNode object) {
+const i32 PROBE_TIMEOUT_MS = 5000;
+const i64 POLL_INTERVAL_NANOS = 1500000000;
+const u8 POLL_REFRESH = 1;
+const u8 POLL_STOP = 2;
+
+/// One read-only status line displayed at the top of the tray menu.
+struct StatusSpec {
+	const string id;
+	const string label;
+	const string runCommand;
+	const string attentionCommand;
+
+	StatusSpec(string id, string label, string runCommand, string attentionCommand) {
+		self.id = id;
+		self.label = label;
+		self.runCommand = runCommand;
+		self.attentionCommand = attentionCommand;
+	}
+}
+
+/// One clickable action row that launches a shell command.
+struct ActionSpec {
+	const string id;
+	const string label;
+	const string runCommand;
+
+	ActionSpec(string id, string label, string runCommand) {
+		self.id = id;
+		self.label = label;
+		self.runCommand = runCommand;
+	}
+}
+
+/// One checkable toggle row backed by a run command and a status probe command.
+struct CheckSpec {
+	const string id;
+	const string label;
+	const string runCommand;
+	const string statusCommand;
+
+	CheckSpec(string id, string label, string runCommand, string statusCommand) {
+		self.id = id;
+		self.label = label;
+		self.runCommand = runCommand;
+		self.statusCommand = statusCommand;
+	}
+}
+
+/// One mutually exclusive option inside a radio submenu.
+struct RadioOptionSpec {
+	const string label;
+	const string runCommand;
+	const string statusCommand;
+
+	RadioOptionSpec(string label, string runCommand, string statusCommand) {
+		self.label = label;
+		self.runCommand = runCommand;
+		self.statusCommand = statusCommand;
+	}
+}
+
+/// One submenu whose rows are mutually exclusive radio choices.
+struct RadioGroupSpec {
+	const string id;
+	const string label;
+	const Vector<RadioOptionSpec> options;
+
+	RadioGroupSpec(string id, string label, Vector<RadioOptionSpec> options) {
+		self.id = id;
+		self.label = label;
+		self.options = options;
+	}
+}
+
+/// Kind of entry in the ordered tray menu declaration.
+enum EntrySlotKind : u8 {
+	Status = 0,
+	Action = 1,
+	Check = 2,
+	RadioGroup = 3,
+	Quit = 4,
+}
+
+/// Positional slot referencing one entry in its typed specification table.
+struct EntrySlot {
+	const EntrySlotKind kind;
+	const i64 index;
+
+	EntrySlot(EntrySlotKind kind, i64 index = 0) {
+		self.kind = kind;
+		self.index = index;
+	}
+}
+
+/// Complete declarative configuration of `nixosctl-tray` loaded at startup.
+struct TrayConfig {
+	const Vector<StatusSpec> statuses;
+	const Vector<ActionSpec> actions;
+	const Vector<CheckSpec> checks;
+	const Vector<RadioGroupSpec> radios;
+	const Vector<EntrySlot> order;
+
+	TrayConfig(
+		Vector<StatusSpec> statuses,
+		Vector<ActionSpec> actions,
+		Vector<CheckSpec> checks,
+		Vector<RadioGroupSpec> radios,
+		Vector<EntrySlot> order,
+	) {
+		self.statuses = statuses;
+		self.actions = actions;
+		self.checks = checks;
+		self.radios = radios;
+		self.order = order;
+	}
+}
+
+/// Immutable evaluation of all dynamic status lines, checks, radio selections, and attention state.
+struct TraySnapshot {
+	const Vector<string> statusTexts;
+	const bool needsAttention;
+	const Vector<bool> checkStates;
+	const Vector<string> radioSelections;
+
+	TraySnapshot(
+		Vector<string> statusTexts,
+		bool needsAttention,
+		Vector<bool> checkStates,
+		Vector<string> radioSelections,
+	) {
+		self.statusTexts = statusTexts;
+		self.needsAttention = needsAttention;
+		self.checkStates = checkStates;
+		self.radioSelections = radioSelections;
+	}
+}
+
+/// Runs a POSIX shell snippet off the UI thread, returning `(exitOk, stdout)`.
+@send (bool, string) runShell(string command, i32? timeoutMs = null) {
+	if (command.isEmpty) {
+		return (false, "");
+	}
+	try {
+		ProcessOutput output = Process.run("sh", ["-c", command], timeoutMs = timeoutMs);
+		return (output.signal == 0 && output.exitCode == 0, output.stdout);
+	} catch (IError ignored) {
+		return (false, "");
+	}
+}
+
+/// Formats `label` and the first non-empty line of `stdout` as a status menu label.
+@send string formatStatusLine(string label, string stdout) {
+	string raw = stdout.trim();
+	if (raw.isEmpty) {
+		return label;
+	}
+	string firstLine = raw.split("\n")[0].trim();
+	return firstLine.isEmpty ? label : f"{label}: {firstLine}";
+}
+
+/// Evaluates every status line, attention check, toggle state, and radio selection.
+@send TraySnapshot evaluateSnapshot(TrayConfig config) {
+	Vector<string> statusTexts = [];
+	bool anyAttention = false;
+	for spec in config.statuses {
+		var (_ok, stdout) = runShell(spec.runCommand, PROBE_TIMEOUT_MS);
+		statusTexts.push(formatStatusLine(spec.label, stdout));
+		if (!spec.attentionCommand.isEmpty) {
+			var (attnOk, _attnOut) = runShell(spec.attentionCommand, PROBE_TIMEOUT_MS);
+			if (attnOk) {
+				anyAttention = true;
+			}
+		}
+	}
+	Vector<bool> checkStates = [];
+	for spec in config.checks {
+		if (spec.statusCommand.isEmpty) {
+			checkStates.push(false);
+		} else {
+			var (ok, _out) = runShell(spec.statusCommand, PROBE_TIMEOUT_MS);
+			checkStates.push(ok);
+		}
+	}
+	Vector<string> radioSelections = [];
+	for group in config.radios {
+		string active = "";
+		for option in group.options {
+			if (!option.statusCommand.isEmpty) {
+				var (ok, _out) = runShell(option.statusCommand, PROBE_TIMEOUT_MS);
+				if (ok) {
+					active = option.label;
+					break;
+				}
+			}
+		}
+		radioSelections.push(active);
+	}
+	return TraySnapshot(statusTexts, anyAttention, checkStates, radioSelections);
+}
+
+/// Produces an exclusively owned copy of `snapshot` for `MainSender.send`.
+@send @exclusive TraySnapshot cloneSnapshot(TraySnapshot snapshot) {
+	Vector<string> texts = [];
+	for text in snapshot.statusTexts {
+		texts.push(text);
+	}
+	Vector<bool> checks = [];
+	for state in snapshot.checkStates {
+		checks.push(state);
+	}
+	Vector<string> radios = [];
+	for selection in snapshot.radioSelections {
+		radios.push(selection);
+	}
+	return TraySnapshot(texts, snapshot.needsAttention, checks, radios);
+}
+
+/// Whether two evaluated snapshots carry identical display state.
+@send bool sameSnapshot(TraySnapshot a, TraySnapshot b) {
+	if (a.needsAttention != b.needsAttention || a.statusTexts.length != b.statusTexts.length || a.checkStates.length != b.checkStates.length || a.radioSelections.length != b.radioSelections.length) {
+		return false;
+	}
+	for (i64 i = 0; i < a.statusTexts.length; i += 1) {
+		if (a.statusTexts[i] != b.statusTexts[i]) {
+			return false;
+		}
+	}
+	for (i64 i = 0; i < a.checkStates.length; i += 1) {
+		if (a.checkStates[i] != b.checkStates[i]) {
+			return false;
+		}
+	}
+	for (i64 i = 0; i < a.radioSelections.length; i += 1) {
+		if (a.radioSelections[i] != b.radioSelections[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/// Produces an exclusively owned copy of `config` to pass to the background polling task.
+@send @exclusive TrayConfig cloneConfig(TrayConfig config) {
+	Vector<StatusSpec> statuses = [];
+	for s in config.statuses {
+		statuses.push(StatusSpec(s.id, s.label, s.runCommand, s.attentionCommand));
+	}
+	Vector<ActionSpec> actions = [];
+	for a in config.actions {
+		actions.push(ActionSpec(a.id, a.label, a.runCommand));
+	}
+	Vector<CheckSpec> checks = [];
+	for c in config.checks {
+		checks.push(CheckSpec(c.id, c.label, c.runCommand, c.statusCommand));
+	}
+	Vector<RadioGroupSpec> radios = [];
+	for g in config.radios {
+		Vector<RadioOptionSpec> opts = [];
+		for o in g.options {
+			opts.push(RadioOptionSpec(o.label, o.runCommand, o.statusCommand));
+		}
+		radios.push(RadioGroupSpec(g.id, g.label, opts));
+	}
+	Vector<EntrySlot> order = [];
+	for slot in config.order {
+		order.push(EntrySlot(slot.kind, slot.index));
+	}
+	return TrayConfig(statuses, actions, checks, radios, order);
+}
+
+/// Builds the tray configuration from built-in actions, `PowerManager`, and NixOS JSON settings.
+class TrayConfigBuilder {
+	private Vector<StatusSpec> statuses = [];
+	private Vector<ActionSpec> actions = [];
+	private Vector<CheckSpec> checks = [];
+	private Vector<RadioGroupSpec> radios = [];
+	private Vector<EntrySlot> order = [];
+
+	TrayConfigBuilder() {}
+
+	private static Vector<string> sortedKeys(JSONNode object) {
 		Vector<string> keys = [];
 		for field in object.fields {
 			keys.push(field.key);
@@ -17,33 +296,53 @@ class TrayMenu {
 		return keys;
 	}
 
-	@exclusive static TrayEntry? buildEntry(string label, JSONNode node) {
-		if (node.kind != JSONTapeKind.Object) {
-			return null;
+	private static bool isRadioSubmenu(JSONNode node) {
+		if (node.kind != JSONTapeKind.Object || node["run"].exists) {
+			return false;
 		}
-		if (!node["run"].exists) {
-			TrayEntry group = TrayEntry(TrayItemKind.Submenu, label);
-			for key in TrayMenu.sortedKeys(node) {
-				TrayEntry? child = TrayMenu.buildEntry(key, node[key]);
-				if (child != null) {
-					group.addChild(child);
-				}
+		bool hasChild = false;
+		for field in node.fields {
+			JSONNode child = node[field.key];
+			if (child.kind != JSONTapeKind.Object || !child["run"].exists || child["kind"].textOr("item") != "radio") {
+				return false;
 			}
-			return group.children.isEmpty ? null : group;
+			hasChild = true;
 		}
-		string run = node["run"].textOr("");
-		string kind = node["kind"].textOr("item");
-		string status = node["status"].textOr("");
-		if (kind == "radio") {
-			return TrayEntry(TrayItemKind.Radio, label, run, status);
-		}
-		if (kind == "check") {
-			return TrayEntry(TrayItemKind.Check, label, run, status);
-		}
-		return TrayEntry(TrayItemKind.Action, label, run);
+		return hasChild;
 	}
 
-	public static void addStatus(StatusNotifierTray tray, string path) { // label -> { run, attention }
+	public void addStatus(string label, string runCommand, string attentionCommand = "") {
+		i64 idx = self.statuses.length;
+		self.statuses.push(StatusSpec(f"status.{idx}", label, runCommand, attentionCommand));
+		self.order.push(EntrySlot(EntrySlotKind.Status, idx));
+	}
+
+	public void addAction(string label, string runCommand) {
+		i64 idx = self.actions.length;
+		self.actions.push(ActionSpec(f"action.{idx}", label, runCommand));
+		self.order.push(EntrySlot(EntrySlotKind.Action, idx));
+	}
+
+	public void addCheck(string label, string runCommand, string statusCommand) {
+		i64 idx = self.checks.length;
+		self.checks.push(CheckSpec(f"check.{idx}", label, runCommand, statusCommand));
+		self.order.push(EntrySlot(EntrySlotKind.Check, idx));
+	}
+
+	public void addRadioGroup(string label, Vector<RadioOptionSpec> options) {
+		if (options.isEmpty) {
+			return;
+		}
+		i64 idx = self.radios.length;
+		self.radios.push(RadioGroupSpec(f"radio.{idx}", label, options));
+		self.order.push(EntrySlot(EntrySlotKind.RadioGroup, idx));
+	}
+
+	public void addQuit() {
+		self.order.push(EntrySlot(EntrySlotKind.Quit));
+	}
+
+	public void loadStatusFile(string path) {
 		if (path.isEmpty || !File.exists(path) || !File.info(path).isFile) {
 			return;
 		}
@@ -51,17 +350,17 @@ class TrayMenu {
 		if (root.kind != JSONTapeKind.Object) {
 			return;
 		}
-		for label in TrayMenu.sortedKeys(root) {
+		for label in TrayConfigBuilder.sortedKeys(root) {
 			JSONNode line = root[label];
 			if (line.kind != JSONTapeKind.Object) {
 				continue;
 			}
 			string attention = line["attention"].kind == JSONTapeKind.Text ? line["attention"].text : "";
-			tray.status(label, line["run"].textOr(""), attention);
+			self.addStatus(label, line["run"].textOr(""), attention);
 		}
 	}
 
-	public static void addFile(StatusNotifierTray tray, string path) {
+	public void loadMenuFile(string path) {
 		if (path.isEmpty || !File.exists(path) || !File.info(path).isFile) {
 			return;
 		}
@@ -69,49 +368,312 @@ class TrayMenu {
 		if (root.kind != JSONTapeKind.Object) {
 			return;
 		}
-		for key in TrayMenu.sortedKeys(root) {
-			TrayEntry? entry = TrayMenu.buildEntry(key, root[key]);
-			if (entry != null) {
-				tray.submenu(entry);
+		for key in TrayConfigBuilder.sortedKeys(root) {
+			self.addMenuNode(key, root[key]);
+		}
+	}
+
+	private void addMenuNode(string label, JSONNode node) {
+		if (node.kind != JSONTapeKind.Object) {
+			return;
+		}
+		if (node["run"].exists) {
+			string run = node["run"].textOr("");
+			string kind = node["kind"].textOr("item");
+			string status = node["status"].textOr("");
+			if (kind == "check" || kind == "radio") {
+				self.addCheck(label, run, status);
+			} else {
+				self.addAction(label, run);
 			}
+			return;
+		}
+		if (TrayConfigBuilder.isRadioSubmenu(node)) {
+			Vector<RadioOptionSpec> options = [];
+			for key in TrayConfigBuilder.sortedKeys(node) {
+				JSONNode child = node[key];
+				options.push(RadioOptionSpec(key, child["run"].textOr(""), child["status"].textOr("")));
+			}
+			self.addRadioGroup(label, options);
+			return;
+		}
+		for key in TrayConfigBuilder.sortedKeys(node) {
+			self.addMenuNode(f"{label} / {key}", node[key]);
+		}
+	}
+
+	public TrayConfig build() {
+		return TrayConfig(self.statuses, self.actions, self.checks, self.radios, self.order);
+	}
+}
+
+/// UI-thread state backing the registered `Commands`, live `Menu`, and `TrayItem`.
+class TrayController {
+	private TraySnapshot snapshot;
+	private const JobQueue<u8> pollSignals;
+	private const JobQueue<string> commandRunner;
+	private const Atomic<bool> stopPoller;
+	private const Atomic<bool> refreshQueued;
+	@weak private TrayItem? tray = null;
+	@weak private Menu? menu = null;
+	private Vector<Command> shownCommands = [];
+
+	TrayController(
+		TraySnapshot initial,
+		JobQueue<u8> pollSignals,
+		JobQueue<string> commandRunner,
+		Atomic<bool> stopPoller,
+		Atomic<bool> refreshQueued,
+	) {
+		self.snapshot = initial;
+		self.pollSignals = pollSignals;
+		self.commandRunner = commandRunner;
+		self.stopPoller = stopPoller;
+		self.refreshQueued = refreshQueued;
+	}
+
+	public void attach(TrayItem tray, Menu menu, Vector<Command> shownCommands) {
+		self.tray = tray;
+		self.menu = menu;
+		self.shownCommands = shownCommands;
+	}
+
+	public void detach() {
+		self.tray = null;
+		self.menu = null;
+	}
+
+	public string statusText(i64 index) {
+		return index >= 0 && index < self.snapshot.statusTexts.length ? self.snapshot.statusTexts[index] : "";
+	}
+
+	public bool checkState(i64 index) {
+		return index >= 0 && index < self.snapshot.checkStates.length && self.snapshot.checkStates[index];
+	}
+
+	public string radioSelection(i64 index) {
+		return index >= 0 && index < self.snapshot.radioSelections.length ? self.snapshot.radioSelections[index] : "";
+	}
+
+	/// Triggers an immediate off-thread probe (coalesced across rapid `AboutToShow` bursts).
+	public void requestRefresh() {
+		if (!self.stopPoller.get(MemoryOrder.Acquire) && self.refreshQueued.trySet(false, true)) {
+			self.pollSignals.add(POLL_REFRESH);
+		}
+	}
+
+	/// Launches a user-selected shell command on the background job queue and refreshes afterward.
+	public void launchCommand(string command) {
+		if (!command.isEmpty) {
+			self.commandRunner.add(command);
+		}
+	}
+
+	/// Applies a fresh background snapshot on the UI thread without triggering a recursive `AboutToShow`.
+	public void applySnapshot(TraySnapshot next) {
+		self.snapshot = next;
+		TrayItem? tray = self.tray;
+		if (tray != null && !tray.isClosed) {
+			tray.attention = next.needsAttention;
+		}
+		Menu? menu = self.menu;
+		if (menu != null && !menu.isClosed) {
+			menu.setCommands(self.shownCommands);
+		}
+	}
+
+	/// Stops the poller and closes the tray icon so `TrayItem.run()` exits cleanly.
+	public void quit() {
+		self.stopPoller.set(true, MemoryOrder.Release);
+		self.pollSignals.add(POLL_STOP);
+		TrayItem? tray = self.tray;
+		if (tray != null && !tray.isClosed) {
+			tray.close();
 		}
 	}
 }
 
-i32 main() {
-	string iconPath = NixosPaths.trayIconPathFromEnv();
-	StatusNotifierTray tray = StatusNotifierTray("NixOS");
-	if (!iconPath.isEmpty) {
-		tray.icon(iconPath);
+/// Background worker loop polling status lines, attention state, and toggles off the UI thread.
+@send void runPoller(
+	TrayConfig config,
+	TraySnapshot initial,
+	BlockingQueue<u8> pollTriggers,
+	Atomic<bool> stopPoller,
+	Atomic<bool> refreshQueued,
+	MainSender<TraySnapshot> updateSender,
+) {
+	TraySnapshot last = initial;
+	while (!stopPoller.get(MemoryOrder.Acquire)) {
+		u8? trigger = pollTriggers.popWithin(POLL_INTERVAL_NANOS);
+		if (stopPoller.get(MemoryOrder.Acquire) || (trigger != null && trigger == POLL_STOP)) {
+			break;
+		}
+		refreshQueued.set(false, MemoryOrder.Release);
+		TraySnapshot next = evaluateSnapshot(config);
+		if (stopPoller.get(MemoryOrder.Acquire)) {
+			break;
+		}
+		if (!sameSnapshot(last, next)) {
+			last = next;
+			updateSender.send(cloneSnapshot(next));
+		}
 	}
-	tray.tip("NixOS management");
-	TrayMenu.addStatus(tray, Env.get("NIXOSCTL_TRAY_STATUS") || ""); // host and module status lines
-	tray.item("Rebuild (switch)", "konsole -e sudo nixosctl update").item("Upgrade & rebuild", "konsole -e sudo nixosctl update --upgrade").item("Show changed files", "konsole -e nixosctl diff").checkItem("Caffeine", "nixosctl caffeine toggle", "nixosctl caffeine status");
-	TrayEntry cpu = TrayEntry(TrayItemKind.Submenu, "CPU");
+}
+
+TrayConfig buildTrayConfig() {
+	TrayConfigBuilder builder = TrayConfigBuilder();
+	builder.loadStatusFile(Env.get("NIXOSCTL_TRAY_STATUS") || "");
+	builder.addAction("Rebuild (switch)", "konsole -e sudo nixosctl update");
+	builder.addAction("Upgrade & rebuild", "konsole -e sudo nixosctl update --upgrade");
+	builder.addAction("Show changed files", "konsole -e nixosctl diff");
+	builder.addCheck("Caffeine", "nixosctl caffeine toggle", "nixosctl caffeine status");
+	Vector<RadioOptionSpec> cpuOptions = [];
 	Vector<string> profiles = PowerManager().profiles();
 	for profile in ["performance", "balanced", "power-saver"] {
 		if (!profiles.contains(profile)) {
 			continue;
 		}
-		cpu.addChild(TrayEntry(
-			TrayItemKind.Radio,
+		cpuOptions.push(RadioOptionSpec(
 			PowerManager.label(profile),
 			f"nixosctl power set {profile}",
 			f"nixosctl power is {profile}",
 		));
 	}
-	if (!cpu.children.isEmpty) {
-		tray.submenu(cpu);
-	}
-	TrayMenu.addFile(tray, Env.get("NIXOSCTL_TRAY_MENU") || ""); // host and module entries
-	tray.item("Open /etc/nixos", "xdg-open /etc/nixos").item("Quit tray", StatusNotifierTray.quitCommand());
+	builder.addRadioGroup("CPU", cpuOptions);
+	builder.loadMenuFile(Env.get("NIXOSCTL_TRAY_MENU") || "");
+	builder.addAction("Open /etc/nixos", "xdg-open /etc/nixos");
+	builder.addQuit();
+	return builder.build();
+}
 
-	try {
-		tray.show();
-	} catch (IError error) { // headless session or no StatusNotifierWatcher
-		Console.print(f"nixosctl-tray: no native tray available ({error.message()}).");
-		return 0;
+Vector<Command> registerTrayCommands(Commands commands, TrayConfig config, TrayController controller) {
+	Vector<Command> shown = [];
+	for slot in config.order {
+		switch (slot.kind) {
+			case EntrySlotKind.Status:
+				i64 idx = slot.index;
+				StatusSpec spec = config.statuses[idx];
+				Command cmd = commands.action(spec.id, spec.label, () => {}, section = "status", isEnabled = () => false);
+				commands.setTitle(spec.id, controller.statusText(idx));
+				shown.push(cmd);
+			case EntrySlotKind.Action:
+				ActionSpec spec = config.actions[slot.index];
+				string runCmd = spec.runCommand;
+				shown.push(commands.action(spec.id, spec.label, () => {
+					controller.launchCommand(runCmd);
+				}, section = "actions"));
+			case EntrySlotKind.Check:
+				i64 idx = slot.index;
+				CheckSpec spec = config.checks[idx];
+				string runCmd = spec.runCommand;
+				Command cmd = Command(
+					spec.id,
+					spec.label,
+					section = "actions",
+					parameters = [CommandParameter("value", ParameterKind.Flag, required = false)],
+				);
+				commands.register(cmd, (_args) => {
+					controller.launchCommand(runCmd);
+					return JSONValue.Null;
+				}, value = () => JSONValue.Bool(controller.checkState(idx)));
+				shown.push(cmd);
+			case EntrySlotKind.RadioGroup:
+				i64 idx = slot.index;
+				RadioGroupSpec group = config.radios[idx];
+				Vector<string> labels = [];
+				Map<string, string> commandsByLabel = {};
+				for option in group.options {
+					labels.push(option.label);
+					commandsByLabel[option.label] = option.runCommand;
+				}
+				Command cmd = Command(
+					group.id,
+					group.label,
+					section = "actions",
+					parameters = [CommandParameter("value", options = labels, label = group.label)],
+				);
+				commands.register(cmd, (args) => {
+					string? runCmd = commandsByLabel[args.text("value")];
+					if (runCmd != null) {
+						controller.launchCommand(runCmd);
+					}
+					return JSONValue.Null;
+				}, value = () => JSONValue.Text(controller.radioSelection(idx)));
+				shown.push(cmd);
+			case EntrySlotKind.Quit:
+				shown.push(commands.action("nixosctl.quit", "Quit tray", () => {
+					controller.quit();
+				}, section = "actions"));
+		}
 	}
-	tray.run();
+	return shown;
+}
+
+i32 main() {
+	TrayItem tray = TrayItem("NixOS", "NixOS management");
+	try {
+		if (!tray.isShown) {
+			Console.print("nixosctl-tray: no native tray available.");
+			return 0;
+		}
+
+		TrayConfig config = buildTrayConfig();
+		TraySnapshot initial = evaluateSnapshot(config);
+		BlockingQueue<u8> pollTriggers = BlockingQueue<u8>();
+		Atomic<bool> stopPoller = Atomic<bool>(false);
+		Atomic<bool> refreshQueued = Atomic<bool>(false);
+		JobQueue<u8> pollSignals = JobQueue<u8>(JobGroup(limit = 1), 64, (u8 signal, RunningJob _job) => {
+			pollTriggers.push(signal);
+		});
+		JobQueue<string> commandRunner = JobQueue<string>(JobGroup(limit = 8), 64, (string cmd, RunningJob _job) => {
+			runShell(cmd);
+			if (!stopPoller.get(MemoryOrder.Acquire)) {
+				pollTriggers.push(POLL_REFRESH);
+			}
+		});
+		TrayController controller = TrayController(initial, pollSignals, commandRunner, stopPoller, refreshQueued);
+		Commands commands = Commands();
+		Vector<Command> shown = registerTrayCommands(commands, config, controller);
+
+		MainQueue<TraySnapshot> updates = MainQueue<TraySnapshot>((next) => {
+			controller.applySnapshot(next);
+		});
+		Menu menu = Menu("NixOS", shown, commands, refresh = () => {
+			controller.requestRefresh();
+			return shown;
+		});
+		try {
+			try {
+				string iconPath = NixosPaths.trayIconPathFromEnv();
+				if (!iconPath.isEmpty) {
+					tray.iconPath = iconPath;
+				}
+				tray.attention = initial.needsAttention;
+				controller.attach(tray, menu, shown);
+				tray.menu = menu;
+
+				TrayConfig workerConfig = cloneConfig(config);
+				TraySnapshot workerInitial = cloneSnapshot(initial);
+				MainSender<TraySnapshot> sender = updates.sender;
+				VoidTask poller = spawn(() => {
+					runPoller(workerConfig, workerInitial, pollTriggers, stopPoller, refreshQueued, sender);
+				});
+				poller.detach();
+
+				tray.run();
+			} finally {
+				stopPoller.set(true, MemoryOrder.Release);
+				try {
+					pollSignals.add(POLL_STOP);
+				} catch (IError ignored) {}
+				controller.detach();
+				updates.close();
+			}
+		} finally {
+			menu.close();
+		}
+	} finally {
+		tray.close();
+	}
 	return 0;
 }

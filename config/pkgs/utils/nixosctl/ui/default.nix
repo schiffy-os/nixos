@@ -11,7 +11,6 @@ let
       fileset = lib.fileset.unions [
         ./btrc.toml
         ./Main.btrc
-        ./StatusNotifier.btrc
         (import ../library.nix { inherit lib; })
         ../../../../lib/support
       ];
