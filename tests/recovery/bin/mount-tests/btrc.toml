@@ -1,0 +1,6 @@
+[package]
+name = "RecoveryMountTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+Recovery = { path = "../../../../config/system/nixos/recovery" }

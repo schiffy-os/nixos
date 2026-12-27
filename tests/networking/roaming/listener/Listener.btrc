@@ -1,0 +1,35 @@
+//! Minimal TCP/HTTP listener returning `ready\n` for trusted-network roaming VM tests.
+
+import Library.Net.{IPAddr, SocketAddr, TCP};
+
+i32 main(Vector<string> args) {
+	if (args.length < 2) {
+		Console.printError("Supply port");
+		return 1;
+	}
+	i64? port = args[1].parseI64();
+	if (port == null || port <= 0 || port > 65535) {
+		Console.printError("Invalid port");
+		return 1;
+	}
+	TCPListener listener = TCPListener.bind(SocketAddr.v4(IPv4Addr.any(), u16(port)));
+	try {
+		MemoryRange<u8> scratch = MemoryRange.allocate<u8>(1024);
+		MemoryRange<u8> response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nConnection: close\r\n\r\nready\n".toBytes();
+		while (true) {
+			TCPStream? client = listener.accept();
+			if (client == null) {
+				continue;
+			}
+			try {
+				client.read(scratch);
+				client.writeAll(response);
+			} catch (IError ignored) {} finally {
+				client.close();
+			}
+		}
+	} finally {
+		listener.close();
+	}
+	return 0;
+}

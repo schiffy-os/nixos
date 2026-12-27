@@ -1,5 +1,6 @@
-manifest-version = 1
 [package]
-name = "nixos_gamescope_tests"
+name = "SleepGamescopeNativeTest"
+stdlib = ["Library.Core", "Library.Image", "Library.System"]
+
 [dependencies]
-testkit = { path = "../../testkit" }
+Testkit = { path = "../../testkit" }

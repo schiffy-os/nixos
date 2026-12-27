@@ -5,27 +5,23 @@
 let
   programs = (inputs.btrc.lib.buildPackage pkgs) {
     name = "sleep-lock-contracts";
-    src = pkgs.lib.fileset.toSource {
+    src = (import ../../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../../..;
       fileset = pkgs.lib.fileset.unions [
-        ./btrc.toml ./btrc.lock
-        ./StateTests.btrc
-        ./ProcessTests.btrc
         ./process-probe.h
+        ./bin
         ../../../config/system/nixos/sleep/btrc.toml
-        ../../../config/system/nixos/sleep/btrc.lock
-        ../../../config/system/nixos/sleep/Main.btrc
         ../../../config/system/nixos/sleep/Controller.btrc
         ../../../config/system/nixos/sleep/State.btrc
+        ../../../config/system/nixos/sleep/bin
         ../../../config/pkgs/utils/nixosctl/lib
-        ../../../config/pkgs/utils/nixosctl/btrc.toml
-        ../../../config/pkgs/utils/nixosctl/btrc.lock
+        ../../../config/lib/support
       ];
     };
-    programs = {
-      sleep-lock-tests = "tests/sleep-lock/unit/StateTests.btrc";
-      background-process-tests = "tests/sleep-lock/unit/ProcessTests.btrc";
-      sleep-lock = "config/system/nixos/sleep/Main.btrc";
+    packages = {
+      sleep-lock-tests = "tests/sleep-lock/unit/bin/state-tests";
+      background-process-tests = "tests/sleep-lock/unit/bin/process-tests";
+      sleep-lock = "config/system/nixos/sleep/bin/sleep-lock";
     };
   };
 in pkgs.runCommand "sleep-lock-state-tests" {

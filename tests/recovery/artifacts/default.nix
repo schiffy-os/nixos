@@ -6,13 +6,21 @@ let
   btrc = if inputs != null then inputs.btrc else flakeLock.flake "btrc";
 in btrc.lib.buildPackage pkgs {
   name = "recovery-artifact-contracts";
-  src = pkgs.lib.fileset.toSource {
+  src = (import ../../lib/test-source.nix { inherit pkgs; inputs.btrc = btrc; }) {
     root = ../../..;
-    fileset = pkgs.lib.fileset.unions [ ./ArtifactsTests.btrc ./btrc.toml ./btrc.lock ../../../config/system/nixos/recovery/Artifacts.btrc ../../../config/system/nixos/recovery/Mount.btrc ../../../config/system/nixos/recovery/signals.h ../../../config/system/nixos/recovery/btrc.toml ../../../config/system/nixos/recovery/btrc.lock ];
+    fileset = pkgs.lib.fileset.unions [
+      ./ArtifactsTests.btrc
+      ./btrc.toml
+      ../../../config/system/nixos/recovery/Artifacts.btrc
+      ../../../config/system/nixos/recovery/Mount.btrc
+      ../../../config/system/nixos/recovery/btrc.toml
+      ../../../config/lib/support
+    ];
   };
-  programs.recovery-artifact-tests = "tests/recovery/artifacts/ArtifactsTests.btrc";
+  package = "tests/recovery/artifacts";
+  binName = "recovery-artifact-tests";
   nativeBuildInputs = [ pkgs.coreutils pkgs.util-linux pkgs.sbsigntool pkgs.openssl ];
   postInstall = ''
-    ./recovery-artifact-tests ${pkgs.systemd}/lib/systemd/boot/efi/systemd-boot${pkgs.stdenv.hostPlatform.efiArch}.efi ${pkgs.coreutils}/bin/install
+    "$out/bin/recovery-artifact-tests" ${pkgs.systemd}/lib/systemd/boot/efi/systemd-boot${pkgs.stdenv.hostPlatform.efiArch}.efi ${pkgs.coreutils}/bin/install
   '';
 }

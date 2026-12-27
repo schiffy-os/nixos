@@ -1,14 +1,35 @@
-import Library.System.CLI;
+//! Entry point for native Gamescope framebuffer, sleep-lock, and suspend-control VM scenarios.
 
-import ./Scenario.btrc;
-int main(Vector<string> args) {
+import Library.Core.Data.JSON;
+import SleepGamescopeNativeTest.Scenario;
+import Testkit.Lab;
+
+i32 main(Vector<string> args) {
 	try {
-		var lab = Lab(CLIArgs.from(args).require(0, "VM descriptor")); var scenario = GamescopeScenario(lab);
+		if (args.length < 2) {
+			throw Error("Supply VM descriptor");
+		}
+		Lab lab = Lab(args[1]);
 		try {
-			scenario.start(); var mode = lab.settings().get("mode").asString();
-			if (mode == "lock") { scenario.lock(lab.settings().get("realSuspend").asBool()); }
-			else if (mode == "suspend") { scenario.suspendControl(); }
-		} finally { scenario.diagnostics(); }
-		lab.close(); print("PASS: real native Gamescope framebuffer and input"); return 0;
-	} catch (string error) { print(error); return 1; }
+			GamescopeScenario scenario = GamescopeScenario(lab);
+			try {
+				scenario.start();
+				string mode = JSON.view(lab.settings())["mode"].textOr("control");
+				if (mode == "lock") {
+					scenario.lock(JSON.view(lab.settings())["realSuspend"].booleanOr(false));
+				} else if (mode == "suspend") {
+					scenario.suspendControl();
+				}
+			} finally {
+				scenario.diagnostics();
+			}
+		} finally {
+			lab.close();
+		}
+		Console.print("PASS: real native Gamescope framebuffer and input");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
 }

@@ -1,0 +1,102 @@
+//! Binary P6 PPM encoder and decoder for QEMU screendumps and visual VM test assertions.
+
+import Library.Core.Bytes.ByteWriter;
+import Library.Image.{Color, Image};
+import Library.System.File;
+
+/// Loads, decodes, and saves binary P6 PPM images (`maxval = 255`).
+public class PpmImage {
+	static bool isSpace(u8 byte) {
+		return byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
+	}
+
+	static i64 skipWhitespaceAndComments(const MemoryRange<u8> data, i64 start) {
+		i64 i = start;
+		while (i < data.length) {
+			if (PpmImage.isSpace(data[i])) {
+				i += 1;
+				continue;
+			}
+			if (data[i] == '#') {
+				while (i < data.length && data[i] != '\n') {
+					i += 1;
+				}
+				continue;
+			}
+			break;
+		}
+		return i;
+	}
+
+	public static Image? decode(const MemoryRange<u8> data) {
+		if (data.length < 3 || data[0] != 'P' || data[1] != '6' || !PpmImage.isSpace(data[2])) {
+			return null;
+		}
+		Vector<i64> header = [];
+		i64 pos = 2;
+		while (header.length < 3) {
+			pos = PpmImage.skipWhitespaceAndComments(data, pos);
+			i64 tokenStart = pos;
+			while (pos < data.length && data[pos] >= '0' && data[pos] <= '9') {
+				pos += 1;
+			}
+			if (pos == tokenStart) {
+				return null;
+			}
+			i64 value = 0;
+			for (i64 k = tokenStart; k < pos; k += 1) {
+				value = value * 10 + i64(data[k] - '0');
+				if (value > 65536) {
+					return null;
+				}
+			}
+			header.push(value);
+		}
+		if (pos >= data.length || !PpmImage.isSpace(data[pos])) {
+			return null;
+		}
+		pos += 1;
+		i64 width = header[0];
+		i64 height = header[1];
+		i64 maxVal = header[2];
+		if (width < 1 || height < 1 || maxVal != 255) {
+			return null;
+		}
+		i64 needed = width * height * 3;
+		if (data.length - pos < needed) {
+			return null;
+		}
+		Image image = Image.allocate(width, height);
+		i64 offset = pos;
+		for (i64 y = 0; y < height; y += 1) {
+			for (i64 x = 0; x < width; x += 1) {
+				image.setColorAt(x, y, Color(data[offset], data[offset + 1], data[offset + 2]));
+				offset += 3;
+			}
+		}
+		return image;
+	}
+
+	public static Image load(string path) {
+		Image? image = PpmImage.decode(File.readBytes(path));
+		if (image == null) {
+			throw Error(f"Cannot read PPM image {path}: invalid or truncated P6 data");
+		}
+		return image;
+	}
+
+	public static void save(Image image, string path) {
+		string header = f"P6\n{image.width} {image.height}\n255\n";
+		ByteWriter out = ByteWriter(header.length + image.width * image.height * 3);
+		out.writeBytes(header.toBytes());
+		for (i64 y = 0; y < image.height; y += 1) {
+			for (i64 x = 0; x < image.width; x += 1) {
+				Color pixel = image.colorAt(x, y);
+				out.writeU8(pixel.r);
+				out.writeU8(pixel.g);
+				out.writeU8(pixel.b);
+			}
+		}
+		File.writeBytes(path, out.toMemoryRange());
+	}
+}

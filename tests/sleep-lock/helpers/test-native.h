@@ -3,8 +3,8 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE 1
 #endif
-#include "../../../config/system/nixos/sleep/helpers/pam.h"
-#include "../../../config/system/nixos/sleep/helpers/drm.h"
+#include "../../../config/system/nixos/sleep/helpers/native/pam.h"
+#include "../../../config/system/nixos/sleep/helpers/blank/drm.h"
 
 static inline volatile int *sleepTestWipeCountSlot(void) {
     static volatile int wipeCount = 0;

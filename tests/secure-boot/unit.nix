@@ -7,15 +7,19 @@ let
       root = ../..;
       fileset = pkgs.lib.fileset.unions [
         ../../config/pkgs/utils/nixosctl/secure-boot-keys
-        ../../config/pkgs/utils/nixosctl/lib/hardware/SecureBootVerification.btrc
-        ./ArchiveTests.btrc ./CryptoTests.btrc ./CryptoIntegration.btrc ./AlarmState.btrc ./alarm-state.h ./VerificationTests.btrc ./btrc.toml ./btrc.lock
+        ../../config/pkgs/utils/nixosctl/lib
+        ../../config/lib/support
+        ./btrc.toml
+        ./AlarmState.btrc
+        ./alarm-state.h
+        ./bin
       ];
     };
-    programs = {
-      key-archive-tests = "tests/secure-boot/ArchiveTests.btrc";
-      key-crypto-tests = "tests/secure-boot/CryptoTests.btrc";
-      key-crypto-integration = "tests/secure-boot/CryptoIntegration.btrc";
-      verification-tests = "tests/secure-boot/VerificationTests.btrc";
+    packages = {
+      key-archive-tests = "tests/secure-boot/bin/archive-tests";
+      key-crypto-tests = "tests/secure-boot/bin/crypto-tests";
+      key-crypto-integration = "tests/secure-boot/bin/crypto-integration";
+      verification-tests = "tests/secure-boot/bin/verification-tests";
     };
     buildInputs = [ pkgs.openssl ];
   };

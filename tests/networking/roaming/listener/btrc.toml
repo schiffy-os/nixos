@@ -1,0 +1,3 @@
+[package]
+name = "NetworkTestListener"
+stdlib = ["Library.Core", "Library.Net", "Library.System"]

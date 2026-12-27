@@ -1,0 +1,52 @@
+//! Stub `plymouth ask-for-password` fixture emitting controlled responses for `SleepHelperTests`.
+
+import Library.Core.Bytes.ByteWriter;
+import Library.System.File;
+
+bool writeStdout(const MemoryRange<u8> bytes) {
+	try {
+		File out = File.openWrite("/proc/self/fd/1");
+		try {
+			out.writeAll(bytes);
+		} finally {
+			out.close();
+		}
+		return true;
+	} catch (IError ignored) {
+		return false;
+	}
+}
+
+i32 main(Vector<string> words) {
+	Vector<string> args = words.sliceFrom(1);
+	if (args.length != 2 || args[0] != "ask-for-password") {
+		return 1;
+	}
+	string mode = args[1];
+	if (mode == "success") {
+		return writeStdout("fixture-password".toBytes()) ? 0 : 1;
+	}
+	if (mode == "empty") {
+		return 0;
+	}
+	if (mode == "failed") {
+		writeStdout("fixture-password".toBytes());
+		return 1;
+	}
+	if (mode == "nul") {
+		ByteWriter nulBytes = ByteWriter(3);
+		nulBytes.writeU8('a');
+		nulBytes.writeU8(0);
+		nulBytes.writeU8('b');
+		return writeStdout(nulBytes.toMemoryRange()) ? 0 : 1;
+	}
+	if (mode == "maximum" || mode == "overflow") {
+		i64 count = mode == "maximum" ? 512 : 4096;
+		ByteWriter payload = ByteWriter(count);
+		for (i64 index = 0; index < count; index += 1) {
+			payload.writeU8('x');
+		}
+		return writeStdout(payload.toMemoryRange()) ? 0 : 1;
+	}
+	return 1;
+}

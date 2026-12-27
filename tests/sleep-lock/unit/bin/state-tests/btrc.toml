@@ -1,0 +1,6 @@
+[package]
+name = "SleepLockStateTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+NixosSleep = { path = "../../../../../config/system/nixos/sleep" }

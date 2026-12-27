@@ -4,8 +4,7 @@
 }:
 let
   pkgs = import inputs.nixpkgs { inherit system; };
-  inherit (inputs.btrc.packages.${system}) btrcpy;
-  cli = import ../../../config/pkgs/utils/nixosctl/package.nix { inherit pkgs inputs btrcpy; lib = pkgs.lib; };
+  cli = import ../../../config/pkgs/utils/nixosctl/package.nix { inherit pkgs inputs; lib = pkgs.lib; };
   common = { ... }: {
     # Exercise the newly built CLI by store path on an older host profile.
     # Calling /run/current-system's helper would deliberately fail this test.

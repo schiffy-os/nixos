@@ -1,198 +1,302 @@
-import Library.System.CLI;
-import Library.System.Platform;
-import Library.Testing;
+//! Integration tests for `RecoveryArtifacts` staging, idempotence, signing, signals, and cert rotation.
 
-import recovery.Artifacts;
+import Library.Core.Data.JSON;
+import Library.System.{Directory, Env, File, Path, Process, ShellWords, Signal, SignalListener};
+import Library.Testing.Expect;
+import NixosSupport.Shell;
+import Recovery.Artifacts;
+import Testkit.TestDirectory;
 
 JSONValue artifact(string source, string target, bool sign = false) {
-	var value = JSONValue.makeObject();
-	value.set("source", JSONValue.makeString(source));
-	value.set("target", JSONValue.makeString(target));
-	value.set("signed", JSONValue.makeBool(sign));
-	return value;
+	return JSONValue.Object({
+		"source": JSONValue.Text(source),
+		"target": JSONValue.Text(target),
+		"signed": JSONValue.Bool(sign),
+	});
 }
 
-JSONValue plan(string root, string image, bool secure) {
-	var value = JSONValue.makeObject();
-	var boot = root + "/boot with spaces";
-	var recovery = root + "/recovery";
-	RecoveryArtifacts.require(f"mkdir -p {ShellWords.quote(boot)} {ShellWords.quote(recovery)}");
-	value.set("boot", JSONValue.makeString(boot));
-	value.set("recovery", JSONValue.makeString(recovery));
-	value.set("publicKey", JSONValue.makeString(root + "/db.pem"));
-	value.set("privateKey", JSONValue.makeString(root + "/db.key"));
-	value.set("signingRequired", JSONValue.makeBool(secure));
-	value.set("bootSafety", JSONValue.makeString(""));
-	var files = JSONValue.makeArray();
-	files.push(artifact(image, boot + "/EFI/recovery/payload.efi", secure));
-	files.push(artifact(image, recovery + "/EFI/recovery/payload.efi", secure));
-	files.push(artifact(image, recovery + "/EFI/BOOT/BOOTX64.EFI", secure));
-	Expect.isTrue(Path.writeAll(root + "/entry", "title Recovery\n"));
-	files.push(artifact(root + "/entry", boot + "/loader/entries/recovery.conf"));
-	files.push(artifact(root + "/entry", recovery + "/loader/entries/recovery.conf"));
-	value.set("artifacts", files);
-	var obsolete = JSONValue.makeArray();
-	obsolete.push(JSONValue.makeString(recovery + "/legacy"));
-	value.set("obsolete", obsolete);
-	return value;
+JSONValue makePlan(string root, string image, bool secure) {
+	string boot = root + "/boot with spaces";
+	string recovery = root + "/recovery";
+	Directory.createAll(boot);
+	Directory.createAll(recovery);
+	File.writeText(root + "/entry", "title Recovery\n");
+	return JSONValue.Object({
+		"boot": JSONValue.Text(boot),
+		"recovery": JSONValue.Text(recovery),
+		"publicKey": JSONValue.Text(root + "/db.pem"),
+		"privateKey": JSONValue.Text(root + "/db.key"),
+		"signingRequired": JSONValue.Bool(secure),
+		"bootSafety": JSONValue.Text(""),
+		"artifacts": JSONValue.Array([
+			artifact(image, boot + "/EFI/recovery/payload.efi", secure),
+			artifact(image, recovery + "/EFI/recovery/payload.efi", secure),
+			artifact(image, recovery + "/EFI/BOOT/BOOTX64.EFI", secure),
+			artifact(root + "/entry", boot + "/loader/entries/recovery.conf"),
+			artifact(root + "/entry", recovery + "/loader/entries/recovery.conf"),
+		]),
+		"obsolete": JSONValue.Array([JSONValue.Text(recovery + "/legacy")]),
+	});
 }
 
 void noStagedFiles(JSONValue configuration) {
-	for file in configuration.get("artifacts").elements() {
-		var target = file.get("target").asString();
-		if (!FileSystem.isDir(PathTools.dirname(target))) { continue; }
-		for name in FileSystem.listDir(PathTools.dirname(target)) { Expect.isFalse(name.startsWith(PathTools.basename(target) + ".")); }
+	for file in JSON.view(configuration)["artifacts"].items {
+		string target = file["target"].text;
+		string parent = Path.parent(target);
+		if (!File.exists(parent) || !File.info(parent).isDirectory) {
+			continue;
+		}
+		for entry in Directory.list(parent) {
+			Expect.isFalse(entry.name.startsWith(Path.fileName(target) + "."));
+		}
 	}
 }
 
-void certificate(string root, string prefix) { UnixShell().run(f"openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=Recovery-Test-{prefix}/ -days 1 -keyout {ShellWords.quote(root + "/" + prefix + ".key")} -out {ShellWords.quote(root + "/" + prefix + ".pem")}", throwOnFailure=true); }
+void certificate(string root, string prefix) {
+	Shell.run(
+		f"openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=Recovery-Test-{prefix}/ -days 1 -keyout {ShellWords.quote(root + "/" + prefix + ".key")} -out {ShellWords.quote(root + "/" + prefix + ".pem")}",
+		throwOnFailure = true,
+	);
+}
 
-int main(Vector<string> arguments) {
-	var args = CLIArgs.from(arguments);
-	Expect.intEq(args.length, 2);
-	RecoveryArtifacts.handleInterruptions();
-	var created = FileSystem.createTemporaryDirectory("recovery-artifact-tests");
-	Expect.isTrue(created.ok());
-	var fixture = created.value();
+void runReq(string cmd) {
+	Shell.run(cmd, throwOnFailure = true);
+}
+
+i32 main(Vector<string> words) {
+	Vector<string> args = words.sliceFrom(1);
+	Expect.equal(args.length, i64(2));
+	TestDirectory fixture = TestDirectory("recovery-artifact-tests");
+	SignalListener? noSignals = null;
 	try {
-		var root = fixture.path();
-		Expect.isTrue(Path.writeAll(root + "/payload", "kernel-image"));
-		var configuration = plan(root, root + "/payload", false);
-		var installer = RecoveryArtifacts(configuration);
+		string root = fixture.path();
+		File.writeText(root + "/payload", "kernel-image");
+		JSONValue configuration = makePlan(root, root + "/payload", false);
+		RecoveryArtifacts installer = RecoveryArtifacts(configuration, noSignals);
 		Expect.isFalse(installer.ready(false));
-		var rejected = false;
-		try { installer.ready(true); } catch (string error) { rejected = true; }
+		bool rejected = false;
+		try {
+			installer.ready(true);
+		} catch (IError ignored) {
+			rejected = true;
+		}
 		Expect.isTrue(rejected);
-		Expect.isTrue(Path.writeAll(installer.recovery() + "/legacy", "obsolete"));
+
+		File.writeText(installer.recovery() + "/legacy", "obsolete");
 		installer.install();
 		Expect.isTrue(installer.current(installer.manifest()));
-		Expect.isFalse(FileSystem.exists(installer.recovery() + "/legacy"));
-		var target = configuration.get("artifacts").elements().get(0).get("target").asString();
-		var inode = UnixShell().run(f"stat -c %i {ShellWords.quote(target)}", throwOnFailure=true).stdout();
+		Expect.isFalse(File.exists(installer.recovery() + "/legacy"));
+
+		string target = JSON.view(configuration)["artifacts"].items[0]["target"].text;
+		string inode = Shell.run(f"stat -c %i {ShellWords.quote(target)}", throwOnFailure = true).stdout;
 		installer.install();
-		Expect.strEq(UnixShell().run(f"stat -c %i {ShellWords.quote(target)}", throwOnFailure=true).stdout(), inode);
-		Expect.isTrue(Path.writeAll(target, "tampered"));
+		Expect.equal(Shell.run(f"stat -c %i {ShellWords.quote(target)}", throwOnFailure = true).stdout, inode);
+
+		File.writeText(target, "tampered");
 		Expect.isFalse(installer.current(installer.manifest()));
 		installer.install();
-		Expect.strEq(Path.readAll(target), "kernel-image");
-		// Files with the plan, sizes and times of the last full read are not read again: no checksum
-		// program is started. Any of the three changing, or a week passing, brings the full read back.
-		var day = 86400LL;
-		var checked = 1800000000LL;
-		var hashing = root + "/hashing";
-		var counted = root + "/hashed";
-		var realSum = UnixShell().run("command -v sha256sum", throwOnFailure=true).stdout().trim();
-		RecoveryArtifacts.require(f"mkdir -p {ShellWords.quote(hashing)}");
-		Expect.isTrue(Path.writeAll(hashing + "/sha256sum", f"#!/bin/sh\necho read >> {ShellWords.quote(counted)}\nexec {ShellWords.quote(realSum)} \"$@\"\n"));
-		RecoveryArtifacts.require(f"chmod 700 {ShellWords.quote(hashing + "/sha256sum")}");
-		var plainPath = Environment.get("PATH", "");
-		Platform.setEnv("PATH", hashing + ":" + plainPath);
+		Expect.equal(File.readText(target), "kernel-image");
+
+		// Files with the plan, sizes, and times of the last full read are not read again for up to a week.
+		i64 day = 86400;
+		i64 checked = 1800000000;
+		string hashing = root + "/hashing";
+		string counted = root + "/hashed";
+		string realSum = Shell.run("command -v sha256sum", throwOnFailure = true).trimmed();
+		Directory.createAll(hashing);
+		File.writeText(hashing + "/sha256sum", f"#!/bin/sh\necho read >> {ShellWords.quote(counted)}\nexec {ShellWords.quote(realSum)} \"$@\"\n");
+		runReq(f"chmod 700 {ShellWords.quote(hashing + "/sha256sum")}");
+		string plainPath = Env.getOr("PATH", "");
+		Env.set("PATH", hashing + ":" + plainPath);
 		installer.install(checked);
-		Expect.isTrue(FileSystem.isFile(counted));  // long after the stamp: read in full, and stamped anew
-		FileSystem.removeIfExists(counted);
+		Expect.isTrue(File.exists(counted));
+		File.remove(counted);
 		Expect.isTrue(installer.unchanged(installer.manifest(), checked + day));
 		installer.install(checked + day);
-		Expect.isFalse(FileSystem.exists(counted));
-		inode = UnixShell().run(f"stat -c %i {ShellWords.quote(target)}", throwOnFailure=true).stdout();
-		RecoveryArtifacts.require(f"touch -d @1700000000 {ShellWords.quote(target)}");  // another time, the same bytes
+		Expect.isFalse(File.exists(counted));
+
+		inode = Shell.run(f"stat -c %i {ShellWords.quote(target)}", throwOnFailure = true).stdout;
+		runReq(f"touch -d @1700000000 {ShellWords.quote(target)}");
 		Expect.isFalse(installer.unchanged(installer.manifest(), checked + day));
 		installer.install(checked + day);
-		Expect.isTrue(FileSystem.isFile(counted) && installer.unchanged(installer.manifest(), checked + 2LL * day));
-		Expect.strEq(UnixShell().run(f"stat -c %i {ShellWords.quote(target)}", throwOnFailure=true).stdout(), inode);  // read, found right, left alone
-		FileSystem.removeIfExists(counted);
-		Expect.isTrue(Path.writeAll(target, "kernel-imagX"));  // other bytes of the same length, and the time put back
-		RecoveryArtifacts.require(f"touch -d @1700000000 {ShellWords.quote(target)}");
-		installer.install(checked + 2LL * day);
-		Expect.isTrue(!FileSystem.exists(counted) && Path.readAll(target) == "kernel-imagX");  // what a stamp cannot see, for at most a week
-		installer.install(checked + 9LL * day);
-		Expect.isTrue(FileSystem.isFile(counted) && Path.readAll(target) == "kernel-image");
-		Expect.isFalse(installer.unchanged(installer.manifest(), checked + 8LL * day));  // before the stamp's time: the clock is not trusted
-		var otherPlan = JSONValue.parse(configuration.stringify());
-		otherPlan.get("obsolete").push(JSONValue.makeString(installer.recovery() + "/older"));
-		Expect.isFalse(RecoveryArtifacts(otherPlan).unchanged(RecoveryArtifacts(otherPlan).manifest(), checked + 9LL * day));
-		Platform.setEnv("PATH", plainPath);
-		Expect.isTrue(Path.writeAll(root + "/replacement", "replacement"));
-		var broken = JSONValue.parse(configuration.stringify());
-		broken.get("artifacts").elements().get(0).set("source", JSONValue.makeString(root + "/replacement"));
-		broken.get("artifacts").elements().get(4).set("source", JSONValue.makeString(root + "/missing"));
+		Expect.isTrue(File.exists(counted) && installer.unchanged(installer.manifest(), checked + 2 * day));
+		Expect.equal(Shell.run(f"stat -c %i {ShellWords.quote(target)}", throwOnFailure = true).stdout, inode);
+		File.remove(counted);
+		File.writeText(target, "kernel-imagX");
+		runReq(f"touch -d @1700000000 {ShellWords.quote(target)}");
+		installer.install(checked + 2 * day);
+		Expect.isTrue(!File.exists(counted) && File.readText(target) == "kernel-imagX");
+		installer.install(checked + 9 * day);
+		Expect.isTrue(File.exists(counted) && File.readText(target) == "kernel-image");
+		Expect.isFalse(installer.unchanged(installer.manifest(), checked + 8 * day));
+
+		Map<string, JSONValue>? otherPlanObj = JSON.asObject(JSON.parse(JSON.stringify(configuration)));
+		if (otherPlanObj != null) {
+			Vector<JSONValue> obs = JSON.asArray(otherPlanObj["obsolete"] || JSONValue.Array([])) || [];
+			obs.push(JSONValue.Text(installer.recovery() + "/older"));
+			otherPlanObj["obsolete"] = JSONValue.Array(obs);
+			RecoveryArtifacts otherInstaller = RecoveryArtifacts(JSONValue.Object(otherPlanObj), noSignals);
+			Expect.isFalse(otherInstaller.unchanged(otherInstaller.manifest(), checked + 9 * day));
+		}
+		Env.set("PATH", plainPath);
+
+		File.writeText(root + "/replacement", "replacement");
+		Map<string, JSONValue>? brokenObj = JSON.asObject(JSON.parse(JSON.stringify(configuration)));
+		JSONValue broken = configuration;
+		if (brokenObj != null) {
+			Vector<JSONValue> arts = JSON.asArray(brokenObj["artifacts"] || JSONValue.Array([])) || [];
+			Map<string, JSONValue>? a0 = JSON.asObject(arts[0]);
+			if (a0 != null) {
+				a0["source"] = JSONValue.Text(root + "/replacement");
+				arts[0] = JSONValue.Object(a0);
+			}
+			Map<string, JSONValue>? a4 = JSON.asObject(arts[4]);
+			if (a4 != null) {
+				a4["source"] = JSONValue.Text(root + "/missing");
+				arts[4] = JSONValue.Object(a4);
+			}
+			brokenObj["artifacts"] = JSONValue.Array(arts);
+			broken = JSONValue.Object(brokenObj);
+		}
 		rejected = false;
-		try { RecoveryArtifacts(broken).install(); } catch (string error) { rejected = true; }
-		Expect.isTrue(rejected && Path.readAll(target) == "kernel-image");
+		try {
+			RecoveryArtifacts(broken, noSignals).install();
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected && File.readText(target) == "kernel-image");
 		Expect.isTrue(installer.current(installer.manifest()));
 		noStagedFiles(configuration);
-		// Real signals delivered while a staging child is running must unwind
-		// through finally; signal handlers themselves only set an atomic flag.
-		var oldPath = Environment.get("PATH", "");
-		var commands = root + "/commands";
-		RecoveryArtifacts.require(f"mkdir -p {ShellWords.quote(commands)}");
-		for number in [15, 2] {
-			var installCommand = commands + "/install";
-			var script = f"#!/bin/sh\nkill -{number} {Platform.pid()}\nexec {ShellWords.quote(args.get(1))} \"$@\"\n";
-			Expect.isTrue(Path.writeAll(installCommand, script));
-			RecoveryArtifacts.require(f"chmod 700 {ShellWords.quote(installCommand)}");
-			Platform.setEnv("PATH", commands + ":" + oldPath);
-			rejected = false;
-			var interruptedInstaller = RecoveryArtifacts(broken);
-			try { interruptedInstaller.install(); } catch (string error) { rejected = true; }
-			Expect.isTrue(RecoveryArtifacts.caughtSignal() == number && interruptedInstaller.staged.length == 1);
-			Platform.setEnv("PATH", oldPath);
-			RecoveryArtifacts.handleInterruptions();
-			Expect.isTrue(rejected && Path.readAll(target) == "kernel-image");
-			noStagedFiles(configuration);
-			Expect.isTrue(installer.current(installer.manifest()));
+
+		// Real signals delivered while a staging child is running unwind through finally.
+		string oldPath = Env.getOr("PATH", "");
+		string commands = root + "/commands";
+		Directory.createAll(commands);
+		Vector<i64> signalNumbers = [15, 2];
+		for number in signalNumbers {
+			SignalListener signals = SignalListener([Signal.SIGTERM, Signal.SIGINT]);
+			try {
+				string installCommand = commands + "/install";
+				string script = f"#!/bin/sh\nkill -{number} {Process.pid()}\nexec {ShellWords.quote(args[1])} \"$@\"\n";
+				File.writeText(installCommand, script);
+				runReq(f"chmod 700 {ShellWords.quote(installCommand)}");
+				Env.set("PATH", commands + ":" + oldPath);
+				rejected = false;
+				RecoveryArtifacts interruptedInstaller = RecoveryArtifacts(broken, signals);
+				try {
+					interruptedInstaller.install();
+				} catch (IError ignored) {
+					rejected = true;
+				}
+				Expect.isTrue(interruptedInstaller.interrupted && interruptedInstaller.staged.length == 1);
+				Env.set("PATH", oldPath);
+				Expect.isTrue(rejected && File.readText(target) == "kernel-image");
+				noStagedFiles(configuration);
+				Expect.isTrue(installer.current(installer.manifest()));
+			} finally {
+				signals.close();
+			}
 		}
-		var escaping = JSONValue.parse(configuration.stringify());
-		escaping.get("artifacts").elements().get(0).set("target", JSONValue.makeString(root + "/outside"));
-		rejected = false;
-		try { RecoveryArtifacts(escaping); } catch (string error) { rejected = true; }
-		Expect.isTrue(rejected);
-		// A failed Standard-Boot guard must run even for optional activation,
-		// before a missing mount can turn that activation into a harmless skip.
-		var guarded = JSONValue.parse(configuration.stringify());
-		var guard = root + "/guard";
-		Expect.isTrue(Path.writeAll(guard, "#!/bin/sh\nexit 17\n"));
-		RecoveryArtifacts.require(f"chmod 700 {ShellWords.quote(guard)}");
-		guarded.set("bootSafety", JSONValue.makeString(guard));
-		rejected = false;
-		try { RecoveryArtifacts(guarded).ready(false); } catch (string error) { rejected = true; }
-		Expect.isTrue(rejected);
+
+		Map<string, JSONValue>? escapingObj = JSON.asObject(JSON.parse(JSON.stringify(configuration)));
+		if (escapingObj != null) {
+			Vector<JSONValue> arts = JSON.asArray(escapingObj["artifacts"] || JSONValue.Array([])) || [];
+			Map<string, JSONValue>? a0 = JSON.asObject(arts[0]);
+			if (a0 != null) {
+				a0["target"] = JSONValue.Text(root + "/outside");
+				arts[0] = JSONValue.Object(a0);
+			}
+			escapingObj["artifacts"] = JSONValue.Array(arts);
+			rejected = false;
+			try {
+				RecoveryArtifacts(JSONValue.Object(escapingObj), noSignals);
+			} catch (IError ignored) {
+				rejected = true;
+			}
+			Expect.isTrue(rejected);
+		}
+
+		// A failed Standard-Boot guard must run even for optional activation.
+		Map<string, JSONValue>? guardedObj = JSON.asObject(JSON.parse(JSON.stringify(configuration)));
+		if (guardedObj != null) {
+			string guard = root + "/guard";
+			File.writeText(guard, "#!/bin/sh\nexit 17\n");
+			runReq(f"chmod 700 {ShellWords.quote(guard)}");
+			guardedObj["bootSafety"] = JSONValue.Text(guard);
+			rejected = false;
+			try {
+				RecoveryArtifacts(JSONValue.Object(guardedObj), noSignals).ready(false);
+			} catch (IError ignored) {
+				rejected = true;
+			}
+			Expect.isTrue(rejected);
+		}
 
 		certificate(root, "db");
-		var secure = plan(root + "/secure", args.get(0), true);
-		var awaitingKeys = RecoveryArtifacts(secure);
+		JSONValue secure = makePlan(root + "/secure", args[0], true);
+		RecoveryArtifacts awaitingKeys = RecoveryArtifacts(secure, noSignals);
 		Expect.isFalse(awaitingKeys.credentialsReady(false));
 		rejected = false;
-		try { awaitingKeys.credentialsReady(true); } catch (string error) { rejected = true; }
+		try {
+			awaitingKeys.credentialsReady(true);
+		} catch (IError ignored) {
+			rejected = true;
+		}
 		Expect.isTrue(rejected);
-		secure.set("publicKey", JSONValue.makeString(root + "/db.pem"));
-		secure.set("privateKey", JSONValue.makeString(root + "/db.key"));
-		var signedInstaller = RecoveryArtifacts(secure);
+
+		Map<string, JSONValue>? secureObj = JSON.asObject(secure);
+		if (secureObj != null) {
+			secureObj["publicKey"] = JSONValue.Text(root + "/db.pem");
+			secureObj["privateKey"] = JSONValue.Text(root + "/db.key");
+			secure = JSONValue.Object(secureObj);
+		}
+		RecoveryArtifacts signedInstaller = RecoveryArtifacts(secure, noSignals);
 		signedInstaller.install();
 		Expect.isTrue(signedInstaller.current(signedInstaller.manifest()));
-		var signedTarget = secure.get("artifacts").elements().get(0).get("target").asString();
-		var before = UnixShell().run(f"sha256sum {ShellWords.quote(signedTarget)}", throwOnFailure=true).stdout();
-		var invalidImage = JSONValue.parse(secure.stringify());
-		invalidImage.get("artifacts").push(artifact(root + "/payload", signedInstaller.recovery() + "/invalid.efi", true));
-		rejected = false;
-		try { RecoveryArtifacts(invalidImage).install(); } catch (string error) { rejected = true; }
-		Expect.isTrue(rejected);
-		Expect.strEq(UnixShell().run(f"sha256sum {ShellWords.quote(signedTarget)}", throwOnFailure=true).stdout(), before);
+		string signedTarget = JSON.view(secure)["artifacts"].items[0]["target"].text;
+		string before = Shell.run(f"sha256sum {ShellWords.quote(signedTarget)}", throwOnFailure = true).stdout;
+
+		Map<string, JSONValue>? invalidImageObj = JSON.asObject(JSON.parse(JSON.stringify(secure)));
+		if (invalidImageObj != null) {
+			Vector<JSONValue> arts = JSON.asArray(invalidImageObj["artifacts"] || JSONValue.Array([])) || [];
+			arts.push(artifact(root + "/payload", signedInstaller.recovery() + "/invalid.efi", true));
+			invalidImageObj["artifacts"] = JSONValue.Array(arts);
+			rejected = false;
+			try {
+				RecoveryArtifacts(JSONValue.Object(invalidImageObj), noSignals).install();
+			} catch (IError ignored) {
+				rejected = true;
+			}
+			Expect.isTrue(rejected);
+		}
+		Expect.equal(Shell.run(f"sha256sum {ShellWords.quote(signedTarget)}", throwOnFailure = true).stdout, before);
 		noStagedFiles(secure);
+
 		certificate(root, "other");
-		var mismatch = JSONValue.parse(secure.stringify());
-		mismatch.set("privateKey", JSONValue.makeString(root + "/other.key"));
-		rejected = false;
-		try { RecoveryArtifacts(mismatch).install(); } catch (string error) { rejected = true; }
-		Expect.isTrue(rejected && signedInstaller.current(signedInstaller.manifest()));
-		var oldManifest = signedInstaller.manifest();
-		RecoveryArtifacts.require(f"cp {ShellWords.quote(root + "/other.pem")} {ShellWords.quote(root + "/db.pem")}");
-		RecoveryArtifacts.require(f"cp {ShellWords.quote(root + "/other.key")} {ShellWords.quote(root + "/db.key")}");
-		Expect.strNe(oldManifest, signedInstaller.manifest());
+		Map<string, JSONValue>? mismatchObj = JSON.asObject(JSON.parse(JSON.stringify(secure)));
+		if (mismatchObj != null) {
+			mismatchObj["privateKey"] = JSONValue.Text(root + "/other.key");
+			rejected = false;
+			try {
+				RecoveryArtifacts(JSONValue.Object(mismatchObj), noSignals).install();
+			} catch (IError ignored) {
+				rejected = true;
+			}
+			Expect.isTrue(rejected && signedInstaller.current(signedInstaller.manifest()));
+		}
+
+		string oldManifest = signedInstaller.manifest();
+		runReq(f"cp {ShellWords.quote(root + "/other.pem")} {ShellWords.quote(root + "/db.pem")}");
+		runReq(f"cp {ShellWords.quote(root + "/other.key")} {ShellWords.quote(root + "/db.key")}");
+		Expect.notEqual(oldManifest, signedInstaller.manifest());
 		Expect.isFalse(signedInstaller.current(signedInstaller.manifest()));
 		signedInstaller.install();
 		Expect.isTrue(signedInstaller.current(signedInstaller.manifest()));
 		noStagedFiles(secure);
-	} finally { fixture.close(); }
-	print("PASS: recovery artifact staging, idempotence, tamper repair, failed-update isolation, signatures and certificate rotation");
+	} finally {
+		noSignals?.close();
+		fixture.close();
+	}
+	Console.print("PASS: recovery artifact staging, idempotence, tamper repair, failed-update isolation, signatures and certificate rotation");
 	return 0;
 }

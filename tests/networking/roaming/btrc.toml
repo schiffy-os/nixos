@@ -1,0 +1,6 @@
+[package]
+name = "NetworkingRoamingTest"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Testkit = { path = "../../testkit" }

@@ -1,0 +1,7 @@
+[package]
+name = "CiPipesTest"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+CiTestLib = { path = "../.." }
+RepoTools = { path = "../../../../.github/ci" }

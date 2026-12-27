@@ -1,0 +1,143 @@
+//! Integration tests for `RecoveryMount` order, idempotence, conflicts, and required devices.
+
+import Library.Core.Data.JSON;
+import Library.System.{Directory, Env, File, Process};
+import Testkit.{Check, CommandLog, TestDirectory};
+
+class MountIntegration {
+	private TestDirectory fixture;
+	private string driver;
+
+	public MountIntegration(string driver, string command) {
+		TestDirectory fixture = TestDirectory("recovery-mount");
+		Directory.createAll(fixture.path("bin"));
+		for name in ["findmnt", "mount", "cryptsetup", "btrfs"] {
+			Check.exited(Process.run("ln", ["-s", command, fixture.path(f"bin/{name}")]), command = "ln");
+		}
+		fixture.write("boot", "");
+		JSONValue plan = JSONValue.Object({
+			"encrypted": JSONValue.Bool(true),
+			"rootPartition": JSONValue.Text("/fixture/partition"),
+			"rootName": JSONValue.Text("fixture"),
+			"rootDevice": JSONValue.Text(fixture.path("device")),
+			"bootPartition": JSONValue.Text(fixture.path("boot")),
+			"recoveryPartition": JSONValue.Text(fixture.path("absent")),
+			"volumes": JSON.parse("[{\"mountPoint\":\"/\",\"name\":\"@root\",\"options\":\"compress=zstd\"},{\"mountPoint\":\"/home\",\"name\":\"@home\",\"options\":\"\"}]"),
+			"persist": JSON.parse("[{\"path\":\"/var/lib\",\"subvolume\":\"persist/var\"},{\"path\":\"/var/lib/nested\",\"subvolume\":\"persist/nested\"},{\"path\":\"/missing\",\"subvolume\":\"persist/absent\"}]"),
+		});
+		fixture.json("plan.json", plan);
+		JSONValue state = JSONValue.Object({
+			"mounts": JSONValue.Object({}),
+			"commands": JSONValue.Array([]),
+			"root": JSONValue.Text(fixture.path("device")),
+			"available": CommandLog.arguments([fixture.path("top/persist/var"), fixture.path("top/persist/nested")]),
+		});
+		fixture.json("state.json", state);
+		self.fixture = fixture;
+		self.driver = driver;
+	}
+
+	private ProcessOutput run() {
+		return Process.run(
+			self.driver,
+			[self.fixture.path("plan.json"), self.fixture.path("target"), self.fixture.path("top")],
+			env = {
+				"PATH": f"{self.fixture.path("bin")}:{Env.getOr("PATH", "")}",
+				"MOUNT_FIXTURE_STATE": self.fixture.path("state.json"),
+			},
+		);
+	}
+
+	private Map<string, JSONValue> state() {
+		Map<string, JSONValue>? obj = JSON.asObject(JSON.parse(File.readText(self.fixture.path("state.json"))));
+		if (obj == null) {
+			throw Error("Invalid state JSON");
+		}
+		return obj;
+	}
+
+	private Vector<JSONValue> commands(Map<string, JSONValue> state) {
+		return JSON.asArray(state["commands"] || JSONValue.Array([])) || [];
+	}
+
+	private void resetCommands(Map<string, JSONValue> state) {
+		state["commands"] = JSONValue.Array([]);
+		self.fixture.json("state.json", JSONValue.Object(state));
+	}
+
+	public void check() {
+		try {
+			Check.exited(self.run());
+			Map<string, JSONValue> state = self.state();
+			Vector<JSONValue> mounts = CommandLog.named(self.commands(state), "mount");
+			Vector<string> expected = ["target", "target/home", "top", "target/var/lib", "target/boot"];
+			Check.that(mounts.length == expected.length, "mount count excludes nested and absent persistence");
+			for (i64 i = 0; i < mounts.length; i += 1) {
+				Vector<JSONValue>? items = JSON.asArray(mounts[i]);
+				Check.that(items != null && !items.isEmpty, "mount argv");
+				if (items != null) {
+					Check.equal(JSON.asString(items[items.length - 1]) || "", self.fixture.path(expected[i]), "mount order");
+				}
+			}
+			Check.that(CommandLog.named(self.commands(state), "cryptsetup").length == 1, "unlock once");
+			Check.equal(Check.exited(Process.run("stat", ["-c", "%a", self.fixture.path("target/tmp")])).stdout.trim(), "1777", "temporary directory mode");
+
+			self.resetCommands(state);
+			Check.exited(self.run());
+			state = self.state();
+			Check.that(CommandLog.named(self.commands(state), "mount").isEmpty && CommandLog.named(self.commands(state), "cryptsetup").isEmpty, "idempotent recovery");
+
+			string baseline = JSON.stringify(JSONValue.Object(state));
+			for field in ["source", "fstype", "options"] {
+				Map<string, JSONValue>? changed = JSON.asObject(JSON.parse(baseline));
+				if (changed == null) {
+					throw Error("Invalid baseline state");
+				}
+				Map<string, JSONValue>? m = JSON.asObject(changed["mounts"] || JSONValue.Object({}));
+				if (m != null) {
+					Map<string, JSONValue>? targetMount = JSON.asObject(m[self.fixture.path("target")] || JSONValue.Object({}));
+					if (targetMount != null) {
+						targetMount[field] = JSONValue.Text(field == "source" ? self.fixture.path("boot") : (field == "fstype" ? "ext4" : "subvol=@other"));
+						m[self.fixture.path("target")] = JSONValue.Object(targetMount);
+						changed["mounts"] = JSONValue.Object(m);
+					}
+				}
+				self.resetCommands(changed);
+				ProcessOutput result = self.run();
+				Check.that(result.exitCode != 0 && result.stderr.contains("mounted differently"), "reject conflicting mount");
+				Check.that(CommandLog.named(self.commands(self.state()), "mount").isEmpty, "conflict has no mount effects");
+			}
+
+			Map<string, JSONValue> remaining = {};
+			Map<string, JSONValue>? currentMounts = JSON.asObject(state["mounts"] || JSONValue.Object({}));
+			if (currentMounts != null) {
+				for target, value in currentMounts {
+					if (target != self.fixture.path("target/boot")) {
+						remaining[target] = value;
+					}
+				}
+			}
+			state["mounts"] = JSONValue.Object(remaining);
+			self.resetCommands(state);
+			File.remove(self.fixture.path("boot"));
+			ProcessOutput result = self.run();
+			Check.that(result.exitCode != 0 && result.stderr.contains("missing device"), "require boot device");
+		} finally {
+			self.fixture.close();
+		}
+	}
+}
+
+i32 main(Vector<string> args) {
+	try {
+		if (args.length < 3) {
+			throw Error("Usage: recovery-mount-integration DRIVER FIXTURE");
+		}
+		MountIntegration(args[1], args[2]).check();
+		Console.print("PASS: encrypted recovery, mount order, idempotence, persistence, conflicts and required devices");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

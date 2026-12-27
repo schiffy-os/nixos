@@ -4,8 +4,7 @@
 }:
 let
   pkgs = import inputs.nixpkgs { inherit system; };
-  inherit (inputs.btrc.packages.${system}) btrcpy;
-  cli = import ../../../config/pkgs/utils/nixosctl/package.nix { inherit pkgs inputs btrcpy; lib = pkgs.lib; };
+  cli = import ../../../config/pkgs/utils/nixosctl/package.nix { inherit pkgs inputs; lib = pkgs.lib; };
   pki = "/var/lib/secure-boot-test";
   secure = { lib, ... }: {
     boot.loader.systemd-boot.enable = lib.mkForce false;

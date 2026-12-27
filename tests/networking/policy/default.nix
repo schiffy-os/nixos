@@ -8,11 +8,20 @@ let
   };
   tests = resolvedInputs.btrc.lib.buildPackage pkgs {
     name = "trusted-network-policy-tests";
-    src = (import ../../lib/test-source.nix { inherit pkgs; inputs = resolvedInputs; }) {
+    src = pkgs.lib.fileset.toSource {
       root = ../../..;
-      fileset = pkgs.lib.fileset.unions [ ../RulesTests.btrc ../btrc.toml ../../../config/system/nixos/networking ];
+      fileset = pkgs.lib.fileset.unions [
+        ../RulesTests.btrc
+        ../btrc.toml
+        ../../../config/system/nixos/networking/btrc.toml
+        ../../../config/system/nixos/networking/NetworkPrefix.btrc
+        ../../../config/system/nixos/networking/TrustedConnections.btrc
+        ../../../config/system/nixos/networking/TrustedFirewall.btrc
+        ../../../config/lib/support
+      ];
     };
-    programs.networking-tests = "tests/networking/RulesTests.btrc";
+    package = "tests/networking";
+    binName = "networking-tests";
     postInstall = ''"$out/bin/networking-tests"'';
   };
 in assert (import ../eval.nix { inherit system; }).roamingProfiles; tests

@@ -1,0 +1,82 @@
+//! Integration tests for PEM/DER key matching, canonical fingerprints, hostile keys, and deadlines.
+
+import Library.Core.Bytes.ByteWriter;
+import Library.System.{File, Process};
+import SecureBootTestLib.AlarmState;
+import Testkit.{Check, TestDirectory};
+
+class CryptoIntegration {
+	public static ProcessOutput openssl(Vector<string> arguments) {
+		return Check.exited(Process.run("openssl", arguments), command = "openssl");
+	}
+
+	public static void rejects(string program, string key, string certificate) {
+		ProcessOutput result = Process.run(program, [key, certificate]);
+		Check.that(result.exitCode != 0, "reject mismatched, corrupt or encrypted pair without prompting");
+		Check.that(!result.stderr.contains("PRIVATE KEY") && !result.stderr.contains("BEGIN"), "no key material in diagnostics");
+	}
+
+	public static void check(string program) {
+		TestDirectory fixture = TestDirectory("secure-boot-crypto");
+		try {
+			for name in ["first", "second"] {
+				CryptoIntegration.openssl([
+					"req",
+					"-new",
+					"-x509",
+					"-newkey",
+					"ec",
+					"-pkeyopt",
+					"ec_paramgen_curve:P-256",
+					"-nodes",
+					"-subj",
+					f"/CN={name}",
+					"-keyout",
+					fixture.path(f"{name}.key"),
+					"-out",
+					fixture.path(f"{name}.pem"),
+				]);
+			}
+			string key = fixture.path("first.key");
+			string certificate = fixture.path("first.pem");
+			string fingerprint = CryptoIntegration.openssl(["x509", "-in", certificate, "-fingerprint", "-sha256", "-noout"]).stdout.trim();
+			string expected = fingerprint.split("=")[1];
+			Check.equal(Check.exited(Process.run(program, [key, certificate])).stdout.trim(), expected, "PEM pair and canonical fingerprint");
+
+			CryptoIntegration.openssl(["pkey", "-in", key, "-outform", "DER", "-out", fixture.path("key.der")]);
+			CryptoIntegration.openssl(["x509", "-in", certificate, "-outform", "DER", "-out", fixture.path("certificate.der")]);
+			Check.equal(Check.exited(Process.run(program, [fixture.path("key.der"), fixture.path("certificate.der")])).stdout.trim(), expected, "DER pair and canonical fingerprint");
+
+			ByteWriter invalid = ByteWriter(32);
+			invalid.writeBytes("invalid".toBytes());
+			invalid.writeU8(0);
+			invalid.writeBytes("private-key".toBytes());
+			File.writeBytes(fixture.path("invalid.key"), invalid.toMemoryRange());
+
+			CryptoIntegration.openssl(["pkey", "-in", key, "-aes256", "-passout", "pass:fixture", "-out", fixture.path("encrypted.key")]);
+			for name in ["second.key", "invalid.key", "encrypted.key"] {
+				CryptoIntegration.rejects(program, fixture.path(name), certificate);
+			}
+			CryptoIntegration.rejects(program, key, fixture.path("invalid.key"));
+
+			ProcessOutput expired = Process.run(program, ["--deadline"]);
+			Check.that(expired.signal == AlarmState.signal(), "deadline restores ignored and blocked alarm");
+		} finally {
+			fixture.close();
+		}
+	}
+}
+
+i32 main(Vector<string> args) {
+	try {
+		if (args.length < 2) {
+			throw Error("Supply crypto driver");
+		}
+		CryptoIntegration.check(args[1]);
+		Console.print("PASS: PEM/DER matching, canonical fingerprint, mismatched/corrupt/encrypted keys, bounded verification and no key output");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

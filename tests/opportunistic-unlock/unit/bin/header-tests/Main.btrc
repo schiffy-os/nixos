@@ -1,0 +1,28 @@
+//! Driver testing `LuksVolume.verifiedKey` against LUKS1/LUKS2 fixture images.
+
+import OpportunisticUnlock.{LuksVolume, Secrets};
+
+i32 main(Vector<string> words) {
+	Vector<string> args = words.sliceFrom(1);
+	if (args.length != 2) {
+		return 2;
+	}
+	bool unlocked = false;
+	try {
+		LuksVolume volume = LuksVolume(args[0]);
+		BootPassphrase passphrase = BootPassphrase();
+		try {
+			passphrase.loadFixture("fixture-password");
+			LockedSecret key = volume.verifiedKey(passphrase);
+			try {
+				unlocked = key.capacity > 0;
+			} finally {
+				key.close();
+			}
+		} finally {
+			passphrase.close();
+			volume.close();
+		}
+	} catch (IError ignored) {}
+	return unlocked == (args[1] == "1") ? 0 : 1;
+}

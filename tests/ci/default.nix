@@ -3,21 +3,34 @@ let
   flakeLock = import ../../config/lib/flake-lock.nix;
   pkgs = import (flakeLock.fetch "nixpkgs") { inherit system; };
   btrcFlake = if compiler != null then compiler else flakeLock.flake "btrc";
-  programs = (btrcFlake.lib.buildPackageWith { inherit pkgs; inherit (btrcFlake.packages.${system}) btrcpy btrc-native-plan; }) {
+  programs = (btrcFlake.lib.buildPackageWith {
+    inherit pkgs;
+    inherit (btrcFlake.packages.${system}) btrc-build;
+  }) {
     name = "ci-contract-tests";
     src = (import ../lib/test-source.nix { inherit pkgs; inputs.btrc = btrcFlake; }) {
       root = ../..;
-      fileset = pkgs.lib.fileset.unions [ ../../.github/ci/Main.btrc ../../.github/ci/lib ../../.github/ci/native.h ../../.github/ci/btrc.toml ../../.github/ci/btrc.lock ./ToolsTests.btrc ./PipeTests.btrc ./NativeTests.btrc ./PublishTests.btrc ./PublishFixture.btrc ./ShutdownTests.btrc ./ShutdownServer.btrc ./ProcessProbe.btrc ./process-probe.h ./btrc.toml ./btrc.lock ];
+      fileset = pkgs.lib.fileset.unions [
+        ../../.github/ci/btrc.toml
+        ../../.github/ci/native.h
+        ../../.github/ci/lib
+        ../../.github/ci/bin
+        ../../config/lib/support
+        ./btrc.toml
+        ./ProcessProbe.btrc
+        ./process-probe.h
+        ./bin
+      ];
     };
-    programs = {
-      repo-tools = ".github/ci/Main.btrc";
-      frames-test = "tests/ci/ToolsTests.btrc";
-      pipes-test = "tests/ci/PipeTests.btrc";
-      native-test = "tests/ci/NativeTests.btrc";
-      publish-test = "tests/ci/PublishTests.btrc";
-      publish-fixture = "tests/ci/PublishFixture.btrc";
-      shutdown-test = "tests/ci/ShutdownTests.btrc";
-      shutdown-server = "tests/ci/ShutdownServer.btrc";
+    packages = {
+      repo-tools = ".github/ci/bin/repo-tools";
+      frames-test = "tests/ci/bin/frames-test";
+      pipes-test = "tests/ci/bin/pipes-test";
+      native-test = "tests/ci/bin/native-test";
+      publish-test = "tests/ci/bin/publish-test";
+      publish-fixture = "tests/ci/bin/publish-fixture";
+      shutdown-test = "tests/ci/bin/shutdown-test";
+      shutdown-server = "tests/ci/bin/shutdown-server";
     };
   };
   nixd = pkgs.callPackage ../../config/pkgs/dev/nixd/package.nix {};

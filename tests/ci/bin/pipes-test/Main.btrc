@@ -1,0 +1,73 @@
+//! Unit tests for `PipeChild` I/O, EOF, deadlines, spawn failure, and descriptor isolation.
+
+import Library.Core.Bytes.{ByteWriter, Hex};
+import Library.Testing.Expect;
+import CiTestLib.ProcessProbe;
+import RepoTools.lib.PipeChild;
+
+i32 main(Vector<string> args) {
+	if (args.length == 3 && args[1] == "--check-fd") {
+		i32 fd = i32(args[2].parseI64() || -1);
+		return ProcessProbe.descriptorClosed(fd) ? 0 : 1;
+	}
+	ProcessProbe.ignoreBrokenPipe();
+	PipeChild child = PipeChild("cat", []);
+	try {
+		ByteWriter bytes = ByteWriter(4);
+		bytes.writeU8(0);
+		bytes.writeU8(10);
+		bytes.writeU8(13);
+		bytes.writeU8(255);
+		MemoryRange<u8> payload = bytes.toMemoryRange();
+		child.write(payload, PipeChild.deadlineAfterMs(1000));
+		child.closeInput();
+		MemoryRange<u8>? read = child.read(PipeChild.deadlineAfterMs(1000));
+		if (read == null) {
+			throw Error("Child returned no bytes");
+		}
+		Expect.equal(Hex.encode(read), Hex.encode(payload));
+		Expect.isTrue(child.read(PipeChild.deadlineAfterMs(1000)) == null);
+		Expect.equal(child.wait(PipeChild.deadlineAfterMs(1000)), i32(0));
+	} finally {
+		child.close();
+	}
+
+	bool spawnFailed = false;
+	try {
+		PipeChild missing = PipeChild("/definitely/missing/ci-command", []);
+		missing.close();
+	} catch (IError ignored) {
+		spawnFailed = true;
+	}
+	Expect.isTrue(spawnFailed);
+
+	PipeChild silent = PipeChild("sleep", ["10"]);
+	try {
+		bool failed = false;
+		try {
+			silent.read(PipeChild.deadlineAfterMs(20));
+		} catch (IError ignored) {
+			failed = true;
+		}
+		Expect.isTrue(failed);
+	} finally {
+		silent.close();
+	}
+
+	i32 privateDescriptor = ProcessProbe.openPrivateDescriptor();
+	Expect.isTrue(privateDescriptor >= 3);
+	try {
+		PipeChild isolated = PipeChild(args[0], ["--check-fd", f"{privateDescriptor}"]);
+		try {
+			isolated.closeInput();
+			Expect.isTrue(isolated.read(PipeChild.deadlineAfterMs(1000)) == null);
+			Expect.equal(isolated.wait(PipeChild.deadlineAfterMs(1000)), i32(0));
+		} finally {
+			isolated.close();
+		}
+	} finally {
+		ProcessProbe.closeDescriptor(privateDescriptor);
+	}
+	Console.print("PASS: child pipes, EOF, exit, spawn failure, deadlines and descriptor isolation");
+	return 0;
+}

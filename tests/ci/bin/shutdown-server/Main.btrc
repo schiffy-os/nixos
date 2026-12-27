@@ -1,0 +1,73 @@
+//! Stub LSP server testing clean exit delivery and unresponsive shutdown handling.
+
+import Library.Core.Data.{JSON, JSONNode};
+import Library.System.{Env, File, Process};
+import CiTestLib.ProcessProbe;
+import RepoTools.lib.Lsp;
+import Testkit.Check;
+
+class ShutdownServer {
+	private LspFrames frames = LspFrames();
+
+	private JSONValue receive() {
+		while (true) {
+			JSONValue? message = self.frames.take();
+			if (message != null) {
+				return message;
+			}
+			i32 byte = ProcessProbe.readInputByte();
+			Check.that(byte >= 0, "EOF before exit notification");
+			MemoryRange<u8> chunk = MemoryRange.allocate<u8>(1);
+			chunk[0] = u8(byte);
+			self.frames.append(chunk);
+		}
+		throw Error("Unreachable receive");
+	}
+
+	private void send(Map<string, JSONValue> fields) {
+		fields["jsonrpc"] = JSONValue.Text("2.0");
+		File stdout = File.openWrite("/dev/stdout");
+		try {
+			stdout.writeAll(LspFrames.encode(JSONValue.Object(fields)));
+		} finally {
+			stdout.close();
+		}
+	}
+
+	public void serve() {
+		File.writeText("server.pid", f"{Process.pid()}");
+		while (true) {
+			JSONNode message = JSON.view(self.receive());
+			string method = message["method"].textOr("");
+			if (method == "initialize" || method == "shutdown") {
+				Map<string, JSONValue> reply = {};
+				reply["id"] = message["id"].value;
+				reply["result"] = method == "initialize" ? JSON.parse("{\"capabilities\":{}}") : JSONValue.Null;
+				self.send(reply);
+			} else if (method == "textDocument/didOpen") {
+				string uri = message["params"]["textDocument"]["uri"].textOr("");
+				self.send({
+					"method": JSONValue.Text("textDocument/publishDiagnostics"),
+					"params": JSONValue.Object({"uri": JSONValue.Text(uri), "diagnostics": JSONValue.Array([])}),
+				});
+			} else if (method == "exit") {
+				if (Env.getOr("LSP_SHUTDOWN_CASE", "") == "wait-for-eof") {
+					while (ProcessProbe.readInputByte() >= 0) {}
+					throw Error("This server deliberately ignored exit");
+				}
+				Check.that(ProcessProbe.inputRemainsOpen(200), "client closed stdin before server completed exit");
+				return;
+			}
+		}
+	}
+}
+
+i32 main() {
+	try {
+		ShutdownServer().serve();
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

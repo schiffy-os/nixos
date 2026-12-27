@@ -1,0 +1,7 @@
+[package]
+name = "CiShutdownTest"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+CiTestLib = { path = "../.." }
+Testkit = { path = "../../../testkit" }

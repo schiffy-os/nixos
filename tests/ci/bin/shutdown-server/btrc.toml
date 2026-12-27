@@ -1,0 +1,8 @@
+[package]
+name = "CiShutdownServer"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+CiTestLib = { path = "../.." }
+RepoTools = { path = "../../../../.github/ci" }
+Testkit = { path = "../../../testkit" }

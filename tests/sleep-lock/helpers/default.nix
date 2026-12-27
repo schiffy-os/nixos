@@ -2,30 +2,38 @@
 , system ? builtins.currentSystem
 , pkgs ? import inputs.nixpkgs { inherit system; }
 }:
-inputs.btrc.lib.buildPackage pkgs {
-  name = "sleep-helper-contracts";
+let
   src = pkgs.lib.fileset.toSource {
     root = ../../..;
     fileset = pkgs.lib.fileset.unions [
-      ./btrc.toml ./btrc.lock ./test-native.h ./HelperTests.btrc ./Prompt.btrc
+      ./test-native.h
+      ./bin
       ../../../config/system/nixos/sleep/helpers
     ];
   };
-  programs = {
-    helper-tests = "tests/sleep-lock/helpers/HelperTests.btrc";
-    prompt = "tests/sleep-lock/helpers/Prompt.btrc";
-    authenticate = "config/system/nixos/sleep/helpers/Authenticate.btrc";
-    blank = "config/system/nixos/sleep/helpers/Blank.btrc";
+  wrappedHelperTests = inputs.btrc.lib.buildPackage pkgs {
+    name = "sleep-helper-wrapped-tests";
+    inherit src;
+    package = "tests/sleep-lock/helpers/bin/helper-tests";
+    binName = "helper-tests";
+    buildInputs = [ pkgs.pam pkgs.libdrm ];
+    env.NIX_LDFLAGS = "-Wl,--wrap=explicit_bzero,--defsym=__wrap_explicit_bzero=testWipe,--wrap=__explicit_bzero_chk,--defsym=__wrap___explicit_bzero_chk=testCheckedWipe";
   };
-  buildInputs = [ pkgs.pam pkgs.libdrm ];
-  postInstall = ''
-    $CC -std=c11 -O2 -D_GNU_SOURCE helper-tests.c -I${pkgs.lib.getDev pkgs.libdrm}/include/libdrm -lpam -ldrm -lm -lpthread -Wl,--wrap=explicit_bzero,--defsym=__wrap_explicit_bzero=testWipe,--wrap=__explicit_bzero_chk,--defsym=__wrap___explicit_bzero_chk=testCheckedWipe -o wrapped-tests
-    ./wrapped-tests "$PWD/prompt"
-    grep -q 'mlockall' authenticate.c
-    grep -q 'PR_SET_PDEATHSIG' authenticate.c
-    # Let nm finish before grep exits on the first match under pipefail.
-    nm -D authenticate > authenticate.symbols
-    grep -Fq explicit_bzero authenticate.symbols
-    if ./authenticate; then exit 1; fi
-  '';
-}
+  helpers = inputs.btrc.lib.buildPackage pkgs {
+    name = "sleep-helper-contracts";
+    inherit src;
+    packages = {
+      prompt = "tests/sleep-lock/helpers/bin/prompt";
+      authenticate = "config/system/nixos/sleep/helpers/native/bin/authenticate";
+      blank = "config/system/nixos/sleep/helpers/blank/bin/blank";
+    };
+    buildInputs = [ pkgs.pam pkgs.libdrm ];
+    postInstall = ''
+      ${wrappedHelperTests}/bin/helper-tests "$out/bin/prompt"
+      nm -D "$out/bin/authenticate" > authenticate.symbols
+      grep -Fq explicit_bzero authenticate.symbols
+      grep -Fq mlockall authenticate.symbols
+      if "$out/bin/authenticate"; then exit 1; fi
+    '';
+  };
+in helpers

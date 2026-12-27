@@ -1,0 +1,86 @@
+//! Integration tests for `repo-tools publish` target selection, key ownership, and failure isolation.
+
+import Library.Core.Data.JSON;
+import Library.System.{Env, File, Process};
+import Testkit.{Check, CommandLog, TestDirectory};
+
+class PublishTests {
+	private TestDirectory fixture;
+	private string program;
+
+	public PublishTests(string program, string command) {
+		TestDirectory fixture = TestDirectory("publisher");
+		fixture.write("flake.nix", "");
+		Check.exited(Process.run("ln", ["-s", command, fixture.path("nix")]), command = "ln");
+		self.fixture = fixture;
+		self.program = program;
+	}
+
+	private Vector<JSONValue> run(Vector<string> extra = [], bool fail = false) {
+		self.fixture.write("commands.jsonl", "");
+		Vector<string> arguments = ["publish", "--key", self.fixture.path("private key"), "--dir", self.fixture.path("cache with spaces")];
+		for argument in extra {
+			arguments.push(argument);
+		}
+		Map<string, string> env = {
+			"PATH": f"{self.fixture.path()}:{Env.getOr("PATH", "")}",
+			"NIXOS_CONFIG_ROOT": self.fixture.path(),
+			"COMMAND_LOG": self.fixture.path("commands.jsonl"),
+		};
+		if (fail) {
+			env["FAIL_BUILD"] = "1";
+		}
+		ProcessOutput result = Process.run(self.program, arguments, env = env);
+		Check.that((result.exitCode != 0) == fail, f"publisher exit: {result.stderr}");
+		Check.that(!(result.stdout + result.stderr).contains("test-1:secret"), "never print signing key");
+		return CommandLog.read(self.fixture.path("commands.jsonl"));
+	}
+
+	private void builds(Vector<JSONValue> commands, Vector<string> expected) {
+		Vector<JSONValue> actual = CommandLog.named(commands, "build");
+		Check.that(actual.length == expected.length, "number of builds");
+		for (i64 index = 0; index < actual.length; index += 1) {
+			Vector<JSONValue>? items = JSON.asArray(actual[index]);
+			Check.that(items != null && !items.isEmpty, "build argv");
+			if (items != null) {
+				Check.equal(JSON.asString(items[items.length - 1]) || "", f"{self.fixture.path()}#{expected[index]}", "build target");
+			}
+		}
+	}
+
+	public void check() {
+		try {
+			Vector<JSONValue> commands = self.run();
+			Check.equal(Check.exited(Process.run("stat", ["-c", "%a", self.fixture.path("private key")])).stdout.trim(), "600", "signing key mode");
+			Check.equal(File.readText(self.fixture.path("private key")), "test-1:secret\n", "signing key contents");
+			self.builds(commands, ["one"]);
+			Check.that(CommandLog.named(commands, "store").length == 1 && CommandLog.named(commands, "copy").length == 1, "sign and publish");
+			commands = self.run(["--all"]);
+			for command in CommandLog.named(commands, "key") {
+				Vector<JSONValue>? items = JSON.asArray(command);
+				Check.that(items != null && items.length > 1 && (JSON.asString(items[1]) || "") != "generate-secret", "reuse existing key");
+			}
+			self.builds(commands, ["one", "two"]);
+			self.builds(self.run(["explicit"]), ["explicit"]);
+			self.builds(self.run([f"--dir={self.fixture.path("cache with spaces")}", f"--key={self.fixture.path("private key")}", "--", "explicit"]), ["explicit"]);
+			commands = self.run([], true);
+			Check.that(CommandLog.named(commands, "store").isEmpty && CommandLog.named(commands, "copy").isEmpty, "failed build is never published");
+		} finally {
+			self.fixture.close();
+		}
+	}
+}
+
+i32 main(Vector<string> args) {
+	try {
+		if (args.length < 3) {
+			throw Error("Usage: publish-test REPO_TOOLS NIX_FIXTURE");
+		}
+		PublishTests(args[1], args[2]).check();
+		Console.print("PASS: publishing targets, key ownership, argv boundaries and failure isolation");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

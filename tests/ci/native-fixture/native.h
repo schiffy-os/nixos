@@ -1,7 +1,6 @@
 typedef enum ProbeState { PROBE_READY = 7 } ProbeState;
 ProbeState inspect_name(const char *name);
-typedef struct ProbeBuffer ProbeBuffer;
-ProbeBuffer *probe_open(void);
-void probe_close(ProbeBuffer *buffer);
-int probe_length(ProbeBuffer *buffer);
-const unsigned char *probe_bytes(ProbeBuffer *buffer);
+typedef struct ProbeBufferStorage ProbeBufferStorage;
+ProbeBufferStorage *probe_open(void);
+void probe_close(ProbeBufferStorage *buffer);
+int probe_read(ProbeBufferStorage *buffer, unsigned char *out, int capacity);

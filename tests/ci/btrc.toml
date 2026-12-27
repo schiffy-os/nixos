@@ -1,28 +1,26 @@
-manifest-version = 1
 [package]
-name = "nixos_ci_tests"
-exports = ["ProcessProbe"]
-[dependencies]
-testkit = { path = "../testkit" }
-ci = { path = "../../.github/ci" }
+name = "CiTestLib"
+stdlib = ["Library.Core", "Library.System"]
 
 [[native.bindings]]
-module = "ProcessProbe"
-header = "process-probe.h"
-language = "c"
-standard = "c11"
+module = "CiTestLib.RawProcessProbe"
+os = ["macos", "linux"]
+header = ["process-probe.h"]
 symbols = [
-    "testReadInputByte",
-    "testInputRemainsOpen",
-    "testProcessExists",
-    "testIgnoreBrokenPipe",
-    "testOpenPrivateDescriptor",
-    "testCloseDescriptor",
-    "testDescriptorClosed"
+	"testReadInputByte",
+	"testInputRemainsOpen",
+	"testProcessExists",
+	"testIgnoreBrokenPipe",
+	"testOpenPrivateDescriptor",
+	"testCloseDescriptor",
+	"testDescriptorClosed",
 ]
 
-[[native.defines]]
-name = "_POSIX_C_SOURCE"
-value = "200809L"
-modules = ["ProcessProbe"]
-os = ["linux"]
+[native.bindings.overrides]
+testReadInputByte = { status = "none" }
+testInputRemainsOpen = { status = "none" }
+testProcessExists = { status = "none" }
+testIgnoreBrokenPipe = { status = "none" }
+testOpenPrivateDescriptor = { status = "none" }
+testCloseDescriptor = { status = "none" }
+testDescriptorClosed = { status = "none" }

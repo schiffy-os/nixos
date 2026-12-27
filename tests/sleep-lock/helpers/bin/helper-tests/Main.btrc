@@ -1,0 +1,46 @@
+//! Contract tests for `PasswordPrompt` secret wiping, PAM conversations, and DRM blanking predicates.
+
+import Library.Testing.Expect;
+import SleepHelperTests.RawTestNative;
+import SleepLockNative.Authentication;
+
+bool checkPassword(string label, string executable, string expected, i32 expectedLength) {
+	PasswordResponse? maybeResponse = PasswordPrompt(executable, label).read();
+	if (maybeResponse == null) {
+		return false;
+	}
+	PasswordResponse response = maybeResponse;
+	bool ok = false;
+	if (expectedLength >= 0) {
+		ok = response.length() == expectedLength;
+	} else {
+		ok = response.matches(expected);
+	}
+	response.close();
+	// Explicit close is idempotent when the owner leaves scope.
+	response.close();
+	return ok;
+}
+
+i32 main(Vector<string> words) {
+	Vector<string> args = words.sliceFrom(1);
+	Expect.equal(args.length, i64(1));
+	string promptBinary = args[0];
+	testResetWipeCount();
+	Expect.isTrue(checkPassword("success", promptBinary, "fixture-password", -1));
+	Expect.equal(testReadWipeCount(), i32(1));
+	Expect.isFalse(checkPassword("empty", promptBinary, "", -1));
+	Expect.isFalse(checkPassword("nul", promptBinary, "", -1));
+	Expect.isFalse(checkPassword("failed", promptBinary, "", -1));
+	Expect.isFalse(checkPassword("overflow", promptBinary, "", -1));
+	Expect.isFalse(checkPassword("success", "/nonexistent-plymouth", "", -1));
+	Expect.equal(testReadWipeCount(), i32(6));
+	Expect.equal(PasswordPrompt.maxResponseSize(), i32(512));
+	Expect.isTrue(checkPassword("maximum", promptBinary, "", 512));
+	Expect.equal(testReadWipeCount(), i32(7));
+
+	Expect.isTrue(testPamConversationContracts(promptBinary));
+	Expect.isTrue(testDrmBlankPredicates());
+	Console.print("sleep helper contracts passed");
+	return 0;
+}

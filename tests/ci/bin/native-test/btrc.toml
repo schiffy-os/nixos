@@ -1,0 +1,6 @@
+[package]
+name = "CiNativeTest"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+RepoTools = { path = "../../../../.github/ci" }

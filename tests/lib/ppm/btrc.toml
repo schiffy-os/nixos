@@ -1,0 +1,3 @@
+[package]
+name = "PpmImage"
+stdlib = ["Library.Core", "Library.Image", "Library.System"]

@@ -1,15 +1,33 @@
-class ProcessProbe {
-	class int readInputByte() { return testReadInputByte(); }
+//! Thin wrapper around `process-probe.h` for descriptor isolation and LSP stdin EOF checks.
 
-	class bool inputRemainsOpen(int milliseconds) { return testInputRemainsOpen(milliseconds) != 0; }
+import CiTestLib.RawProcessProbe;
 
-	class bool exists(int pid) { return testProcessExists(pid) != 0; }
+public class ProcessProbe {
+	public static i32 readInputByte() {
+		return testReadInputByte();
+	}
 
-	class void ignoreBrokenPipe() { testIgnoreBrokenPipe(); }
+	public static bool inputRemainsOpen(i32 milliseconds) {
+		return testInputRemainsOpen(milliseconds) != 0;
+	}
 
-	class int openPrivateDescriptor() { return testOpenPrivateDescriptor(); }
+	public static bool exists(i32 pid) {
+		return testProcessExists(pid) != 0;
+	}
 
-	class void closeDescriptor(int descriptor) { testCloseDescriptor(descriptor); }
+	public static void ignoreBrokenPipe() {
+		testIgnoreBrokenPipe();
+	}
 
-	class bool descriptorClosed(int descriptor) { return testDescriptorClosed(descriptor) != 0; }
+	public static i32 openPrivateDescriptor() {
+		return testOpenPrivateDescriptor();
+	}
+
+	public static void closeDescriptor(i32 descriptor) {
+		testCloseDescriptor(descriptor);
+	}
+
+	public static bool descriptorClosed(i32 descriptor) {
+		return testDescriptorClosed(descriptor) != 0;
+	}
 }

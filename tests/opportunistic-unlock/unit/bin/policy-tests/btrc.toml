@@ -1,0 +1,6 @@
+[package]
+name = "OpportunisticUnlockPolicyTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+OpportunisticUnlock = { path = "../../../../../config/system/nixos/opportunistic-unlock" }

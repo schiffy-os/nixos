@@ -5,14 +5,21 @@ let
     name = "recovery-mount-tests";
     src = (import ../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../..;
-      fileset = pkgs.lib.fileset.unions [ ../../config/system/nixos/recovery/Main.btrc ../../config/system/nixos/recovery/Mount.btrc ../../config/system/nixos/recovery/Artifacts.btrc ../../config/system/nixos/recovery/signals.h ../../config/system/nixos/recovery/btrc.toml ../../config/system/nixos/recovery/btrc.lock ./btrc.toml ./btrc.lock ./MountTests.btrc ./Driver.btrc ./MountFixture.btrc ./MountIntegration.btrc ];
+      fileset = pkgs.lib.fileset.unions [
+        ../../config/system/nixos/recovery/btrc.toml
+        ../../config/system/nixos/recovery/Mount.btrc
+        ../../config/system/nixos/recovery/Artifacts.btrc
+        ../../config/system/nixos/recovery/bin/mount
+        ../../config/lib/support
+        ./bin
+      ];
     };
-    programs = {
-      recovery-mount-tests = "tests/recovery/MountTests.btrc";
-      recovery-mount-driver = "tests/recovery/Driver.btrc";
-      recovery-mount-command = "config/system/nixos/recovery/Main.btrc";
-      recovery-mount-fixture = "tests/recovery/MountFixture.btrc";
-      recovery-mount-integration = "tests/recovery/MountIntegration.btrc";
+    packages = {
+      recovery-mount-tests = "tests/recovery/bin/mount-tests";
+      recovery-mount-driver = "tests/recovery/bin/driver";
+      recovery-mount-command = "config/system/nixos/recovery/bin/mount";
+      recovery-mount-fixture = "tests/recovery/bin/mount-fixture";
+      recovery-mount-integration = "tests/recovery/bin/mount-integration";
     };
   };
 in pkgs.runCommand "recovery-mount-contracts" {

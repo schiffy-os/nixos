@@ -1,11 +1,23 @@
-class AlarmState {
-	class void ignoreAndBlock() {
-		if (testIgnoreAndBlockAlarm() == 0) { throw "Cannot prepare ignored and blocked alarm"; }
+//! Thin wrapper around `alarm-state.h` for testing SIGALRM verification deadlines.
+
+import SecureBootTestLib.RawAlarmState;
+
+public class AlarmState {
+	public static void ignoreAndBlock() {
+		if (testIgnoreAndBlockAlarm() == 0) {
+			throw Error("Cannot prepare ignored and blocked alarm");
+		}
 	}
 
-	class void wait() { testWaitForSignal(); }
+	public static void wait() {
+		testWaitForSignal();
+	}
 
-	class int signal() { return testAlarmSignal(); }
+	public static i32 signal() {
+		return testAlarmSignal();
+	}
 
-	class int remainingSeconds() { return testRemainingAlarmSeconds(); }
+	public static i32 remainingSeconds() {
+		return testRemainingAlarmSeconds();
+	}
 }

@@ -1,0 +1,94 @@
+//! Unit tests for locked secret memory accounting, exception wiping, and fork relocking.
+
+import Library.System.File;
+import Library.Testing.{Expect, TestProgram};
+import OpportunisticUnlock.{Devices, Secrets, Worker};
+
+class MemoryFixture {
+	public static void fill(LockedSecret secret, i32 value) {
+		secret.fill(value);
+	}
+
+	public static void expect(LockedSecret secret, i32 value) {
+		Expect.isTrue(secret.allEqual(value));
+	}
+
+	public static i64 lockedKiB() {
+		for line in File.readText("/proc/self/status").split("\n") {
+			if (!line.startsWith("VmLck:")) {
+				continue;
+			}
+			for field in line.replace("\t", " ").split(" ") {
+				i64? parsed = field.trim().parseI64();
+				if (parsed != null) {
+					return parsed;
+				}
+			}
+		}
+		throw Error("Missing locked-memory accounting");
+	}
+
+	public static void failWithSecret(LockedSecret secret) {
+		try {
+			throw Error("fixture failure");
+		} finally {
+			secret.erase();
+		}
+	}
+
+	public static void expectExceptionWipe(LockedSecret secret) {
+		bool failed = false;
+		try {
+			MemoryFixture.failWithSecret(secret);
+		} catch (IError ignored) {
+			failed = true;
+		}
+		Expect.isTrue(failed);
+		MemoryFixture.expect(secret, 0);
+	}
+}
+
+@test void lockedSecretMemoryAndForkRelocking() {
+	Expect.isTrue(ProcessLimits.singleThreaded());
+	Expect.isTrue(ProcessLimits.protectSecrets());
+	BootPassphrase passphrase = BootPassphrase();
+	passphrase.length = 16;
+	MemoryFixture.fill(passphrase.secret, 0x5a);
+	Expect.isTrue(MemoryFixture.lockedKiB() >= 4);
+	Vector<string> metadata = VolumeInventory.names("/proc/self/fd");
+	Expect.isFalse(metadata.isEmpty);
+
+	i32 child = ProcessLimits.forkChild();
+	Expect.isTrue(child >= 0);
+	if (child == 0) {
+		Expect.equal(MemoryFixture.lockedKiB(), i64(0));
+		Expect.isTrue(passphrase.secret.lockAfterFork());
+		Expect.isTrue(MemoryFixture.lockedKiB() >= 4);
+		Vector<string> names = VolumeInventory.names("/proc/self/fd");
+		for name in names {
+			Expect.isFalse(f"/proc/self/fd/{name}".isEmpty);
+		}
+		Expect.equal(names.length, metadata.length);
+		LockedSecret key = LockedSecret(64);
+		MemoryFixture.fill(key, 0xa5);
+		passphrase.secret.erase();
+		MemoryFixture.expect(passphrase.secret, 0);
+		MemoryFixture.expect(key, 0xa5);
+		key.close();
+		passphrase.close();
+		Expect.equal(MemoryFixture.lockedKiB(), i64(0));
+		ProcessLimits.exitChild(0);
+	}
+	Expect.isTrue(ProcessLimits.waitChild(child));
+	MemoryFixture.expect(passphrase.secret, 0x5a);
+	Expect.equal(passphrase.length, i32(16));
+	MemoryFixture.expectExceptionWipe(passphrase.secret);
+	passphrase.close();
+	passphrase.close();
+	Expect.isFalse(passphrase.secret.opened());
+	Expect.equal(MemoryFixture.lockedKiB(), i64(0));
+}
+
+i32 main(Vector<string> args) {
+	return TestProgram.run(@tests(), args);
+}

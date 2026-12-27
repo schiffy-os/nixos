@@ -1,0 +1,6 @@
+[package]
+name = "RecoveryMountDriver"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Recovery = { path = "../../../../config/system/nixos/recovery" }

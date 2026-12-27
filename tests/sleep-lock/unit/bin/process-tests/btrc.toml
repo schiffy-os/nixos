@@ -1,0 +1,30 @@
+[package]
+name = "SleepLockProcessTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+NixosSupport = { path = "../../../../../config/lib/support" }
+Testkit = { path = "../../../../testkit" }
+
+[[native.bindings]]
+module = "SleepLockProcessTests.RawProbe"
+os = ["macos", "linux"]
+header = ["../../process-probe.h"]
+symbols = [
+	"sleepTestConfigureTermSignal",
+	"sleepTestWasTerminated",
+	"sleepTestOpenHighDescriptor",
+	"sleepTestDescriptorInheritable",
+	"sleepTestCloseDescriptor",
+	"sleepTestVerifyChildDescriptors",
+	"sleepTestChildReaped",
+]
+
+[native.bindings.overrides]
+sleepTestConfigureTermSignal = { status = "none" }
+sleepTestWasTerminated = { status = "none" }
+sleepTestOpenHighDescriptor = { status = "none" }
+sleepTestDescriptorInheritable = { status = "none" }
+sleepTestCloseDescriptor = { status = "none" }
+sleepTestVerifyChildDescriptors = { status = "none" }
+sleepTestChildReaped = { status = "none" }

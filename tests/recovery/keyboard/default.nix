@@ -31,4 +31,5 @@ in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
     };
   };
   scenario = ./Main.btrc;
+  extraFiles = [ ../../lib/ppm ];
 }

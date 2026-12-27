@@ -1,0 +1,42 @@
+//! Integration test exercising `btrc-lsp` over typed native bindings in `tests/ci/native-fixture`.
+
+import Library.Core.Data.JSON;
+import Library.System.{Directory, File};
+import RepoTools.lib.Lsp;
+
+i32 main(Vector<string> args) {
+	try {
+		if (args.length < 3) {
+			throw Error("native test requires SERVER FILE");
+		}
+		string server = args[1];
+		string path = File.realPath(args[2]);
+		string source = File.readText(path);
+
+		LspSession session = LspSession(server, "btrc", Directory.current(), "native-server.log");
+		JSONValue valid = session.diagnostics(path, "btrc", source);
+		session.finish();
+		if (JSON.view(valid).items.length != 0) {
+			throw Error("Valid typed native call was rejected: " + JSON.stringify(valid));
+		}
+
+		// A fresh session cannot confuse didClose's clearing notification with reopened-buffer diagnostics.
+		LspSession invalidSession = LspSession(server, "btrc", Directory.current(), "native-invalid-server.log");
+		JSONValue invalid = invalidSession.diagnostics(path, "btrc", source.replace("inspect_name(\"example\")", "inspect_name(42)"));
+		invalidSession.finish();
+		bool diagnosed = false;
+		for diagnostic in JSON.view(invalid).items {
+			if (diagnostic["severity"].integerOr(0) == 1) {
+				diagnosed = true;
+			}
+		}
+		if (!diagnosed) {
+			throw Error("Invalid native call was hidden by the language server: " + JSON.stringify(invalid));
+		}
+		Console.print("PASS: native bindings accepted when valid and diagnosed when called with wrong argument types");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

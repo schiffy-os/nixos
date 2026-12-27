@@ -1,0 +1,20 @@
+//! Test driver executing `RecoveryMount` against a custom plan, target, and top directory.
+
+import Library.Core.Data.JSON;
+import Library.System.File;
+import Recovery.Mount;
+
+i32 main(Vector<string> args) {
+	try {
+		if (args.length < 4) {
+			throw Error("Usage: recovery-mount-driver PLAN TARGET TOP");
+		}
+		RecoveryMount recovery = RecoveryMount(JSON.parse(File.readText(args[1])), args[2]);
+		recovery.top = args[3];
+		recovery.run();
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

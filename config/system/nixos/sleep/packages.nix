@@ -12,7 +12,8 @@ let
         ./helpers/blank
       ];
     };
-    package = "blank";
+    package = "blank/bin/blank";
+    binName = "sleep-lock-blank";
     buildInputs = [ pkgs.libdrm ];
   };
   native = build {
@@ -26,7 +27,8 @@ let
         ./helpers/native
       ];
     };
-    package = "native";
+    package = "native/bin/authenticate";
+    binName = "sleep-lock-native";
     buildInputs = [ pkgs.pam ];
     wrapperArgs = [ "--add-flags" "${plymouth}/bin/plymouth" ];
   };

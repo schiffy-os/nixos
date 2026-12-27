@@ -1,0 +1,104 @@
+//! Contract tests for child process descriptor isolation, literal argv/env, stopping, and reaping.
+
+import Library.Core.Time.Clock;
+import Library.System.{Env, File, Process};
+import Library.Testing.Expect;
+import NixosSupport.BackgroundChild;
+import SleepLockProcessTests.RawProbe;
+import Testkit.TestDirectory;
+
+const i64 NANOS_PER_MS = 1000000;
+
+class ProcessTests {
+	private string executable;
+
+	public ProcessTests(string executable) {
+		self.executable = executable;
+	}
+
+	public void descriptors() {
+		i32 descriptor = sleepTestOpenHighDescriptor();
+		Expect.isTrue(descriptor >= 100 && sleepTestDescriptorInheritable(descriptor));
+		try {
+			BackgroundChild child = BackgroundChild.start(self.executable, ["--check-descriptor", f"{descriptor}"]);
+			Expect.equal(child.wait(), i32(0));
+			Expect.isTrue(sleepTestDescriptorInheritable(descriptor));
+		} finally {
+			sleepTestCloseDescriptor(descriptor);
+		}
+	}
+
+	public void arguments() {
+		BackgroundChild child = BackgroundChild.start(
+			self.executable,
+			["--arguments", "", "spaces ' quotes $() ;"],
+			env = {"BACKGROUND_PROCESS_TEST": "literal value"},
+		);
+		Expect.equal(child.wait(), i32(37));
+		child.stop();
+		child.stop();
+		Expect.isTrue(!child.running() && child.code() == 37);
+	}
+
+	public void stopping(bool ignoreTerm) {
+		TestDirectory directory = TestDirectory("background-process-tests-");
+		try {
+			string ready = directory.path("ready");
+			BackgroundChild child = BackgroundChild.start(self.executable, [ignoreTerm ? "--ignore-term" : "--term", ready]);
+			i64 deadline = Clock.monotonicNanos() + 5000 * NANOS_PER_MS;
+			while (!File.exists(ready) && child.running() && Clock.monotonicNanos() < deadline) {
+				Clock.sleepMillis(10);
+			}
+			Expect.isTrue(File.exists(ready) && child.running());
+			child.stop(ignoreTerm ? 20 : 2000);
+			Expect.isFalse(child.running());
+			Expect.equal(child.code(), ignoreTerm ? i32(137) : i32(42));
+			child.stop();
+		} finally {
+			directory.close();
+		}
+	}
+
+	public void failedLaunches() {
+		TestDirectory directory = TestDirectory("background-process-failures-");
+		try {
+			directory.write("invalid", "not an executable image\n");
+			Expect.equal(Process.run("chmod", ["700", directory.path("invalid")]).exitCode, i32(0));
+			for command in [directory.path("missing"), directory.path("invalid")] {
+				BackgroundChild child = BackgroundChild.start(command, []);
+				Expect.equal(child.wait(), i32(127));
+			}
+		} finally {
+			directory.close();
+		}
+	}
+}
+
+i32 main(Vector<string> words) {
+	Vector<string> args = words.sliceFrom(1);
+	if (args.length == 2 && args[0] == "--check-descriptor") {
+		return sleepTestVerifyChildDescriptors(i32(args[1].parseI64() || -1));
+	}
+	if (args.length == 3 && args[0] == "--arguments") {
+		Expect.equal(args[1], "");
+		Expect.equal(args[2], "spaces ' quotes $() ;");
+		Expect.equal(Env.getOr("BACKGROUND_PROCESS_TEST", ""), "literal value");
+		return 37;
+	}
+	if (args.length == 2 && (args[0] == "--term" || args[0] == "--ignore-term")) {
+		sleepTestConfigureTermSignal(args[0] == "--ignore-term");
+		File.writeText(args[1], "ready");
+		while (!sleepTestWasTerminated()) {
+			Clock.sleepMillis(10);
+		}
+		return 42;
+	}
+	ProcessTests tests = ProcessTests(words[0]);
+	tests.descriptors();
+	tests.arguments();
+	tests.stopping(false);
+	tests.stopping(true);
+	tests.failedLaunches();
+	Console.print("PASS: background process descriptor isolation, literal arguments, environment, exit status, termination, reaping and launch failures");
+	return 0;
+}

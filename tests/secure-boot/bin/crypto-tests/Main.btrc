@@ -1,0 +1,36 @@
+//! Driver exercising `KeyCrypto.guid`, `KeyCrypto.verifyPair`, and SIGALRM deadline restoration.
+
+import Library.System.File;
+import SecureBootKeys.Crypto;
+import SecureBootTestLib.AlarmState;
+import Testkit.Check;
+
+i32 main(Vector<string> words) {
+	try {
+		Check.equal(KeyCrypto.guid("{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}\n".toBytes()), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "canonical GUID");
+		bool rejected = false;
+		try {
+			KeyCrypto.guid("not a GUID".toBytes());
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Check.that(rejected, "reject invalid GUID");
+		Vector<string> args = words.sliceFrom(1);
+		if (args.length == 1 && args[0] == "--deadline") {
+			AlarmState.ignoreAndBlock();
+			KeyCrypto.limitVerification(1);
+			AlarmState.wait();
+			return 99;
+		}
+		if (args.length != 2) {
+			throw Error("Usage: crypto-tests <private-key> <certificate>");
+		}
+		string fingerprint = KeyCrypto.verifyPair(File.readBytes(args[0]), File.readBytes(args[1]));
+		Check.that(AlarmState.remainingSeconds() == 0, "verification disarmed alarm");
+		Console.print(fingerprint);
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

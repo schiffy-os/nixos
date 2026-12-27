@@ -1,0 +1,7 @@
+[package]
+name = "SecureBootCryptoIntegration"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+SecureBootTestLib = { path = "../.." }
+Testkit = { path = "../../../testkit" }

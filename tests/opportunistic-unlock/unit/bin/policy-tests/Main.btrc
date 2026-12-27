@@ -1,0 +1,40 @@
+//! Unit tests for `BlockVolume` overlap/mapping identity and `BootPassphrase.trustedDescription`.
+
+import Library.Testing.{Expect, TestProgram};
+import OpportunisticUnlock.{Devices, Secrets};
+
+class VolumeFixture {
+	public static BlockVolume range(string disk, i64 sequence, i64 start, i64 size) {
+		BlockVolume volume = BlockVolume();
+		volume.name = "fixture";
+		volume.number = "8:1";
+		volume.disk = disk;
+		volume.sequence = sequence;
+		volume.start = start;
+		volume.size = size;
+		return volume;
+	}
+}
+
+@test void volumeIdentityAndTrustedDescription() {
+	BlockVolume first = VolumeFixture.range("8:0", 10, 100, 100);
+	Expect.isTrue(first.overlaps(VolumeFixture.range("8:0", 10, 199, 100)));
+	Expect.isFalse(first.overlaps(VolumeFixture.range("8:0", 10, 200, 100)));
+	Expect.isFalse(first.overlaps(VolumeFixture.range("8:0", 11, 100, 100)));
+	Expect.isFalse(first.overlaps(VolumeFixture.range("9:0", 10, 100, 100)));
+	Expect.equal(first.mapping(), "opportunistic-8-1-10");
+	Expect.notEqual(first.mapping(), VolumeFixture.range("8:0", 11, 100, 100).mapping());
+
+	Expect.isTrue(BootPassphrase.trustedDescription("user;0;0;003f0000;nixos:opportunistic-unlock"));
+	Expect.isTrue(BootPassphrase.trustedDescription("user;0;0;3f0000;nixos:opportunistic-unlock"));
+	Expect.isFalse(BootPassphrase.trustedDescription("user;1000;0;003f0000;nixos:opportunistic-unlock"));
+	Expect.isFalse(BootPassphrase.trustedDescription("user;0;0;3f3f0000;nixos:opportunistic-unlock"));
+	Expect.isFalse(BootPassphrase.trustedDescription("user;0;0;003f0000;cryptsetup"));
+	Expect.isFalse(BootPassphrase.trustedDescription("user;0;0;00000000;nixos:opportunistic-unlock"));
+	Expect.isFalse(BootPassphrase.trustedDescription("user;0;0;003f0000;nixos:opportunistic-unlock;extra"));
+	Expect.isFalse(BootPassphrase.trustedDescription("malformed"));
+}
+
+i32 main(Vector<string> args) {
+	return TestProgram.run(@tests(), args);
+}

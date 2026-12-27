@@ -1,0 +1,7 @@
+[package]
+name = "TrustedConnectionsCli"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosSupport = { path = "../../../../../lib/support" }
+TrustedConnections = { path = "../.." }

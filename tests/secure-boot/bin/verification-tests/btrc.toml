@@ -1,0 +1,6 @@
+[package]
+name = "SecureBootVerificationTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+NixosCtlLib = { path = "../../../../config/pkgs/utils/nixosctl/lib" }

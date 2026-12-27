@@ -1,0 +1,7 @@
+[package]
+name = "SleepLockBlankBin"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosSleepConsole = { path = "../../.." }
+SleepLockBlank = { path = "../.." }

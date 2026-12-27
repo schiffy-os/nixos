@@ -1,0 +1,6 @@
+[package]
+name = "SleepGamingPlasmaTest"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Testkit = { path = "../../testkit" }

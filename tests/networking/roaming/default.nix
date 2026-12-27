@@ -6,8 +6,8 @@ let
   inputs.btrc = btrcFlake;
   listener = (inputs.btrc.lib.buildPackage pkgs) {
     name = "network-test-listener";
-    src = pkgs.lib.fileset.toSource { root = ./.; fileset = ./Listener.btrc; };
-    programs.network-test-listener = "Listener.btrc";
+    src = pkgs.lib.fileset.toSource { root = ./listener; fileset = ./listener; };
+    binName = "network-test-listener";
   };
 in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
   name = "trusted-network-connections";

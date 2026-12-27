@@ -1,0 +1,3 @@
+[package]
+name = "SleepHelperPromptFixture"
+stdlib = ["Library.Core", "Library.System"]

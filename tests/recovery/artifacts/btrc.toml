@@ -1,7 +1,8 @@
-manifest-version = 1
-
 [package]
-name = "nixos_recovery_artifact_tests"
+name = "RecoveryArtifactTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
 
 [dependencies]
-recovery = { path = "../../../config/system/nixos/recovery" }
+NixosSupport = { path = "../../../config/lib/support" }
+Recovery = { path = "../../../config/system/nixos/recovery" }
+Testkit = { path = "../../testkit" }

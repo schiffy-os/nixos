@@ -1,0 +1,85 @@
+//! Stub `findmnt`/`mount`/`cryptsetup`/`btrfs` binary recording invocations into JSON fixture state.
+
+import Library.Core.Data.JSON;
+import Library.System.{Env, File, Path};
+import Testkit.CommandLog;
+
+i64 findString(Vector<string> values, string needle) {
+	for (i64 i = 0; i < values.length; i += 1) {
+		if (values[i] == needle) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+i32 main(Vector<string> words) {
+	try {
+		Vector<string> args = words.sliceFrom(1);
+		string path = Env.getOr("MOUNT_FIXTURE_STATE", "");
+		Map<string, JSONValue>? stateObj = JSON.asObject(JSON.parse(File.readText(path)));
+		if (stateObj == null) {
+			throw Error("Invalid fixture state");
+		}
+		string command = Path.fileName(words[0]);
+		Vector<string> record = [command];
+		for argument in args {
+			record.push(argument);
+		}
+		Vector<JSONValue> commands = JSON.asArray(stateObj["commands"] || JSONValue.Array([])) || [];
+		commands.push(CommandLog.arguments(record));
+		stateObj["commands"] = JSONValue.Array(commands);
+		File.writeText(path, JSON.stringify(JSONValue.Object(stateObj)));
+
+		if (command == "findmnt") {
+			if (args.length > 0 && args[0] == "-R") {
+				Console.print("fixture mounts");
+				return 0;
+			}
+			i64 mpIdx = findString(args, "--mountpoint");
+			if (mpIdx < 0 || mpIdx + 1 >= args.length) {
+				return 1;
+			}
+			string target = args[mpIdx + 1];
+			Map<string, JSONValue>? mounts = JSON.asObject(stateObj["mounts"] || JSONValue.Object({}));
+			if (mounts == null || !mounts.has(target)) {
+				return 1;
+			}
+			JSONValue? found = mounts[target];
+			if (found == null) {
+				return 1;
+			}
+			Console.print(JSON.stringify(JSONValue.Object({"filesystems": JSONValue.Array([found])})));
+		} else if (command == "cryptsetup") {
+			string rootDev = JSON.asString(stateObj["root"] || JSONValue.Text("")) || "";
+			File.writeText(rootDev, "unlocked fixture");
+		} else if (command == "btrfs") {
+			Vector<JSONValue> available = JSON.asArray(stateObj["available"] || JSONValue.Array([])) || [];
+			string target = args.length > 0 ? args[args.length - 1] : "";
+			for item in available {
+				if ((JSON.asString(item) || "") == target) {
+					return 0;
+				}
+			}
+			return 1;
+		} else if (command == "mount") {
+			i64 optIdx = findString(args, "-o");
+			string options = optIdx >= 0 && optIdx + 1 < args.length ? args[optIdx + 1] : "rw";
+			JSONValue mount = JSONValue.Object({
+				"source": JSONValue.Text(args[args.length - 2]),
+				"fstype": JSONValue.Text(args.contains("-t") ? "btrfs" : "vfat"),
+				"options": JSONValue.Text(options),
+			});
+			Map<string, JSONValue> mounts = JSON.asObject(stateObj["mounts"] || JSONValue.Object({})) || {};
+			mounts[args[args.length - 1]] = mount;
+			stateObj["mounts"] = JSONValue.Object(mounts);
+			File.writeText(path, JSON.stringify(JSONValue.Object(stateObj)));
+		} else {
+			throw Error(f"Unexpected fixture command: {command}");
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

@@ -1,0 +1,6 @@
+[package]
+name = "SecureBootBackupTest"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Testkit = { path = "../../testkit" }

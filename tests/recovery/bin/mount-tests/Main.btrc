@@ -1,0 +1,37 @@
+//! Unit tests for `RecoveryMount` subvolume matching, device stripping, coverage, and target paths.
+
+import Library.Core.Data.JSON;
+import Library.Testing.{Expect, TestProgram};
+import Recovery.Mount;
+
+@test void recoveryMountIdentityAndPaths() {
+	JSONValue mount = JSON.parse("{\"source\":\"/dev/root[/root]\",\"options\":\"rw,subvol=/root,compress=zstd\"}");
+	Expect.isTrue(RecoveryMount.subvolume(mount, "root"));
+	Expect.isFalse(RecoveryMount.subvolume(mount, "roo"));
+	Expect.isFalse(RecoveryMount.subvolume(mount, "other"));
+	Expect.equal(RecoveryMount.device("/dev/root[/root]"), "/dev/root");
+	Expect.equal(RecoveryMount.device("/dev/root"), "/dev/root");
+	Expect.isTrue(RecoveryMount.option("ro,subvolid=5,noatime", "subvolid=5"));
+	Expect.isFalse(RecoveryMount.option("ro,subvolid=50", "subvolid=5"));
+	Expect.isTrue(RecoveryMount.covered(["/mnt/home"], "/mnt/home/alex"));
+	Expect.isFalse(RecoveryMount.covered(["/mnt/home"], "/mnt/home-other"));
+	Expect.isFalse(RecoveryMount.covered(["/mnt/home"], "/mnt/home"));
+	Expect.isTrue(RecoveryMount.covered(["/"], "/home"));
+
+	RecoveryMount recovery = RecoveryMount(JSONValue.Object({}), "/mnt///");
+	Expect.equal(recovery.path("/"), "/mnt");
+	Expect.equal(recovery.path("/home"), "/mnt/home");
+	Expect.equal(RecoveryMount(JSONValue.Object({}), "/").path("/home"), "/home");
+
+	bool rejected = false;
+	try {
+		RecoveryMount(JSONValue.Object({}), "relative");
+	} catch (IError ignored) {
+		rejected = true;
+	}
+	Expect.isTrue(rejected);
+}
+
+i32 main(Vector<string> args) {
+	return TestProgram.run(@tests(), args);
+}

@@ -1,0 +1,47 @@
+//! Integration tests for LSP `shutdown`/`exit` handshake and bounded child reaping.
+
+import Library.Core.Time.Clock;
+import Library.System.{File, Process};
+import CiTestLib.ProcessProbe;
+import Testkit.{Check, TestDirectory};
+
+const i64 NANOS_PER_MS = 1000000;
+
+i32 main(Vector<string> args) {
+	try {
+		if (args.length < 3) {
+			throw Error("Usage: shutdown-test LSP_CLIENT SHUTDOWN_SERVER");
+		}
+		string client = args[1];
+		string server = args[2];
+		TestDirectory fixture = TestDirectory("lsp-shutdown");
+		try {
+			fixture.write("flake.nix", "");
+			fixture.write("sample.nix", "{}\n");
+			for scenario in ["normal", "wait-for-eof"] {
+				i64 deadline = Clock.monotonicNanos() + 10000 * NANOS_PER_MS;
+				ProcessOutput result = Process.run(
+					client,
+					["lsp", server, "nix", "sample.nix"],
+					cwd = fixture.path(),
+					env = {"LSP_SHUTDOWN_CASE": scenario},
+				);
+				if (scenario == "normal") {
+					Check.exited(result);
+				} else {
+					Check.that(result.exitCode != 0 && result.stderr.contains("timed out"), "unresponsive shutdown fails by deadline");
+					Check.that(Clock.monotonicNanos() < deadline, "bounded shutdown");
+				}
+				i32 pid = i32(File.readText(fixture.path("server.pid")).trim().parseI64() || 0);
+				Check.that(pid > 0 && !ProcessProbe.exists(pid), "server reaped after shutdown");
+			}
+		} finally {
+			fixture.close();
+		}
+		Console.print("PASS: LSP exit delivery, bounded unresponsive shutdown and child cleanup");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

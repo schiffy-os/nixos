@@ -1,0 +1,6 @@
+[package]
+name = "CiPublishTest"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Testkit = { path = "../../../testkit" }

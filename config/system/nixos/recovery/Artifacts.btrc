@@ -13,7 +13,7 @@ public class RecoveryArtifacts {
 	public Vector<string> staged = [];
 	public Vector<string> targets = [];
 	private SignalListener? signals;
-	private bool interrupted = false;
+	public bool interrupted = false;
 
 	public RecoveryArtifacts(JSONValue plan, SignalListener? signals = null) {
 		JSONNode node = JSON.view(plan);

@@ -1,0 +1,8 @@
+[package]
+name = "SecureBootCryptoTests"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+SecureBootKeys = { path = "../../../../config/pkgs/utils/nixosctl/secure-boot-keys" }
+SecureBootTestLib = { path = "../.." }
+Testkit = { path = "../../../testkit" }

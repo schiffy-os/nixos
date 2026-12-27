@@ -1,0 +1,6 @@
+[package]
+name = "CiFramesTest"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+RepoTools = { path = "../../../../.github/ci" }

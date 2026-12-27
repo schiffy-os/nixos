@@ -1,14 +1,18 @@
+//! Fixture module exercising typed native bindings under `btrc-lsp`.
 
-class NativeProbe {
-	class bool ready() {
-		var state = inspect_name("example");
-		return state == PROBE_READY;
+import CiNativeFixture.RawProbe;
+
+public class NativeProbe {
+	public static bool ready() {
+		return inspect_name("example") == i32(PROBE_READY());
 	}
 
-	class bool copied() {
-		var buffer = probe_open();
-		if (buffer == null) { return false; }
-		var bytes = probe_bytes(buffer);
-		return bytes != null && bytes.length > 0;
+	public static bool copied() {
+		ProbeBuffer? buffer = probe_open();
+		if (buffer == null) {
+			return false;
+		}
+		MemoryRange<u8> out = MemoryRange.allocate<u8>(64);
+		return probe_read(buffer, out) > 0;
 	}
 }

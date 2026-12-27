@@ -1,0 +1,75 @@
+//! Unit tests for LSP framing, Git path parsing, cache targets, and BTRC native boundary checks.
+
+import Library.Core.Bytes.ByteWriter;
+import Library.Core.Data.JSON;
+import Library.Testing.{Expect, TestProgram};
+import RepoTools.lib.{Checks, Lsp, Publisher, Repository};
+
+@test void lspFramingPathsTargetsAndBoundaryChecks() {
+	JSONValue message = JSON.parse("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":\"é雪\"}");
+	MemoryRange<u8> encoded = LspFrames.encode(message);
+	LspFrames frames = LspFrames();
+	for (i64 i = 0; i < encoded.length - 1; i += 1) {
+		frames.append(encoded.subrange(i, 1));
+		Expect.isTrue(frames.take() == null);
+	}
+	frames.append(encoded.subrange(encoded.length - 1, 1));
+	JSONValue? decoded = frames.take();
+	if (decoded == null) {
+		throw Error("Fragmented LSP message was lost");
+	}
+	Expect.equal(JSON.view(decoded)["result"].text, "é雪");
+	frames.append(encoded);
+	frames.append(encoded);
+	Expect.isTrue(frames.take() != null && frames.take() != null && frames.take() == null);
+
+	for invalid in [
+		"Content-Length: -1\r\n\r\n",
+		"Content-Length: 4294967296\r\n\r\n",
+		"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+		"Content-Length: 2\r\n\r\nxx",
+	] {
+		bool rejected = false;
+		try {
+			LspFrames bad = LspFrames();
+			bad.append(invalid.toBytes());
+			bad.take();
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected);
+	}
+
+	ByteWriter names = ByteWriter(64);
+	names.writeBytes("path with spaces".toBytes());
+	names.writeU8(0);
+	names.writeBytes("line\nbreak".toBytes());
+	names.writeU8(0);
+	names.writeBytes("path with spaces".toBytes());
+	names.writeU8(0);
+	Vector<string> paths = Repository.paths(names.toMemoryRange());
+	Expect.equal(paths.length, i64(2));
+	Expect.isTrue(paths.contains("line\nbreak") && paths.contains("path with spaces"));
+	Expect.equal(LspSession.uri("/tmp/a b#é"), "file:///tmp/a%20b%23%C3%A9");
+
+	JSONValue targets = JSON.parse("{\"systems\":[{\"system\":\"x86_64-linux\",\"attrs\":[\"installer\"]}],\"local\":[\"desktop\",\"deck\"]}");
+	Expect.equal(string.join(CachePublisher.attributes(targets, "x86_64-linux", false), ","), "installer");
+	Expect.isTrue(CachePublisher.attributes(targets, "aarch64-linux", false).isEmpty);
+	Expect.equal(string.join(CachePublisher.attributes(targets, "aarch64-linux", true), ","), "desktop,deck");
+
+	string cleanSource = "// #include <stdio.h> in comment\nstruct Sample {\n    public i64 mode = 0o755;\n    public void run(MemoryRange<u8> data) {\n        self.data = data;\n        reply.data(data);\n        string msg = f\"chmod 0644 {self.name(\"NULL\")} Values.data\";\n    }\n}\n";
+	Expect.isTrue(Checks.boundaryViolations("Sample.btrc", cleanSource).isEmpty);
+
+	string leakySource = "#include <unistd.h>\nvoid bad() {\n    void* p = malloc(16);\n    if (p == NULL) { return; }\n    i64 m = 0755;\n    var raw = buf.data;\n}\n";
+	Vector<string> violations = Checks.boundaryViolations("Leaky.btrc", leakySource);
+	Expect.equal(violations.length, i64(5));
+	Expect.isTrue(violations[0].contains("Leaky.btrc:1: raw C preprocessor directive"));
+	Expect.isTrue(violations[1].contains("Leaky.btrc:3: raw C call 'malloc(...)'"));
+	Expect.isTrue(violations[2].contains("Leaky.btrc:4: raw C token 'NULL'"));
+	Expect.isTrue(violations[3].contains("Leaky.btrc:5: legacy C octal literal"));
+	Expect.isTrue(violations[4].contains("Leaky.btrc:6: raw .data backing pointer access"));
+}
+
+i32 main(Vector<string> args) {
+	return TestProgram.run(@tests(), args);
+}

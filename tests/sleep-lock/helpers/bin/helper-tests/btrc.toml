@@ -1,0 +1,34 @@
+[package]
+name = "SleepHelperTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+SleepLockBlank = { path = "../../../../../config/system/nixos/sleep/helpers/blank" }
+SleepLockNative = { path = "../../../../../config/system/nixos/sleep/helpers/native" }
+
+[[native.libraries]]
+os = ["linux"]
+system = "pam"
+modules = ["SleepHelperTests.RawTestNative"]
+
+[[native.libraries]]
+os = ["linux"]
+pkg-config = "libdrm"
+modules = ["SleepHelperTests.RawTestNative"]
+
+[[native.bindings]]
+module = "SleepHelperTests.RawTestNative"
+os = ["linux"]
+header = ["../../test-native.h"]
+symbols = [
+	"testResetWipeCount",
+	"testReadWipeCount",
+	"testPamConversationContracts",
+	"testDrmBlankPredicates",
+]
+
+[native.bindings.overrides]
+testResetWipeCount = { status = "none" }
+testReadWipeCount = { status = "none" }
+testPamConversationContracts = { status = "none", parameters = { plymouth = "text" } }
+testDrmBlankPredicates = { status = "none" }

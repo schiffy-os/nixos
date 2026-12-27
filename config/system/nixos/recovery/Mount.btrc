@@ -7,7 +7,7 @@ import Library.System.{Directory, File, Path, Process};
 public class RecoveryMount {
 	public const JSONValue plan;
 	public const string target;
-	public const string top = "/run/nixos-top";
+	public string top = "/run/nixos-top";
 
 	public RecoveryMount(JSONValue plan, string target) {
 		if (!target.startsWith("/")) {

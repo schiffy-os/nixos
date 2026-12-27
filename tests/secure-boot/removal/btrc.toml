@@ -1,0 +1,6 @@
+[package]
+name = "SecureBootRemovalTest"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+Testkit = { path = "../../testkit" }

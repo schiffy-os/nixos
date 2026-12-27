@@ -1,0 +1,61 @@
+//! Unit tests for `KeyArchive` USTAR encoding/validation and `KeyFiles` path hardening.
+
+import Library.Core.Bytes.Hex;
+import Library.Testing.{Expect, TestProgram};
+import SecureBootKeys.{Archive, Files};
+
+@test void keyArchiveRoundTripAndCorruptionRejection() {
+	Map<string, MemoryRange<u8>> files = {};
+	for name in KeyArchive.members() {
+		files[name] = f"contents of {name}".toBytes();
+	}
+	MemoryRange<u8> archive = KeyArchive.encode(files);
+	Map<string, MemoryRange<u8>> decoded = KeyArchive.decode(archive);
+	Expect.equal(decoded.length, i64(7));
+	for name in KeyArchive.members() {
+		MemoryRange<u8>? actual = decoded[name];
+		MemoryRange<u8>? expected = files[name];
+		Expect.isTrue(actual != null && expected != null);
+		if (actual != null && expected != null) {
+			Expect.equal(Hex.encode(actual), Hex.encode(expected));
+		}
+	}
+
+	for path in ["relative", "/", "/nix/store/key", "/nix/store", "/keys/../secret", "/keys/./secret", "/keys//secret", "/keys/"] {
+		bool rejected = false;
+		try {
+			KeyFiles.components(path);
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected);
+	}
+	Expect.equal(KeyFiles.components("/safe/bundle").length, i64(2));
+
+	Vector<i64> badSizes = [0, 511, 1024, archive.length - 512, archive.length - 1];
+	for size in badSizes {
+		bool rejected = false;
+		try {
+			KeyArchive.decode(archive.subrange(0, size));
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected);
+	}
+	Vector<i64> corruptPositions = [0, 124, 148, 156, 257, 345, archive.length - 1];
+	for position in corruptPositions {
+		MemoryRange<u8> corrupted = archive.clone();
+		corrupted[position] = 255;
+		bool rejected = false;
+		try {
+			KeyArchive.decode(corrupted);
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected);
+	}
+}
+
+i32 main(Vector<string> args) {
+	return TestProgram.run(@tests(), args);
+}
