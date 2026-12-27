@@ -1,6 +1,6 @@
 ---
 name: btrc
-description: Write, review, and refactor idiomatic BTRC code, btrc.toml package manifests, native C11 header bindings, and BTRC standard library modules. Use before touching any .btrc file, btrc.toml manifest, native .c/.h shim, config/lib/btrc.nix build definition, or upstream ~/Projects/btr-apps/btrc compiler and stdlib code.
+description: Write, review, and refactor idiomatic BTRC code, btrc.toml package manifests, native C11 header bindings, and BTRC standard library modules. Use before touching any .btrc file, btrc.toml manifest, native .c/.h shim, or upstream ~/Projects/btr-apps/btrc compiler and stdlib code.
 metadata:
   short-description: Idiomatic BTRC standards, stdlib-first escalation, and native binding contracts
 ---

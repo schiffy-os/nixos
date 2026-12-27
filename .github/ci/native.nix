@@ -39,7 +39,7 @@ let
   ];
   helpers = pkgs.runCommandCC "native-source-helpers" {
     nativeBuildInputs = [ pkgs.pkg-config ];
-    buildInputs = [ pkgs.glib pkgs.cryptsetup pkgs.libxcrypt pkgs.liblzf pkgs.zlib pkgs.openssl pkgs.curl pkgs.pam pkgs.libdrm pkgs.libvncserver pkgs.libx11 pkgs.xorgproto pkgs.sdl3 ];
+    buildInputs = [ pkgs.glib pkgs.cryptsetup pkgs.libxcrypt pkgs.liblzf pkgs.zlib pkgs.openssl pkgs.curl pkgs.pam pkgs.libdrm ];
   } ''
     mkdir -p "$out/bin"
     $CC -O2 -Wall -Werror ${../../config/pkgs/gaming/battlenet/tests/battlenet-capture-window.c} \

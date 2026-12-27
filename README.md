@@ -40,6 +40,7 @@ Each Linux host exposes three targets:
 | [`schiffy-gaming/proton`](https://github.com/schiffy-gaming/proton) | Patched GE-Proton build for Steam/Rocksmith/Battle.net | `config/pkgs/gaming/proton/` |
 | [`btr-apps/btremu`](https://github.com/btr-apps/btremu) | Multi-system emulator launcher and renderer | `config/pkgs/gaming/btremu/` |
 | [`schiffy-gaming/steam-cli`](https://github.com/schiffy-gaming/steam-cli) | Steam shortcut library used by gaming tools and BTREmu | `config/pkgs/gaming/steam/` |
+| [`schiffy-misc/night-curtain`](https://github.com/schiffy-misc/night-curtain) | OLED-safe pure-black display curtain and sleep inhibitor | `config/pkgs/utils/night-curtain.nix` |
 | [`btr-apps/btrci`](https://github.com/btr-apps/btrci) | Signed local CI passes consumed by GitHub Actions | `.github/ci/local.json` |
 
 ## Common commands

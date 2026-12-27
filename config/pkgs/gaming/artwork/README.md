@@ -21,7 +21,7 @@ composition and resolution; no generic icon-to-banner generator remains.
 
 Deck Pad (deckpad) is the exception: SteamGridDB has no art of a Deck
 acting as a Steam Controller. Its set is the `artwork` package of
-[`schiffy-gaming/deckpad`](https://github.com/schiffy-gaming/deckpad), where `assets/compose.py` builds it from the
+[`schiffy-gaming/deckpad`](https://github.com/schiffy-gaming/deckpad), where `resources/compose.py` builds it from the
 pictures on [Valve's Steam Controller page](https://store.steampowered.com/hardware/steamcontroller):
 the controller on kraft paper for the hero, the product photograph placed on
 the same paper for both covers, and Valve's controller glyph for the logo and
