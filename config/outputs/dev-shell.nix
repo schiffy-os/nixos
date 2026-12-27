@@ -1,8 +1,8 @@
-# The development shell: the pinned build tool, compiler and LSP, nixd, and the native libraries the tools bind.
+# The development shell: the pinned build tool, compiler, formatter, LSP, nixd, and the native libraries the tools bind.
 { pkgs, btrc }:
 let
-  inherit (btrc.packages.${pkgs.stdenv.hostPlatform.system}) btrc-build btrc-format btrcpy btrc-lsp;
-  nativeLibraries = [ pkgs.liblzf pkgs.zlib pkgs.curl pkgs.openssl pkgs.glib pkgs.libsodium ]
+  inherit (btrc.packages.${pkgs.stdenv.hostPlatform.system}) btrc-build btrc-format btrcpy btrc-lsp btrc-test btrcdoc btrc-editor;
+  nativeLibraries = [ pkgs.curl pkgs.openssl pkgs.libsodium ]
     ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.cryptsetup pkgs.libxcrypt pkgs.pam pkgs.libdrm pkgs.libvncserver pkgs.libpng pkgs.libjpeg_turbo ];
 in
 pkgs.mkShell {
@@ -13,6 +13,9 @@ pkgs.mkShell {
     btrc-format
     btrcpy
     btrc-lsp
+    btrc-test
+    btrcdoc
+    btrc-editor
     (import ../pkgs/dev/nixd/package.nix { inherit pkgs; })
     pkgs.git
     pkgs.ripgrep
@@ -20,7 +23,6 @@ pkgs.mkShell {
     pkgs.stdenv.cc
     pkgs.pkg-config
   ];
-  # By path: btrc-native-plan's wrapper prepends btrc's own stdenv.cc on PATH, whose glibc can differ from this shell's libraries.
   shellHook = ''
     export CC="${pkgs.stdenv.cc}/bin/cc"
     export CXX="${pkgs.stdenv.cc}/bin/c++"

@@ -1,0 +1,7 @@
+[package]
+name = "RepoToolsBin"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+RepoTools = { path = "../.." }
+NixosSupport = { path = "../../../../config/lib/support" }

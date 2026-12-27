@@ -1,151 +1,263 @@
-import Library.System.FileSystem;
-import Library.System.Platform;
-import Library.System.Process;
+//! LSP JSON-RPC framing and workspace diagnostic session client for `nixd` and `btrc-lsp`.
 
-class LspFrames {
-    private Bytes pending = Bytes();
+import Library.Core.Bytes.{ByteWriter, Hex};
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Core.Time.Clock;
+import Library.System.{Directory, Path, Process};
+import NixosSupport.ByteCheck;
+import RepoTools.lib.PipeChild;
 
-    class Bytes encode(JSONValue message) {
-        var body = message.stringify();
-        return Bytes.fromString(f"Content-Length: {body.length}\r\n\r\n{body}");
-    }
+/// Incremental Content-Length LSP JSON-RPC frame encoder and decoder.
+public class LspFrames {
+	private MemoryRange<u8> pending = MemoryRange.allocate<u8>(0);
 
-    public void append(Bytes bytes) {
-        if (self.pending.length + bytes.length > 33554432) { throw "LSP frame exceeds 32 MiB"; }
-        self.pending.appendBytes(bytes);
-    }
+	public LspFrames() {}
 
-    public JSONValue? take() {
-        var separator = -1;
-        for (int i = 0; i + 3 < self.pending.length; i++) {
-            if (self.pending.get(i) == 13 && self.pending.get(i + 1) == 10 && self.pending.get(i + 2) == 13 && self.pending.get(i + 3) == 10) { separator = i; break; }
-        }
-        if (separator < 0) {
-            if (self.pending.length > 8192) { throw "LSP headers exceed 8 KiB"; }
-            return null;
-        }
-        if (separator > 8192) { throw "LSP headers exceed 8 KiB"; }
-        var header = self.pending.slice(0, separator);
-        if (!header.isNulFreeUtf8()) { throw "Invalid LSP header encoding"; }
-        int length = -1;
-        for line in Strings.split(header.toString(), "\r\n") {
-            var colon = line.find(":", 0);
-            if (colon < 0) { throw "Malformed LSP header"; }
-            if (line.substring(0, colon).toLower() == "content-length") {
-                if (length >= 0) { throw "Duplicate LSP content length"; }
-                var value = line.substring(colon + 1, line.length - colon - 1).trim();
-                if (value.isEmpty()) { throw "Empty LSP content length"; }
-                length = 0;
-                for (int i = 0; i < value.length; i++) {
-                    if (value[i] < '0' || value[i] > '9') { throw "Invalid LSP content length"; }
-                    length = length * 10 + (int)value[i] - (int)'0';
-                    if (length > 33554432) { throw "LSP content exceeds 32 MiB"; }
-                }
-            }
-        }
-        if (length < 0) { throw "Missing LSP content length"; }
-        if (self.pending.length - separator - 4 < length) { return null; }
-        var body = self.pending.slice(separator + 4, separator + 4 + length);
-        self.pending = self.pending.slice(separator + 4 + length, self.pending.length);
-        if (!body.isNulFreeUtf8()) { throw "Invalid LSP content encoding"; }
-        var message = JSONValue.parse(body.toString());
-        if (!message.isObject()) { throw "LSP payload must be a JSON object"; }
-        return message;
-    }
+	public static MemoryRange<u8> encode(JSONValue message) {
+		string body = JSON.stringify(message);
+		return f"Content-Length: {body.length}\r\n\r\n{body}".toBytes();
+	}
+
+	public void append(const MemoryRange<u8> bytes) {
+		if (self.pending.length + bytes.length > 33554432) {
+			throw Error("LSP frame exceeds 32 MiB");
+		}
+		ByteWriter combined = ByteWriter(self.pending.length + bytes.length);
+		combined.writeBytes(self.pending);
+		combined.writeBytes(bytes);
+		self.pending = combined.toMemoryRange();
+	}
+
+	public JSONValue? take() {
+		i64 separator = -1;
+		for (i64 i = 0; i + 3 < self.pending.length; i += 1) {
+			if (self.pending[i] == 13 && self.pending[i + 1] == 10 && self.pending[i + 2] == 13 && self.pending[i + 3] == 10) {
+				separator = i;
+				break;
+			}
+		}
+		if (separator < 0) {
+			if (self.pending.length > 8192) {
+				throw Error("LSP headers exceed 8 KiB");
+			}
+			return null;
+		}
+		if (separator > 8192) {
+			throw Error("LSP headers exceed 8 KiB");
+		}
+		MemoryRange<u8> header = self.pending.subrange(0, separator);
+		if (!ByteCheck.isNulFreeUtf8(header)) {
+			throw Error("Invalid LSP header encoding");
+		}
+		i64 length = -1;
+		for line in string.fromBytes(header).split("\r\n") {
+			i64 colon = line.indexOf(":");
+			if (colon < 0) {
+				throw Error("Malformed LSP header");
+			}
+			if (line.slice(0, colon).toLowerASCII() == "content-length") {
+				if (length >= 0) {
+					throw Error("Duplicate LSP content length");
+				}
+				string value = line.sliceFrom(colon + 1).trim();
+				if (value.isEmpty) {
+					throw Error("Empty LSP content length");
+				}
+				length = 0;
+				for (i64 i = 0; i < value.length; i += 1) {
+					u8 ch = value.byteAt(i);
+					if (ch < '0' || ch > '9') {
+						throw Error("Invalid LSP content length");
+					}
+					length = length * 10 + i64(ch - '0');
+					if (length > 33554432) {
+						throw Error("LSP content exceeds 32 MiB");
+					}
+				}
+			}
+		}
+		if (length < 0) {
+			throw Error("Missing LSP content length");
+		}
+		if (self.pending.length - separator - 4 < length) {
+			return null;
+		}
+		MemoryRange<u8> body = self.pending.subrange(separator + 4, length).clone();
+		i64 tailStart = separator + 4 + length;
+		self.pending = self.pending.subrange(tailStart, self.pending.length - tailStart).clone();
+		if (!ByteCheck.isNulFreeUtf8(body)) {
+			throw Error("Invalid LSP content encoding");
+		}
+		JSONValue message = JSON.parse(string.fromBytes(body));
+		if (JSON.asObject(message) == null) {
+			throw Error("LSP payload must be a JSON object");
+		}
+		return message;
+	}
 }
 
-class LspSession {
-    private PipeProcess child;
-    private LspFrames frames = LspFrames();
-    public JSONValue workspace = JSONValue.makeObject();
+/// Manages a single language server process and collects `publishDiagnostics` notifications.
+public class LspSession {
+	private PipeChild child;
+	private LspFrames frames = LspFrames();
+	public Map<string, JSONValue> workspace = {};
 
-    public LspSession(string server, string language, string root, string log) {
-        Vector<string> arguments = [];
-        if (language == "nix") { arguments.push("--nixpkgs-expr={}"); }
-        self.child = PipeProcess(server, arguments, log);
-        var params = JSONValue.makeObject();
-        params.set("processId", JSONValue.makeInt(Platform.pid()));
-        params.set("rootUri", JSONValue.makeString(LspSession.uri(root)));
-        var folder = JSONValue.makeObject(); folder.set("uri", JSONValue.makeString(LspSession.uri(root))); folder.set("name", JSONValue.makeString(PathTools.basename(root)));
-        var folders = JSONValue.makeArray(); folders.push(folder); params.set("workspaceFolders", folders);
-        params.set("capabilities", JSONValue.parse("{\"workspace\":{\"configuration\":true}}"));
-        self.request(1, "initialize", params);
-        var reply = self.response(1);
-        if (!reply.has("result")) { throw "LSP initialization failed"; }
-        self.notify("initialized", JSONValue.makeObject());
-    }
+	public LspSession(string server, string language, string root, string log) {
+		Vector<string> arguments = [];
+		if (language == "nix") {
+			arguments.push("--nixpkgs-expr={}");
+		}
+		PipeChild child = PipeChild(server, arguments, log);
+		self.child = child;
+		string rootUri = LspSession.uri(root);
+		Map<string, JSONValue> folder = {};
+		folder["uri"] = JSONValue.Text(rootUri);
+		folder["name"] = JSONValue.Text(Path.fileName(root));
+		Map<string, JSONValue> params = {};
+		params["processId"] = JSONValue.Int(i64(Process.pid()));
+		params["rootUri"] = JSONValue.Text(rootUri);
+		params["workspaceFolders"] = JSONValue.Array([JSONValue.Object(folder)]);
+		params["capabilities"] = JSON.parse("{\"workspace\":{\"configuration\":true}}");
+		self.request(1, "initialize", JSONValue.Object(params));
+		JSONValue reply = self.response(1);
+		if (!JSON.view(reply)["result"].exists) {
+			throw Error("LSP initialization failed");
+		}
+		self.notify("initialized", JSONValue.Object({}));
+	}
 
-    class string uri(string path) {
-        var bytes = Bytes.fromString(PathTools.absolute(path));
-        var encoded = "file://";
-        var digits = "0123456789ABCDEF";
-        for (int i = 0; i < bytes.length; i++) {
-            var c = bytes.get(i);
-            if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 47 || c == 45 || c == 46 || c == 95 || c == 126) {
-                encoded = encoded + bytes.slice(i, i + 1).toString();
-            } else { encoded = encoded + "%" + digits.substring(c / 16, 1) + digits.substring(c % 16, 1); }
-        }
-        return encoded;
-    }
+	~LspSession() {
+		self.child.close();
+	}
 
-    public void send(JSONValue message) {
-        message.set("jsonrpc", JSONValue.makeString("2.0"));
-        self.child.write(LspFrames.encode(message), MonotonicClock.deadlineAfter(60000));
-    }
-    public void notify(string method, JSONValue params) {
-        var message = JSONValue.makeObject(); message.set("method", JSONValue.makeString(method)); message.set("params", params); self.send(message);
-    }
-    public void request(int id, string method, JSONValue params) {
-        var message = JSONValue.makeObject(); message.set("id", JSONValue.makeInt(id)); message.set("method", JSONValue.makeString(method)); message.set("params", params); self.send(message);
-    }
-    private JSONValue receive() {
-        var deadline = MonotonicClock.deadlineAfter(60000);
-        while (MonotonicClock.before(deadline)) {
-            var message = self.frames.take();
-            if (message == null) {
-                var bytes = self.child.read(deadline);
-                if (bytes == null) { throw "LSP server exited before answering"; }
-                self.frames.append(bytes);
-                continue;
-            }
-            if (message.get("method").asString() == "textDocument/publishDiagnostics") {
-                var params = message.get("params"); self.workspace.set(params.get("uri").asString(), params.get("diagnostics"));
-            }
-            if (message.has("method") && message.has("id")) {
-                var reply = JSONValue.makeObject(); reply.set("id", message.get("id"));
-                var result = JSONValue.makeNull();
-                if (message.get("method").asString() == "workspace/configuration") {
-                    result = JSONValue.makeArray();
-                    for item in message.get("params").get("items").elements() { result.push(JSONValue.parse("{\"nixpkgs\":{\"expr\":\"{}\"},\"options\":{}}")); }
-                }
-                reply.set("result", result); self.send(reply);
-            } else { return message; }
-        }
-        throw "LSP request timed out";
-    }
-    public JSONValue response(int id) {
-        while (true) { var message = self.receive(); if (message.has("id") && message.get("id").asInt() == id) { return message; } }
-        return JSONValue.makeNull();
-    }
-    public JSONValue diagnostics(string path, string language, string text) {
-        var uri = LspSession.uri(path);
-        var document = JSONValue.makeObject(); document.set("uri", JSONValue.makeString(uri)); document.set("languageId", JSONValue.makeString(language)); document.set("version", JSONValue.makeInt(1)); document.set("text", JSONValue.makeString(text));
-        var params = JSONValue.makeObject(); params.set("textDocument", document); self.notify("textDocument/didOpen", params);
-        while (true) {
-            var message = self.receive();
-            if (message.get("method").asString() == "textDocument/publishDiagnostics" && message.get("params").get("uri").asString() == uri) {
-                var close = JSONValue.makeObject(); close.set("textDocument", JSONValue.parse("{\"uri\":" + JSONValue.makeString(uri).stringify() + "}")); self.notify("textDocument/didClose", close);
-                return message.get("params").get("diagnostics");
-            }
-        }
-        return JSONValue.makeArray();
-    }
-    public void finish() {
-        self.request(2, "shutdown", JSONValue.makeNull()); self.response(2); self.notify("exit", JSONValue.makeNull());
-        // Let the server consume exit before closing its input. A simultaneous
-        // pipe HUP can otherwise make a server drop the queued notification.
-        var status = self.child.wait(MonotonicClock.deadlineAfter(5000));
-        self.child.closeInput();
-        if (status != 0) { throw f"LSP server exited with status {status}"; }
-    }
+	public static string uri(string path) {
+		string absPath = path.startsWith("/") ? path : Path.join(Directory.current(), path);
+		MemoryRange<u8> bytes = absPath.toBytes();
+		StringBuilder encoded = StringBuilder(bytes.length + 16);
+		encoded.append("file://");
+		for (i64 i = 0; i < bytes.length; i += 1) {
+			u8 c = bytes[i];
+			if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '.' || c == '_' || c == '~') {
+				encoded.appendByte(c);
+			} else {
+				encoded.appendByte('%');
+				encoded.appendByte(Hex.encodeNibbleUpper((c >> 4) & 15));
+				encoded.appendByte(Hex.encodeNibbleUpper(c & 15));
+			}
+		}
+		return encoded.toString();
+	}
+
+	public void send(Map<string, JSONValue> message) {
+		message["jsonrpc"] = JSONValue.Text("2.0");
+		self.child.write(LspFrames.encode(JSONValue.Object(message)), PipeChild.deadlineAfterMs(60000));
+	}
+
+	public void notify(string method, JSONValue params) {
+		Map<string, JSONValue> message = {};
+		message["method"] = JSONValue.Text(method);
+		message["params"] = params;
+		self.send(message);
+	}
+
+	public void request(i64 id, string method, JSONValue params) {
+		Map<string, JSONValue> message = {};
+		message["id"] = JSONValue.Int(id);
+		message["method"] = JSONValue.Text(method);
+		message["params"] = params;
+		self.send(message);
+	}
+
+	private JSONValue receive() {
+		i64 deadline = PipeChild.deadlineAfterMs(60000);
+		while (Clock.monotonicNanos() < deadline) {
+			JSONValue? message = self.frames.take();
+			if (message == null) {
+				MemoryRange<u8>? bytes = self.child.read(deadline);
+				if (bytes == null) {
+					throw Error("LSP server exited before answering");
+				}
+				self.frames.append(bytes);
+				continue;
+			}
+			JSONNode view = JSON.view(message);
+			string method = view["method"].textOr("");
+			if (method == "textDocument/publishDiagnostics") {
+				string docUri = view["params"]["uri"].textOr("");
+				if (!docUri.isEmpty && view["params"]["diagnostics"].exists) {
+					self.workspace[docUri] = view["params"]["diagnostics"].value;
+				}
+			}
+			if (view["method"].exists && view["id"].exists) {
+				Map<string, JSONValue> reply = {};
+				reply["id"] = view["id"].value;
+				JSONValue result = JSONValue.Null;
+				if (method == "workspace/configuration") {
+					Vector<JSONValue> items = [];
+					for item in view["params"]["items"].items {
+						items.push(JSON.parse("{\"nixpkgs\":{\"expr\":\"{}\"},\"options\":{}}"));
+					}
+					result = JSONValue.Array(items);
+				}
+				reply["result"] = result;
+				self.send(reply);
+			} else {
+				return message;
+			}
+		}
+		throw Error("LSP request timed out");
+	}
+
+	public JSONValue response(i64 id) {
+		while (true) {
+			JSONValue message = self.receive();
+			JSONNode view = JSON.view(message);
+			if (view["id"].kind == JSONTapeKind.Int && view["id"].integer == id) {
+				return message;
+			}
+		}
+		return JSONValue.Null;
+	}
+
+	public JSONValue diagnostics(string path, string language, string text) {
+		string docUri = LspSession.uri(path);
+		Map<string, JSONValue> document = {};
+		document["uri"] = JSONValue.Text(docUri);
+		document["languageId"] = JSONValue.Text(language);
+		document["version"] = JSONValue.Int(1);
+		document["text"] = JSONValue.Text(text);
+		Map<string, JSONValue> params = {};
+		params["textDocument"] = JSONValue.Object(document);
+		self.notify("textDocument/didOpen", JSONValue.Object(params));
+		while (true) {
+			JSONValue message = self.receive();
+			JSONNode view = JSON.view(message);
+			if (view["method"].textOr("") == "textDocument/publishDiagnostics" && view["params"]["uri"].textOr("") == docUri) {
+				Map<string, JSONValue> closeDoc = {};
+				closeDoc["uri"] = JSONValue.Text(docUri);
+				Map<string, JSONValue> closeParams = {};
+				closeParams["textDocument"] = JSONValue.Object(closeDoc);
+				self.notify("textDocument/didClose", JSONValue.Object(closeParams));
+				return view["params"]["diagnostics"].value;
+			}
+		}
+		return JSONValue.Array([]);
+	}
+
+	public void finish() {
+		try {
+			self.request(2, "shutdown", JSONValue.Null);
+			self.response(2);
+			self.notify("exit", JSONValue.Null);
+			// Let the server consume exit before closing its input. A simultaneous
+			// pipe HUP can otherwise make a server drop the queued notification.
+			i32 status = self.child.wait(PipeChild.deadlineAfterMs(5000));
+			self.child.closeInput();
+			if (status != 0) {
+				throw Error(f"LSP server exited with status {status}");
+			}
+		} finally {
+			self.child.close();
+		}
+	}
 }

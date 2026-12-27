@@ -1,60 +1,100 @@
-import Library.System.FileSystem;
-import Library.System.Platform;
-import Library.System.Process;
+//! Discovers tracked and untracked non-ignored source files in the Git repository.
 
-class Repository {
-    public string root;
-    public Vector<string> files = [];
+import Library.Core.Bytes.ByteWriter;
+import Library.System.{File, Path};
+import NixosSupport.ByteCheck;
+import RepoTools.lib.PipeChild;
 
-    public Repository(string root) {
-        self.root = FileSystem.realPath(root);
-        if (!FileSystem.isFile(PathTools.join(self.root, "flake.nix"))) { throw "Run repository tools from the flake root"; }
-    }
-    class Vector<string> paths(Bytes data) {
-        Vector<string> result = [];
-        int start = 0;
-        for (int i = 0; i < data.length; i++) {
-            if (data.get(i) != 0) { continue; }
-            var entry = data.slice(start, i);
-            if (!entry.isNulFreeUtf8()) { throw "Source filename is not UTF-8"; }
-            var path = entry.toString();
-            if (!path.isEmpty() && !result.contains(path)) { result.push(path); }
-            start = i + 1;
-        }
-        if (start != data.length) { throw "Incomplete Git source list"; }
-        return result.sorted();
-    }
-    public void discover() {
-        var process = PipeProcess("git", ["-C", self.root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"]);
-        process.closeInput();
-        var data = Bytes();
-        var deadline = MonotonicClock.deadlineAfter(30000);
-        while (true) {
-            var part = process.read(deadline);
-            if (part == null) { break; }
-            data.appendBytes(part);
-        }
-        if (process.wait(deadline) != 0) { throw "Cannot enumerate repository sources"; }
-        self.files = [];
-        for path in Repository.paths(data) {
-            if (FileSystem.isFile(PathTools.join(self.root, path))) { self.files.push(path); }
-        }
-    }
-    public Vector<string> suffix(string suffix) {
-        Vector<string> result = [];
-        for path in self.files { if (path.endsWith(suffix)) { result.push(path); } }
-        return result;
-    }
-    public Vector<string> shellScripts() {
-        var result = self.suffix(".sh");
-        for path in self.files {
-            if (PathTools.basename(path).contains(".")) { continue; }
-            var text = Path.readAll(PathTools.join(self.root, path));
-            if (!text.startsWith("#!")) { continue; }
-            var lines = Strings.split(text, "\n");
-            var first = lines.get(0);
-            if (first.contains("bash")) { result.push(path); }
-        }
-        return result;
-    }
+/// Enumerates repository files via `git ls-files -z`.
+public class Repository {
+	public string root;
+	public Vector<string> files = [];
+
+	public Repository(string root) {
+		string resolved = File.realPath(root);
+		if (!File.exists(Path.join(resolved, "flake.nix")) || !File.info(Path.join(resolved, "flake.nix")).isFile) {
+			throw Error("Run repository tools from the flake root");
+		}
+		self.root = resolved;
+	}
+
+	public static Vector<string> paths(const MemoryRange<u8> data) {
+		Vector<string> result = [];
+		i64 start = 0;
+		for (i64 i = 0; i < data.length; i += 1) {
+			if (data[i] != 0) {
+				continue;
+			}
+			const MemoryRange<u8> entry = data.subrange(start, i - start);
+			if (!ByteCheck.isNulFreeUtf8(entry)) {
+				throw Error("Source filename is not UTF-8");
+			}
+			string path = string.fromBytes(entry);
+			if (!path.isEmpty && !result.contains(path)) {
+				result.push(path);
+			}
+			start = i + 1;
+		}
+		if (start != data.length) {
+			throw Error("Incomplete Git source list");
+		}
+		result.sort();
+		return result;
+	}
+
+	public void discover() {
+		PipeChild process = PipeChild("git", ["-C", self.root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"]);
+		try {
+			process.closeInput();
+			ByteWriter data = ByteWriter(65536);
+			i64 deadline = PipeChild.deadlineAfterMs(30000);
+			while (true) {
+				MemoryRange<u8>? part = process.read(deadline);
+				if (part == null) {
+					break;
+				}
+				data.writeBytes(part);
+			}
+			if (process.wait(deadline) != 0) {
+				throw Error("Cannot enumerate repository sources");
+			}
+			self.files = [];
+			for path in Repository.paths(data.toMemoryRange()) {
+				string full = Path.join(self.root, path);
+				if (File.exists(full) && !File.isSymlink(full) && File.info(full).isFile) {
+					self.files.push(path);
+				}
+			}
+		} finally {
+			process.close();
+		}
+	}
+
+	public Vector<string> suffix(string suffix) {
+		Vector<string> result = [];
+		for path in self.files {
+			if (path.endsWith(suffix)) {
+				result.push(path);
+			}
+		}
+		return result;
+	}
+
+	public Vector<string> shellScripts() {
+		Vector<string> result = self.suffix(".sh");
+		for path in self.files {
+			if (Path.fileName(path).contains(".")) {
+				continue;
+			}
+			string text = File.readText(Path.join(self.root, path));
+			if (!text.startsWith("#!")) {
+				continue;
+			}
+			Vector<string> lines = text.split("\n");
+			if (!lines.isEmpty && lines[0].contains("bash")) {
+				result.push(path);
+			}
+		}
+		return result;
+	}
 }

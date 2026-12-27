@@ -1,488 +1,681 @@
-import Library.System.Terminal.Console;
-import Library.System.FileSystem;
-import ./Repository.btrc;
-import ./Lsp.btrc;
+//! Repository-wide linters, native boundary checks, LSP diagnostics, and flake output validation.
 
-class Checks {
-    public Repository repository;
-    private Vector<string> failures = [];
-    private Vector<string> timings = [];
-    private string phaseName = "";
-    private long long phaseStarted = 0LL;
-    private string program;
-    public Checks(Repository repository) {
-        self.repository = repository;
-        var invoked = Platform.programName();  // children of lint are this same program
-        self.program = invoked.contains("/") ? FileSystem.realPath(invoked) : invoked;
-    }
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.Core.Time.Clock;
+import Library.System.{Directory, File, Path, Process, ShellWords};
+import NixosSupport.{BackgroundChild, Shell};
+import RepoTools.lib.{Lsp, Repository};
 
-    class bool isIdentChar(char ch) {
-        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
-    }
+const i64 CI_NANOS_PER_MS = 1000000;
 
-    class string stripStringsAndComments(string source) {
-        var out = StringBuilder();
-        int index = 0;
-        int total = source.length;
-        int mode = 0;  // 0=code, 1=string, 2=fstring, 3=block comment, 4=char
-        Vector<int> fstack = [];
-        while (index < total) {
-            char ch = source[index];
-            char next = index + 1 < total ? source[index + 1] : '\0';
-            if (mode == 0) {
-                if (ch == '/' && next == '/') {
-                    while (index < total && source[index] != '\n') {
-                        out.append(" ");
-                        index++;
-                    }
-                    continue;
-                }
-                if (ch == '/' && next == '*') {
-                    out.append("  ");
-                    index += 2;
-                    mode = 3;
-                    continue;
-                }
-                char prev = index > 0 ? source[index - 1] : '\0';
-                if (ch == 'f' && next == '"' && !Checks.isIdentChar(prev)) {
-                    out.append("  ");
-                    index += 2;
-                    mode = 2;
-                    continue;
-                }
-                if (ch == '"') {
-                    out.append(" ");
-                    index++;
-                    mode = 1;
-                    continue;
-                }
-                if (ch == '\'') {
-                    out.append(" ");
-                    index++;
-                    mode = 4;
-                    continue;
-                }
-                if (ch == '{' && !fstack.isEmpty()) {
-                    int top = fstack.length - 1;
-                    fstack.set(top, fstack.get(top) + 1);
-                    out.append("{");
-                    index++;
-                    continue;
-                }
-                if (ch == '}' && !fstack.isEmpty()) {
-                    int top = fstack.length - 1;
-                    int nextDepth = fstack.get(top) - 1;
-                    fstack.set(top, nextDepth);
-                    out.append("}");
-                    index++;
-                    if (nextDepth == 0) {
-                        fstack.pop();
-                        mode = 2;
-                    }
-                    continue;
-                }
-                out.append(source.substring(index, 1));
-                index++;
-            } else if (mode == 1) {
-                if (ch == '\\' && index + 1 < total) {
-                    out.append(ch == '\n' ? "\n" : " ");
-                    out.append(next == '\n' ? "\n" : " ");
-                    index += 2;
-                    continue;
-                }
-                if (ch == '"') {
-                    out.append(" ");
-                    index++;
-                    mode = 0;
-                    continue;
-                }
-                out.append(ch == '\n' ? "\n" : " ");
-                index++;
-            } else if (mode == 2) {
-                if (ch == '\\' && index + 1 < total) {
-                    out.append(ch == '\n' ? "\n" : " ");
-                    out.append(next == '\n' ? "\n" : " ");
-                    index += 2;
-                    continue;
-                }
-                if ((ch == '{' && next == '{') || (ch == '}' && next == '}')) {
-                    out.append("  ");
-                    index += 2;
-                    continue;
-                }
-                if (ch == '{') {
-                    fstack.push(1);
-                    out.append("{");
-                    index++;
-                    mode = 0;
-                    continue;
-                }
-                if (ch == '"') {
-                    out.append(" ");
-                    index++;
-                    mode = 0;
-                    continue;
-                }
-                out.append(ch == '\n' ? "\n" : " ");
-                index++;
-            } else if (mode == 3) {
-                if (ch == '*' && next == '/') {
-                    out.append("  ");
-                    index += 2;
-                    mode = 0;
-                    continue;
-                }
-                out.append(ch == '\n' ? "\n" : " ");
-                index++;
-            } else {
-                if (ch == '\\' && index + 1 < total) {
-                    out.append("  ");
-                    index += 2;
-                    continue;
-                }
-                if (ch == '\'') {
-                    out.append(" ");
-                    index++;
-                    mode = 0;
-                    continue;
-                }
-                out.append(ch == '\n' ? "\n" : " ");
-                index++;
-            }
-        }
-        return out.toString();
-    }
+/// Runs source parsers, BTRC package checks, LSP workspaces, native C header checks, and flake evaluations.
+public class Checks {
+	public Repository repository;
+	private Vector<string> failures = [];
+	private Vector<string> timings = [];
+	private string phaseName = "";
+	private i64 phaseStarted = 0;
+	private string program;
 
-    class bool hasToken(string line, string token) {
-        int length = line.length;
-        int tokenLen = token.length;
-        for (int index = 0; index + tokenLen <= length; index++) {
-            if (line.substring(index, tokenLen) != token) { continue; }
-            char before = index > 0 ? line[index - 1] : ' ';
-            char after = index + tokenLen < length ? line[index + tokenLen] : ' ';
-            if (!Checks.isIdentChar(before) && before != '.' && !Checks.isIdentChar(after)) {
-                return true;
-            }
-        }
-        return false;
-    }
+	public Checks(Repository repository) {
+		self.repository = repository;
+		self.program = Process.executablePath();
+	}
 
-    class bool hasCall(string line, string fn) {
-        int length = line.length;
-        int fnLen = fn.length;
-        for (int index = 0; index + fnLen < length; index++) {
-            if (line.substring(index, fnLen) != fn) { continue; }
-            char before = index > 0 ? line[index - 1] : ' ';
-            if (Checks.isIdentChar(before) || before == '.') { continue; }
-            int cursor = index + fnLen;
-            while (cursor < length && (line[cursor] == ' ' || line[cursor] == '\t')) { cursor++; }
-            if (cursor < length && line[cursor] == '(') { return true; }
-        }
-        return false;
-    }
+	static bool isIdentChar(u8 ch) {
+		return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
+	}
 
-    class bool hasRawDataAccess(string line) {
-        int length = line.length;
-        for (int index = 0; index + 5 <= length; index++) {
-            if (line.substring(index, 5) != ".data") { continue; }
-            char after = index + 5 < length ? line[index + 5] : ' ';
-            if (Checks.isIdentChar(after)) { continue; }
-            if (index >= 4 && line.substring(index - 4, 4) == "self" && (index == 4 || !Checks.isIdentChar(line[index - 5]))) {
-                continue;
-            }
-            int cursor = index + 5;
-            while (cursor < length && (line[cursor] == ' ' || line[cursor] == '\t')) { cursor++; }
-            if (cursor < length && (line[cursor] == '(' || line[cursor] == '.')) { continue; }
-            return true;
-        }
-        return false;
-    }
+	public static string stripStringsAndComments(string source) {
+		StringBuilder out = StringBuilder(source.length);
+		i64 index = 0;
+		i64 total = source.length;
+		i64 mode = 0; // 0=code, 1=string, 2=fstring, 3=block comment, 4=char
+		Vector<i64> fstack = [];
+		while (index < total) {
+			u8 ch = source.byteAt(index);
+			u8 next = index + 1 < total ? source.byteAt(index + 1) : 0;
+			if (mode == 0) {
+				if (ch == '/' && next == '/') {
+					while (index < total && source.byteAt(index) != '\n') {
+						out.appendByte(' ');
+						index += 1;
+					}
+					continue;
+				}
+				if (ch == '/' && next == '*') {
+					out.append("  ");
+					index += 2;
+					mode = 3;
+					continue;
+				}
+				u8 prev = index > 0 ? source.byteAt(index - 1) : 0;
+				if (ch == 'f' && next == '"' && !Checks.isIdentChar(prev)) {
+					out.append("  ");
+					index += 2;
+					mode = 2;
+					continue;
+				}
+				if (ch == '"') {
+					out.appendByte(' ');
+					index += 1;
+					mode = 1;
+					continue;
+				}
+				if (ch == '\'') {
+					out.appendByte(' ');
+					index += 1;
+					mode = 4;
+					continue;
+				}
+				if (ch == '{' && !fstack.isEmpty) {
+					i64 top = fstack.length - 1;
+					fstack[top] = fstack[top] + 1;
+					out.appendByte('{');
+					index += 1;
+					continue;
+				}
+				if (ch == '}' && !fstack.isEmpty) {
+					i64 top = fstack.length - 1;
+					i64 nextDepth = fstack[top] - 1;
+					fstack[top] = nextDepth;
+					out.appendByte('}');
+					index += 1;
+					if (nextDepth == 0) {
+						fstack.pop();
+						mode = 2;
+					}
+					continue;
+				}
+				out.appendByte(ch);
+				index += 1;
+			} else if (mode == 1) {
+				if (ch == '\\' && index + 1 < total) {
+					out.appendByte(ch == '\n' ? '\n' : ' ');
+					out.appendByte(next == '\n' ? '\n' : ' ');
+					index += 2;
+					continue;
+				}
+				if (ch == '"') {
+					out.appendByte(' ');
+					index += 1;
+					mode = 0;
+					continue;
+				}
+				out.appendByte(ch == '\n' ? '\n' : ' ');
+				index += 1;
+			} else if (mode == 2) {
+				if (ch == '\\' && index + 1 < total) {
+					out.appendByte(ch == '\n' ? '\n' : ' ');
+					out.appendByte(next == '\n' ? '\n' : ' ');
+					index += 2;
+					continue;
+				}
+				if ((ch == '{' && next == '{') || (ch == '}' && next == '}')) {
+					out.append("  ");
+					index += 2;
+					continue;
+				}
+				if (ch == '{') {
+					fstack.push(1);
+					out.appendByte('{');
+					index += 1;
+					mode = 0;
+					continue;
+				}
+				if (ch == '"') {
+					out.appendByte(' ');
+					index += 1;
+					mode = 0;
+					continue;
+				}
+				out.appendByte(ch == '\n' ? '\n' : ' ');
+				index += 1;
+			} else if (mode == 3) {
+				if (ch == '*' && next == '/') {
+					out.append("  ");
+					index += 2;
+					mode = 0;
+					continue;
+				}
+				out.appendByte(ch == '\n' ? '\n' : ' ');
+				index += 1;
+			} else {
+				if (ch == '\\' && index + 1 < total) {
+					out.append("  ");
+					index += 2;
+					continue;
+				}
+				if (ch == '\'') {
+					out.appendByte(' ');
+					index += 1;
+					mode = 0;
+					continue;
+				}
+				out.appendByte(ch == '\n' ? '\n' : ' ');
+				index += 1;
+			}
+		}
+		return out.toString();
+	}
 
-    class bool hasLegacyOctal(string line) {
-        int length = line.length;
-        for (int index = 0; index + 4 <= length; index++) {
-            if (line[index] != '0') { continue; }
-            char before = index > 0 ? line[index - 1] : ' ';
-            if (Checks.isIdentChar(before) || before == '.') { continue; }
-            int digits = 0;
-            while (index + 1 + digits < length && line[index + 1 + digits] >= '0' && line[index + 1 + digits] <= '7') {
-                digits++;
-            }
-            if ((digits == 3 || digits == 4) && (index + 1 + digits == length || !Checks.isIdentChar(line[index + 1 + digits]))) {
-                return true;
-            }
-        }
-        return false;
-    }
+	static bool hasToken(string line, string token) {
+		i64 length = line.length;
+		i64 tokenLen = token.length;
+		for (i64 index = 0; index + tokenLen <= length; index += 1) {
+			if (line.slice(index, index + tokenLen) != token) {
+				continue;
+			}
+			u8 before = index > 0 ? line.byteAt(index - 1) : ' ';
+			u8 after = index + tokenLen < length ? line.byteAt(index + tokenLen) : ' ';
+			if (!Checks.isIdentChar(before) && before != '.' && !Checks.isIdentChar(after)) {
+				return true;
+			}
+		}
+		return false;
+	}
 
-    class Vector<string> boundaryViolations(string path, string source) {
-        Vector<string> violations = [];
-        var stripped = Checks.stripStringsAndComments(source);
-        var lines = Strings.split(stripped, "\n");
-        for (int i = 0; i < lines.length; i++) {
-            var line = lines.get(i);
-            var trimmed = line.trim();
-            int lineNo = i + 1;
-            if (trimmed.startsWith("#include") || trimmed.startsWith("#define")) {
-                violations.push(f"{path}:{lineNo}: raw C preprocessor directive");
-                continue;
-            }
-            for keyword in ["extern", "struct", "typedef", "union", "NULL"] {
-                if (Checks.hasToken(line, keyword)) {
-                    violations.push(f"{path}:{lineNo}: raw C token '{keyword}'");
-                }
-            }
-            for call in ["malloc", "calloc", "realloc", "free", "strdup", "memcpy", "memset", "memcmp", "strcmp", "strncmp", "strlen"] {
-                if (Checks.hasCall(line, call)) {
-                    violations.push(f"{path}:{lineNo}: raw C call '{call}(...)'");
-                }
-            }
-            if (Checks.hasRawDataAccess(line)) {
-                violations.push(f"{path}:{lineNo}: raw .data backing pointer access");
-            }
-            if (Checks.hasLegacyOctal(line)) {
-                violations.push(f"{path}:{lineNo}: legacy C octal literal (use 0o...)");
-            }
-        }
-        return violations;
-    }
+	static bool hasCall(string line, string fn) {
+		i64 length = line.length;
+		i64 fnLen = fn.length;
+		for (i64 index = 0; index + fnLen < length; index += 1) {
+			if (line.slice(index, index + fnLen) != fn) {
+				continue;
+			}
+			u8 before = index > 0 ? line.byteAt(index - 1) : ' ';
+			if (Checks.isIdentChar(before) || before == '.') {
+				continue;
+			}
+			i64 cursor = index + fnLen;
+			while (cursor < length && (line.byteAt(cursor) == ' ' || line.byteAt(cursor) == '\t')) {
+				cursor += 1;
+			}
+			if (cursor < length && line.byteAt(cursor) == '(') {
+				return true;
+			}
+		}
+		return false;
+	}
 
-    public bool btrcBoundaries(Vector<string> paths) {
-        print(f"\nBTRC native boundaries: {paths.length} files");
-        Vector<string> violations = [];
-        for path in paths {
-            var absolute = PathTools.join(self.repository.root, path);
-            for violation in Checks.boundaryViolations(path, Path.readAll(absolute)) {
-                violations.push(violation);
-            }
-        }
-        for violation in violations { print(violation); }
-        if (!violations.isEmpty()) {
-            self.failures.push("BTRC native boundaries");
-            return false;
-        }
-        return true;
-    }
+	static bool hasRawDataAccess(string line) {
+		i64 length = line.length;
+		for (i64 index = 0; index + 5 <= length; index += 1) {
+			if (line.slice(index, index + 5) != ".data") {
+				continue;
+			}
+			u8 after = index + 5 < length ? line.byteAt(index + 5) : ' ';
+			if (Checks.isIdentChar(after)) {
+				continue;
+			}
+			if (index >= 4 && line.slice(index - 4, index) == "self" && (index == 4 || !Checks.isIdentChar(line.byteAt(index - 5)))) {
+				continue;
+			}
+			i64 cursor = index + 5;
+			while (cursor < length && (line.byteAt(cursor) == ' ' || line.byteAt(cursor) == '\t')) {
+				cursor += 1;
+			}
+			if (cursor < length && (line.byteAt(cursor) == '(' || line.byteAt(cursor) == '.')) {
+				continue;
+			}
+			return true;
+		}
+		return false;
+	}
 
-    public bool run(string name, string executable, Vector<string> arguments, bool quiet = false) {
-        if (!quiet) { print(f"\n{name}"); }
-        var result = ChildProcess.run(executable, arguments, cwd=self.repository.root,
-            stdout=quiet ? COMMAND_OUTPUT_SUPPRESS : COMMAND_OUTPUT_STREAM,
-            stderr=quiet ? COMMAND_OUTPUT_COLLECT : COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) {
-            self.failures.push(name);
-            if (quiet) { print(f"{name}: {result.stderr()}"); }
-        }
-        return result.ok();
-    }
-    // Ends the phase that was running and starts the next; lint closes with how long each took.
-    private void phase(string name) {
-        var now = MonotonicClock.milliseconds();
-        if (!self.phaseName.isEmpty()) { self.timings.push(f"{(now - self.phaseStarted + 500LL) / 1000LL}s {self.phaseName}"); }
-        self.phaseName = name;
-        self.phaseStarted = now;
-    }
-    // How many children run at once: half the processors, as each is one busy thread and lint runs beside other work.
-    private int workers() {
-        int processors = 0;
-        if (FileSystem.exists("/proc/cpuinfo")) {
-            for line in Strings.split(Path.readAll("/proc/cpuinfo"), "\n") {
-                if (line.startsWith("processor")) { processors++; }
-            }
-        }
-        return processors < 8 ? 4 : processors / 2;
-    }
-    class string words(Vector<string> command) {
-        Vector<string> quoted = [];
-        for word in command { quoted.push(ShellWords.quote(word)); }
-        return quoted.join(" ");
-    }
-    // Runs every shell line, `limit` at a time, and returns the indexes of those that did not exit 0. A line
-    // says where its own output goes.
-    private Vector<int> together(Vector<string> lines, int limit) {
-        Vector<int> failed = [];
-        Vector<BackgroundProcess> running = [];
-        Vector<int> owners = [];
-        int next = 0;
-        while (next < lines.length || !running.isEmpty()) {
-            while (next < lines.length && running.length < limit) {
-                running.push(BackgroundProcess.start("sh", ["-c", lines.get(next)], cwd=self.repository.root, killOnDrop=true));
-                owners.push(next);
-                next++;
-            }
-            Vector<BackgroundProcess> still = [];
-            Vector<int> stillOwners = [];
-            for (int index = 0; index < running.length; index++) {
-                if (running.get(index).running()) { still.push(running.get(index)); stillOwners.push(owners.get(index)); continue; }
-                if (running.get(index).code() != 0) { failed.push(owners.get(index)); }
-            }
-            if (still.length == running.length) { Timer.sleepMillis(20); }
-            running = still;
-            owners = stillOwners;
-        }
-        return failed;
-    }
-    private string head(string log) {
-        var said = FileSystem.exists(log) ? Path.readAll(log) : "";
-        return said.length > 65536 ? said.substring(0, 65536) : said;
-    }
-    // One child for each file. What a child prints is dropped (the compiler prints its whole IR); what it
-    // says on stderr is shown when it fails.
-    public void files(string name, string executable, Vector<string> arguments, Vector<string> paths) {
-        print(f"\n{name}: {paths.length} files");
-        var directory = PathTools.join(self.repository.root, "build/lint"); FileSystem.mkdirp(directory);
-        Vector<string> lines = [];
-        Vector<string> logs = [];
-        for (int index = 0; index < paths.length; index++) {
-            Vector<string> command = ["timeout", "300", executable];
-            for argument in arguments { command.push(argument); }
-            command.push(PathTools.join(self.repository.root, paths.get(index)));
-            var log = PathTools.join(directory, name.replace(" ", "-") + f"-{index}.log");
-            lines.push(f"exec {Checks.words(command)} > /dev/null 2> {ShellWords.quote(log)} < /dev/null");
-            logs.push(log);
-        }
-        var failed = self.together(lines, self.workers());
-        for (int index = 0; index < paths.length; index++) {
-            if (failed.contains(index)) { self.failures.push(paths.get(index)); print(paths.get(index) + ":\n" + self.head(logs.get(index))); }
-            else { FileSystem.removeIfExists(logs.get(index)); }
-        }
-    }
-    public void record(JSONValue diagnostics, string path, JSONValue errors, JSONValue warnings) {
-        for diagnostic in diagnostics.elements() {
-            diagnostic.set("path", JSONValue.makeString(path));
-            if (!diagnostic.has("severity") || diagnostic.get("severity").asInt() == 1) { errors.push(diagnostic); }
-            else { warnings.push(diagnostic); }
-        }
-    }
-    // `label` names the server log and the report; `known` are the files some run opens, so a diagnostic
-    // the server volunteers for one of them is left to the run that opens it.
-    public bool lsp(string server, string language, Vector<string> paths, string label = "", Vector<string>? known = null) {
-        if (label.isEmpty()) { label = language; }
-        FileSystem.mkdirp(PathTools.join(self.repository.root, "build/lint"));
-        var session = LspSession(server, language, self.repository.root, PathTools.join(self.repository.root, f"build/lint/{label}-server.log"));
-        var errors = JSONValue.makeArray(); var warnings = JSONValue.makeArray();
-        Vector<string> uris = [];
-        if (known != null) { for path in known { uris.push(LspSession.uri(PathTools.join(self.repository.root, path))); } }
-        int count = 0;
-        for path in paths {
-            var absolute = PathTools.join(self.repository.root, path);
-            uris.push(LspSession.uri(absolute));
-            self.record(session.diagnostics(absolute, language, Path.readAll(absolute)), path, errors, warnings);
-            count++;
-            if (count % 20 == 0) { print(f"{language} {count}/{paths.length}: {errors.length} errors"); }
-        }
-        session.finish();
-        for uri in session.workspace.keys() { if (!uris.contains(uri)) { self.record(session.workspace.get(uri), uri, errors, warnings); } }
-        var report = JSONValue.makeObject(); report.set("errors", errors); report.set("warnings", warnings);
-        Path.writeAll(PathTools.join(self.repository.root, f"build/lint/{label}-diagnostics.json"), report.document());
-        print(f"{language}: {paths.length} files, {errors.length} errors, {warnings.length} other diagnostics");
-        for error in errors.elements() { print(error.get("path").asString() + ": " + error.get("message").asString()); }
-        if (errors.length > 0) { self.failures.push(f"{language} workspace diagnostics"); }
-        return errors.length == 0;
-    }
-    // Every `count`th file, starting at `shard`: one server's share when the files are dealt out.
-    public bool lspShard(string server, string language, int shard, int count) {
-        self.repository.discover();
-        var all = self.repository.suffix("." + language);
-        Vector<string> mine = [];
-        for (int index = shard; index < all.length; index += count) { mine.push(all.get(index)); }
-        return self.lsp(server, language, mine, f"{language}-{shard}", all);
-    }
-    // A language server answers one file at a time, so the files are dealt out to several servers, each
-    // driven by a child of this program. Each child's report is build/lint/<language>-<shard>-diagnostics.json.
-    public bool lspTogether(string server, string language, int shards) {
-        print(f"\n{language} workspace diagnostics, {shards} servers");
-        var directory = PathTools.join(self.repository.root, "build/lint"); FileSystem.mkdirp(directory);
-        Vector<string> lines = [];
-        Vector<string> logs = [];
-        for (int shard = 0; shard < shards; shard++) {
-            var log = PathTools.join(directory, f"{language}-shard-{shard}.log");
-            lines.push(f"exec {Checks.words([self.program, \"lsp-shard\", server, language, f\"{shard}\", f\"{shards}\"])} > {ShellWords.quote(log)} 2>&1 < /dev/null");
-            logs.push(log);
-        }
-        var failed = self.together(lines, shards);
-        for (int shard = 0; shard < shards; shard++) {
-            var said = Strings.split(Path.readAll(logs.get(shard)).trim(), "\n");
-            if (failed.contains(shard)) { print(said.join("\n")); } else { print(said.get(said.length - 1)); }  // a passing server's last line is its count
-        }
-        if (!failed.isEmpty()) { self.failures.push(f"{language} workspace diagnostics"); }
-        return failed.isEmpty();
-    }
-    public bool builtinRegression(string server) {
-        FileSystem.mkdirp(PathTools.join(self.repository.root, "build/lint"));
-        var session = LspSession(server, "nix", self.repository.root, PathTools.join(self.repository.root, "build/lint/nix-regression-server.log"));
-        var valid = session.diagnostics(PathTools.join(self.repository.root, "build/lint/valid-builtins.nix"), "nix", "{ a = builtins.getFlake; b = builtins.parseFlakeRef; c = builtins.flakeRefToString; }\n");
-        var invalid = session.diagnostics(PathTools.join(self.repository.root, "build/lint/invalid-builtin.nix"), "nix", "builtins.getFlkae\n");
-        bool genuineError = false;
-        for diagnostic in invalid.elements() { if (diagnostic.get("code").asString() == "sema-primop-unknown") { genuineError = true; } }
-        session.finish();
-        if (valid.length != 0 || !genuineError) { self.failures.push("Nix builtin regression"); return false; }
-        print("PASS: flake builtins recognized; unknown builtin still diagnosed");
-        return true;
-    }
-    public int lint(bool full) {
-        self.repository.discover();
-        var nix = self.repository.suffix(".nix"); var btrc = self.repository.suffix(".btrc");
-        var shell = self.repository.shellScripts();
-        self.phase("source boundaries and Nix parser");
-        self.btrcBoundaries(btrc);
-        self.files("Nix parser", "nix-instantiate", ["--parse"], nix);
-        self.phase("BTRC compiler, one file at a time");
-        self.files("BTRC compiler", "btrcpy", ["--strict-imports", "--emit-ir"], btrc);
-        self.phase("other parsers and linters");
-        self.files("JavaScript parser", "node", ["--check"], self.repository.suffix(".js"));
-        self.files("Lua compiler", "luac", ["-p"], self.repository.suffix(".lua"));
-        var shellLint = ["--severity=error", "--shell=bash"]; for path in shell { shellLint.push(path); }
-        self.run("ShellCheck", "shellcheck", shellLint);
-        self.run("GitHub workflows", "actionlint", []);
-        for path in self.repository.suffix(".json") {
-            if (Path.readJSON(PathTools.join(self.repository.root, path)).isError()) { print(f"Invalid JSON: {path}"); self.failures.push(path); }
-        }
-        self.files("TOML parser", "taplo", ["check"], self.repository.suffix(".toml"));
-        self.files("YAML parser", "yq", ["eval", "."], self.repository.suffix(".yaml"));
-        self.files("YAML parser", "yq", ["eval", "."], self.repository.suffix(".yml"));
-        self.phase("Nix language server");
-        self.lsp("nixd", "nix", nix); self.builtinRegression("nixd");
-        self.phase("BTRC language server");
-        self.lspTogether("btrc-lsp", "btrc", self.workers() / 2);
-        if (full) {
-            self.phase("native programs and unit suites (btrc-build)");
-            self.run("Native programs and unit suites", "btrc-build", ["test", "unit"]);
-            self.phase("contract and native derivations (nix-build)");
-            // The unit suites that are flake checks are built by .github/ci/checks.sh, not here.
-            self.run("CI contracts, sleep helpers, gaming suites and native compilation", "nix-build", ["tests/ci", "tests/sleep-lock/helpers", "tests/gaming", ".github/ci/native.nix", "--no-out-link"]);
-            var coverage = ChildProcess.run("nix", ["eval", "--json", "--impure", "--expr", "(import ./.github/ci/native.nix {}).coveredSources"], cwd=self.repository.root);
-            var covered = JSONValue.parse(coverage.stdout());
-            Vector<string> actual = self.repository.suffix(".c"); for path in self.repository.suffix(".h") { actual.push(path); }
-            Vector<string> declared = []; for entry in covered.elements() { declared.push(entry.asString()); }
-            if (!coverage.ok() || !covered.isArray() || actual.sorted().join("\n") != declared.sorted().join("\n")) { self.failures.push("Native source coverage"); print("Native C/header inventory does not match .github/ci/native.nix"); }
-            var outputs = ChildProcess.run("nix", ["eval", "--json", "--impure", "--expr", "import ./.github/ci/outputs.nix (builtins.getFlake (\"git+file://\" + toString ./. + \"?shallow=1\"))"], cwd=self.repository.root);  // the git fetcher: a path copy trips on a socket under .git
-            var attributes = JSONValue.parse(outputs.stdout());
-            if (!outputs.ok() || !attributes.isArray()) { self.failures.push("Flake outputs"); print("Cannot list flake outputs:\n" + outputs.stderr()); }
-            else {  // one evaluator each bounds memory, four at a time
-                self.phase("flake outputs");
-                var directory = PathTools.join(self.repository.root, "build/lint");
-                Vector<string> names = [];
-                Vector<string> lines = [];
-                Vector<string> logs = [];
-                for attribute in attributes.elements() {
-                    var log = PathTools.join(directory, f"flake-output-{names.length}.log");
-                    names.push(attribute.asString());
-                    lines.push(f"exec {Checks.words(["nix", "eval", ".#" + attribute.asString()])} > /dev/null 2> {ShellWords.quote(log)} < /dev/null");
-                    logs.push(log);
-                }
-                print(f"\nFlake outputs: {names.length} evaluations");
-                var failed = self.together(lines, 4);
-                for (int index = 0; index < names.length; index++) {
-                    if (failed.contains(index)) { self.failures.push("Flake output " + names.get(index)); print(names.get(index) + ":\n" + self.head(logs.get(index))); }
-                    else { FileSystem.removeIfExists(logs.get(index)); }
-                }
-            }
-        }
-        self.phase("");
-        print("\nTime in each phase:");
-        for timing in self.timings { print("  " + timing); }
-        if (!self.failures.isEmpty()) { print("Failed checks: " + self.failures.join(", ")); return 1; }
-        print("All compiler and workspace error checks passed."); return 0;
-    }
+	static bool hasLegacyOctal(string line) {
+		i64 length = line.length;
+		for (i64 index = 0; index + 4 <= length; index += 1) {
+			if (line.byteAt(index) != '0') {
+				continue;
+			}
+			u8 before = index > 0 ? line.byteAt(index - 1) : ' ';
+			if (Checks.isIdentChar(before) || before == '.') {
+				continue;
+			}
+			i64 digits = 0;
+			while (index + 1 + digits < length && line.byteAt(index + 1 + digits) >= '0' && line.byteAt(index + 1 + digits) <= '7') {
+				digits += 1;
+			}
+			if ((digits == 3 || digits == 4) && (index + 1 + digits == length || !Checks.isIdentChar(line.byteAt(index + 1 + digits)))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public static Vector<string> boundaryViolations(string path, string source) {
+		Vector<string> violations = [];
+		string stripped = Checks.stripStringsAndComments(source);
+		Vector<string> lines = stripped.split("\n");
+		for (i64 i = 0; i < lines.length; i += 1) {
+			string line = lines[i];
+			string trimmed = line.trim();
+			i64 lineNo = i + 1;
+			if (trimmed.startsWith("#include") || trimmed.startsWith("#define")) {
+				violations.push(f"{path}:{lineNo}: raw C preprocessor directive");
+				continue;
+			}
+			for keyword in ["extern", "typedef", "union", "NULL"] {
+				if (Checks.hasToken(line, keyword)) {
+					violations.push(f"{path}:{lineNo}: raw C token '{keyword}'");
+				}
+			}
+			for call in ["malloc", "calloc", "realloc", "free", "strdup", "memcpy", "memset", "memcmp", "strcmp", "strncmp", "strlen"] {
+				if (Checks.hasCall(line, call)) {
+					violations.push(f"{path}:{lineNo}: raw C call '{call}(...)'");
+				}
+			}
+			if (Checks.hasRawDataAccess(line)) {
+				violations.push(f"{path}:{lineNo}: raw .data backing pointer access");
+			}
+			if (Checks.hasLegacyOctal(line)) {
+				violations.push(f"{path}:{lineNo}: legacy C octal literal (use 0o...)");
+			}
+		}
+		return violations;
+	}
+
+	public bool btrcBoundaries(Vector<string> paths) {
+		Console.print(f"\nBTRC native boundaries: {paths.length} files");
+		Vector<string> violations = [];
+		for path in paths {
+			string absolute = Path.join(self.repository.root, path);
+			for violation in Checks.boundaryViolations(path, File.readText(absolute)) {
+				violations.push(violation);
+			}
+		}
+		for violation in violations {
+			Console.print(violation);
+		}
+		if (!violations.isEmpty) {
+			self.failures.push("BTRC native boundaries");
+			return false;
+		}
+		return true;
+	}
+
+	public bool run(string name, string executable, Vector<string> arguments, bool quiet = false) {
+		if (!quiet) {
+			Console.print(f"\n{name}");
+		}
+		ShellResult result = Shell.runProgram(executable, arguments, cwd = self.repository.root, stream = !quiet);
+		if (!result.isOk) {
+			self.failures.push(name);
+			if (quiet) {
+				Console.print(f"{name}: {result.stderr}");
+			}
+		}
+		return result.isOk;
+	}
+
+	// Ends the phase that was running and starts the next; lint closes with how long each took.
+	private void phase(string name) {
+		i64 now = Clock.monotonicNanos() / CI_NANOS_PER_MS;
+		if (!self.phaseName.isEmpty) {
+			self.timings.push(f"{(now - self.phaseStarted + 500) / 1000}s {self.phaseName}");
+		}
+		self.phaseName = name;
+		self.phaseStarted = now;
+	}
+
+	private i64 workers() {
+		i64 processors = 0;
+		if (File.exists("/proc/cpuinfo")) {
+			for line in File.readText("/proc/cpuinfo").split("\n") {
+				if (line.startsWith("processor")) {
+					processors += 1;
+				}
+			}
+		}
+		return processors < 8 ? 4 : processors / 2;
+	}
+
+	static string words(Vector<string> command) {
+		Vector<string> quoted = [];
+		for word in command {
+			quoted.push(ShellWords.quote(word));
+		}
+		return string.join(quoted, " ");
+	}
+
+	// Runs every shell line, `limit` at a time, and returns the indexes of those that did not exit 0.
+	private Vector<i64> together(Vector<string> lines, i64 limit) {
+		Vector<i64> failed = [];
+		Vector<BackgroundChild> running = [];
+		Vector<i64> owners = [];
+		i64 next = 0;
+		try {
+			while (next < lines.length || !running.isEmpty) {
+				while (next < lines.length && running.length < limit) {
+					running.push(BackgroundChild.start("sh", ["-c", lines[next]], cwd = self.repository.root));
+					owners.push(next);
+					next += 1;
+				}
+				Vector<BackgroundChild> still = [];
+				Vector<i64> stillOwners = [];
+				for (i64 index = 0; index < running.length; index += 1) {
+					if (running[index].running()) {
+						still.push(running[index]);
+						stillOwners.push(owners[index]);
+						continue;
+					}
+					i32 code = running[index].code();
+					running[index].close();
+					if (code != 0) {
+						failed.push(owners[index]);
+					}
+				}
+				if (still.length == running.length) {
+					Clock.sleepMillis(20);
+				}
+				running = still;
+				owners = stillOwners;
+			}
+		} finally {
+			for child in running {
+				child.close();
+			}
+		}
+		return failed;
+	}
+
+	private string head(string log) {
+		string said = File.exists(log) ? File.readText(log) : "";
+		return said.length > 65536 ? said.slice(0, 65536) : said;
+	}
+
+	public void files(string name, string executable, Vector<string> arguments, Vector<string> paths) {
+		Console.print(f"\n{name}: {paths.length} files");
+		string directory = Path.join(self.repository.root, "build/lint");
+		Directory.createAll(directory);
+		Vector<string> lines = [];
+		Vector<string> logs = [];
+		for (i64 index = 0; index < paths.length; index += 1) {
+			Vector<string> command = ["timeout", "300", executable];
+			for argument in arguments {
+				command.push(argument);
+			}
+			command.push(Path.join(self.repository.root, paths[index]));
+			string log = Path.join(directory, name.replace(" ", "-") + f"-{index}.log");
+			lines.push(f"exec {Checks.words(command)} > /dev/null 2> {ShellWords.quote(log)} < /dev/null");
+			logs.push(log);
+		}
+		Vector<i64> failed = self.together(lines, self.workers());
+		for (i64 index = 0; index < paths.length; index += 1) {
+			if (failed.contains(index)) {
+				self.failures.push(paths[index]);
+				Console.print(paths[index] + ":\n" + self.head(logs[index]));
+			} else if (File.exists(logs[index])) {
+				File.remove(logs[index]);
+			}
+		}
+	}
+
+	public void record(JSONValue diagnostics, string path, Vector<JSONValue> errors, Vector<JSONValue> warnings) {
+		JSONNode list = JSON.view(diagnostics);
+		if (list.kind != JSONTapeKind.Array) {
+			return;
+		}
+		for diagnostic in list.items {
+			if (diagnostic.kind != JSONTapeKind.Object) {
+				continue;
+			}
+			Map<string, JSONValue> entry = {};
+			for field in diagnostic.fields {
+				entry[field.key] = field.value.value;
+			}
+			entry["path"] = JSONValue.Text(path);
+			i64 severity = diagnostic["severity"].integerOr(1);
+			if (severity == 1) {
+				errors.push(JSONValue.Object(entry));
+			} else {
+				warnings.push(JSONValue.Object(entry));
+			}
+		}
+	}
+
+	public bool lsp(string server, string language, Vector<string> paths, string label = "", Vector<string>? known = null) {
+		string resolvedLabel = label.isEmpty ? language : label;
+		Directory.createAll(Path.join(self.repository.root, "build/lint"));
+		LspSession session = LspSession(server, language, self.repository.root, Path.join(self.repository.root, f"build/lint/{resolvedLabel}-server.log"));
+		Vector<JSONValue> errors = [];
+		Vector<JSONValue> warnings = [];
+		Vector<string> uris = [];
+		if (known != null) {
+			for path in known {
+				uris.push(LspSession.uri(Path.join(self.repository.root, path)));
+			}
+		}
+		i64 count = 0;
+		for path in paths {
+			string absolute = Path.join(self.repository.root, path);
+			uris.push(LspSession.uri(absolute));
+			self.record(session.diagnostics(absolute, language, File.readText(absolute)), path, errors, warnings);
+			count += 1;
+			if (count % 20 == 0) {
+				Console.print(f"{language} {count}/{paths.length}: {errors.length} errors");
+			}
+		}
+		session.finish();
+		for uri, diag in session.workspace {
+			if (!uris.contains(uri)) {
+				self.record(diag, uri, errors, warnings);
+			}
+		}
+		Map<string, JSONValue> report = {};
+		report["errors"] = JSONValue.Array(errors);
+		report["warnings"] = JSONValue.Array(warnings);
+		File.writeText(Path.join(self.repository.root, f"build/lint/{resolvedLabel}-diagnostics.json"), JSON.stringify(JSONValue.Object(report), sortKeys = true, indent = 2) + "\n");
+		Console.print(f"{language}: {paths.length} files, {errors.length} errors, {warnings.length} other diagnostics");
+		for error in errors {
+			JSONNode view = JSON.view(error);
+			Console.print(view["path"].textOr("") + ": " + view["message"].textOr(""));
+		}
+		if (!errors.isEmpty) {
+			self.failures.push(f"{language} workspace diagnostics");
+		}
+		return errors.isEmpty;
+	}
+
+	public bool lspShard(string server, string language, i64 shard, i64 count) {
+		self.repository.discover();
+		Vector<string> all = self.repository.suffix("." + language);
+		Vector<string> mine = [];
+		for (i64 index = shard; index < all.length; index += count) {
+			mine.push(all[index]);
+		}
+		return self.lsp(server, language, mine, f"{language}-{shard}", all);
+	}
+
+	public bool lspTogether(string server, string language, i64 shards) {
+		Console.print(f"\n{language} workspace diagnostics, {shards} servers");
+		string directory = Path.join(self.repository.root, "build/lint");
+		Directory.createAll(directory);
+		Vector<string> lines = [];
+		Vector<string> logs = [];
+		for (i64 shard = 0; shard < shards; shard += 1) {
+			string log = Path.join(directory, f"{language}-shard-{shard}.log");
+			lines.push(f"exec {Checks.words([self.program, "lsp-shard", server, language, f"{shard}", f"{shards}"])} > {ShellWords.quote(log)} 2>&1 < /dev/null");
+			logs.push(log);
+		}
+		Vector<i64> failed = self.together(lines, shards);
+		for (i64 shard = 0; shard < shards; shard += 1) {
+			Vector<string> said = File.exists(logs[shard]) ? File.readText(logs[shard]).trim().split("\n") : [];
+			if (failed.contains(shard)) {
+				Console.print(string.join(said, "\n"));
+			} else if (!said.isEmpty) {
+				Console.print(said[said.length - 1]); // a passing server's last line is its count
+			}
+		}
+		if (!failed.isEmpty) {
+			self.failures.push(f"{language} workspace diagnostics");
+		}
+		return failed.isEmpty;
+	}
+
+	public bool builtinRegression(string server) {
+		Directory.createAll(Path.join(self.repository.root, "build/lint"));
+		LspSession session = LspSession(server, "nix", self.repository.root, Path.join(self.repository.root, "build/lint/nix-regression-server.log"));
+		JSONValue valid = session.diagnostics(Path.join(self.repository.root, "build/lint/valid-builtins.nix"), "nix", "{ a = builtins.getFlake; b = builtins.parseFlakeRef; c = builtins.flakeRefToString; }\n");
+		JSONValue invalid = session.diagnostics(Path.join(self.repository.root, "build/lint/invalid-builtin.nix"), "nix", "builtins.getFlkae\n");
+		bool genuineError = false;
+		JSONNode invalidView = JSON.view(invalid);
+		if (invalidView.kind == JSONTapeKind.Array) {
+			for diagnostic in invalidView.items {
+				if (diagnostic["code"].textOr("") == "sema-primop-unknown") {
+					genuineError = true;
+				}
+			}
+		}
+		session.finish();
+		i64 validCount = 0;
+		JSONNode validView = JSON.view(valid);
+		if (validView.kind == JSONTapeKind.Array) {
+			for ignored in validView.items {
+				validCount += 1;
+			}
+		}
+		if (validCount != 0 || !genuineError) {
+			self.failures.push("Nix builtin regression");
+			return false;
+		}
+		Console.print("PASS: flake builtins recognized; unknown builtin still diagnosed");
+		return true;
+	}
+
+	private Vector<string> btrcPackageDirs() {
+		Vector<string> packages = [];
+		for manifest in self.repository.suffix("btrc.toml") {
+			if (manifest.startsWith("tests/testkit/")) {
+				continue;
+			}
+			string dir = Path.parent(manifest);
+			if (dir.isEmpty) {
+				dir = ".";
+			}
+			if (!packages.contains(dir)) {
+				packages.push(dir);
+			}
+		}
+		packages.sort();
+		return packages;
+	}
+
+	public i32 lint(bool full) {
+		self.repository.discover();
+		Vector<string> nix = self.repository.suffix(".nix");
+		Vector<string> btrc = self.repository.suffix(".btrc");
+		Vector<string> shell = self.repository.shellScripts();
+		self.phase("source boundaries and Nix parser");
+		self.btrcBoundaries(btrc);
+		self.files("Nix parser", "nix-instantiate", ["--parse"], nix);
+		self.phase("BTRC packages and formatter");
+		Vector<string> fmtArgs = ["fmt", "--check"];
+		for path in btrc {
+			fmtArgs.push(path);
+		}
+		self.run("BTRC formatter", "btrc-build", fmtArgs);
+		self.files("BTRC package check", "btrc-build", ["check"], self.btrcPackageDirs());
+		self.phase("other parsers and linters");
+		self.files("JavaScript parser", "node", ["--check"], self.repository.suffix(".js"));
+		self.files("Lua compiler", "luac", ["-p"], self.repository.suffix(".lua"));
+		Vector<string> shellLint = ["--severity=error", "--shell=bash"];
+		for path in shell {
+			shellLint.push(path);
+		}
+		self.run("ShellCheck", "shellcheck", shellLint);
+		self.run("GitHub workflows", "actionlint", []);
+		for path in self.repository.suffix(".json") {
+			try {
+				JSON.parse(File.readText(Path.join(self.repository.root, path)));
+			} catch (IError ignored) {
+				Console.print(f"Invalid JSON: {path}");
+				self.failures.push(path);
+			}
+		}
+		self.files("TOML parser", "taplo", ["check"], self.repository.suffix(".toml"));
+		self.files("YAML parser", "yq", ["eval", "."], self.repository.suffix(".yaml"));
+		self.files("YAML parser", "yq", ["eval", "."], self.repository.suffix(".yml"));
+		self.phase("Nix language server");
+		self.lsp("nixd", "nix", nix);
+		self.builtinRegression("nixd");
+		if (full) {
+			self.phase("contract and native derivations (nix-build)");
+			// The unit suites that are flake checks are built by .github/ci/checks.sh, not here.
+			self.run("CI contracts, sleep helpers, gaming suites and native compilation", "nix-build", ["tests/ci", "tests/sleep-lock/helpers", "tests/gaming", ".github/ci/native.nix", "--no-out-link"]);
+			ShellResult coverage = Shell.runProgram("nix", ["eval", "--json", "--impure", "--expr", "(import ./.github/ci/native.nix {}).coveredSources"], cwd = self.repository.root);
+			Vector<string> actual = self.repository.suffix(".c");
+			for path in self.repository.suffix(".h") {
+				actual.push(path);
+			}
+			actual.sort();
+			Vector<string> declared = [];
+			bool validCoverage = coverage.isOk;
+			if (validCoverage) {
+				try {
+					JSONNode covered = JSON.read(coverage.stdout);
+					if (covered.kind != JSONTapeKind.Array) {
+						validCoverage = false;
+					} else {
+						for entry in covered.items {
+							declared.push(entry.text);
+						}
+					}
+				} catch (IError ignored) {
+					validCoverage = false;
+				}
+			}
+			declared.sort();
+			if (!validCoverage || string.join(actual, "\n") != string.join(declared, "\n")) {
+				self.failures.push("Native source coverage");
+				Console.print("Native C/header inventory does not match .github/ci/native.nix");
+			}
+			ShellResult outputs = Shell.runProgram("nix", ["eval", "--json", "--impure", "--expr", "import ./.github/ci/outputs.nix (builtins.getFlake (\"git+file://\" + toString ./. + \"?shallow=1\"))"], cwd = self.repository.root);
+			if (!outputs.isOk) {
+				self.failures.push("Flake outputs");
+				Console.print("Cannot list flake outputs:\n" + outputs.stderr);
+			} else {
+				JSONNode attributes = JSON.read(outputs.stdout);
+				if (attributes.kind != JSONTapeKind.Array) {
+					self.failures.push("Flake outputs");
+					Console.print("Cannot list flake outputs");
+				} else {
+					self.phase("flake outputs");
+					string directory = Path.join(self.repository.root, "build/lint");
+					Directory.createAll(directory);
+					Vector<string> names = [];
+					Vector<string> lines = [];
+					Vector<string> logs = [];
+					for attribute in attributes.items {
+						string attr = attribute.text;
+						string log = Path.join(directory, f"flake-output-{names.length}.log");
+						names.push(attr);
+						lines.push(f"exec {Checks.words(["nix", "eval", ".#" + attr])} > /dev/null 2> {ShellWords.quote(log)} < /dev/null");
+						logs.push(log);
+					}
+					Console.print(f"\nFlake outputs: {names.length} evaluations");
+					Vector<i64> failed = self.together(lines, 4);
+					for (i64 index = 0; index < names.length; index += 1) {
+						if (failed.contains(index)) {
+							self.failures.push("Flake output " + names[index]);
+							Console.print(names[index] + ":\n" + self.head(logs[index]));
+						} else if (File.exists(logs[index])) {
+							File.remove(logs[index]);
+						}
+					}
+				}
+			}
+		}
+		self.phase("");
+		Console.print("\nTime in each phase:");
+		for timing in self.timings {
+			Console.print("  " + timing);
+		}
+		if (!self.failures.isEmpty) {
+			Console.print("Failed checks: " + string.join(self.failures, ", "));
+			return 1;
+		}
+		Console.print("All compiler and workspace error checks passed.");
+		return 0;
+	}
 }

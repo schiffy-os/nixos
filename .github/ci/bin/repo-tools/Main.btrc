@@ -1,0 +1,53 @@
+//! Entrypoint for `repo-tools`: repository linting, LSP checks, and Nix binary cache publishing.
+
+import Library.System.{Directory, Env};
+import RepoTools.RawCi;
+import RepoTools.lib.{Checks, Publisher, Repository};
+
+i32 main(Vector<string> arguments) {
+	ciConfigureIO();
+	try {
+		Vector<string> args = arguments.length > 1 ? arguments.sliceFrom(1) : [];
+		string command = args.isEmpty ? "" : args[0];
+		Repository repository = Repository(Env.get("NIXOS_CONFIG_ROOT") || Directory.current());
+		Checks checks = Checks(repository);
+		if (command == "lint") {
+			return checks.lint(!args.contains("--sources-only"));
+		}
+		if (command == "publish") {
+			return CachePublisher(repository.root).run(args);
+		}
+		if (command == "lsp") {
+			if (args.length < 3) {
+				throw Error("lsp requires SERVER LANGUAGE [FILE...]");
+			}
+			string server = args[1];
+			string language = args[2];
+			Vector<string> paths = [];
+			for (i64 i = 3; i < args.length; i += 1) {
+				paths.push(args[i]);
+			}
+			if (paths.isEmpty) {
+				repository.discover();
+				paths = repository.suffix(language == "nix" ? ".nix" : ".btrc");
+			}
+			return checks.lsp(server, language, paths) ? 0 : 1;
+		}
+		if (command == "lsp-shard") { // one server's share of a language's files; lint starts these
+			if (args.length < 5) {
+				throw Error("lsp-shard requires SERVER LANGUAGE SHARD COUNT");
+			}
+			i64 shard = args[3].parseI64() || 0;
+			i64 count = args[4].parseI64() || 1;
+			return checks.lspShard(args[1], args[2], shard, count) ? 0 : 1;
+		}
+		if (command == "nix-builtins") {
+			return checks.builtinRegression(args.length > 1 ? args[1] : "nixd") ? 0 : 1;
+		}
+		Console.print("Usage: repo-tools lint [--sources-only] | lsp SERVER LANGUAGE [FILE...] | nix-builtins [SERVER] | publish [OPTIONS]");
+		return command == "--help" ? 0 : 1;
+	} catch (IError error) {
+		Console.printError(f"repo-tools: {error.message()}");
+		return 1;
+	}
+}

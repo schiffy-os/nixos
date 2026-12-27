@@ -31,7 +31,7 @@ jobs:
             extra-trusted-public-keys = ${{ vars.NIXOS_CACHE_PUBLIC_KEY }}
       - name: compiler and workspace errors
         if: ${{ !contains(fromJSON(needs.local.outputs.passed), 'local/linux-x86_64/lint') }}
-        run: nix develop -c sh -c 'btrc-build task testkit && btrc-build task steam-package && btrc-build task lint'
+        run: nix-shell .github/ci/tools.nix -A shell --run 'repo-tools lint'
       - name: run every check
         if: ${{ !contains(fromJSON(needs.local.outputs.passed), 'local/linux-x86_64/checks') }}
         run: .github/ci/checks.sh

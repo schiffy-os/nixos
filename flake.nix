@@ -10,14 +10,14 @@
     lanzaboote = { url = "github:nix-community/lanzaboote"; inputs.nixpkgs.follows = "nixpkgs"; };
     jovian = { url = "github:Jovian-Experiments/Jovian-NixOS"; inputs.nixpkgs.follows = "nixpkgs"; };
     btrc = { url = "github:btr-apps/btrc"; };  # its own nixpkgs: cross-platform toolchain cached on Linux and Darwin
-    btrci = { url = "github:btr-apps/btrci"; inputs.btrc.follows = "btrc"; };
+    btrci = { url = "github:btr-apps/btrci"; };
     steam-cli = { url = "github:schiffy-gaming/steam-cli"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };  # the Steam BTRC package the steam tools depend on
     deckpad = { url = "github:schiffy-gaming/deckpad"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };
-    btrvpn = { url = "github:btr-apps/btrvpn"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };
-    btrdrive = { url = "github:btr-apps/btrdrive"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };
+    btrvpn = { url = "github:btr-apps/btrvpn"; inputs.nixpkgs.follows = "nixpkgs"; };
+    btrdrive = { url = "github:btr-apps/btrdrive"; inputs.nixpkgs.follows = "nixpkgs"; };
     immutability = { url = "github:schiffy-os/immutability"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };
     proton = { url = "github:schiffy-gaming/proton"; inputs.btrc.follows = "btrc"; };  # its own nixpkgs: a package-set update here must not rebuild Wine
-    btremu = { url = "github:btr-apps/btremu"; inputs.btrc.follows = "btrc"; inputs.steam-cli.follows = "steam-cli"; };  # its own nixpkgs: package-set updates here must not rebuild or break local emulators
+    btremu = { url = "github:btr-apps/btremu"; };  # its own nixpkgs: package-set updates here must not rebuild or break local emulators
     night-curtain = { url = "github:schiffy-misc/night-curtain"; inputs.btrc.follows = "btrc"; };
     logitech-trueforce = { url = "github:mescon/logitech-trueforce-linux-driver"; inputs.nixpkgs.follows = "nixpkgs"; };
   };

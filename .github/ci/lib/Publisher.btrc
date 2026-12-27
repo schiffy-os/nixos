@@ -1,86 +1,171 @@
-import Library.System.Terminal.Console;
-import Library.System.CLI;
-import Library.System.FileSystem;
-import Library.System.Platform;
-import Library.System.Process;
+//! Builds, signs, and publishes local Nix binary cache closures declared in `.github/ci/targets.nix`.
 
-class CachePublisher {
-    public string root;
-    public CachePublisher(string root) { self.root = root; }
+import Library.Core.Data.{JSON, JSONNode, JSONTape};
+import Library.System.{Directory, Env, File, Path};
+import NixosSupport.Shell;
+import RepoTools.RawCi;
 
-    public string command(Vector<string> arguments, string input = "", bool stream = false) {
-        var result = ChildProcess.run("nix", arguments, cwd=self.root, stdinData=input,
-            stdout=stream ? COMMAND_OUTPUT_STREAM : COMMAND_OUTPUT_COLLECT, stderr=COMMAND_OUTPUT_STREAM);
-        if (!result.ok()) { throw "Nix cache command failed"; }
-        return result.stdout().trim();
-    }
-    class Vector<string> attributes(JSONValue targets, string system, bool all) {
-        Vector<string> result = [];
-        var values = targets.get("local");
-        if (!all) {
-            values = JSONValue.makeArray();
-            for entry in targets.get("systems").elements() {
-                if (entry.get("system").asString() == system) { values = entry.get("attrs"); break; }
-            }
-        }
-        for value in values.elements() { result.push(value.asString()); }
-        return result;
-    }
-    class string expand(string path) {
-        if (path == "~") { return Environment.get("HOME", ""); }
-        if (path.startsWith("~/")) { return PathTools.join(Environment.get("HOME", ""), path.substring(2, path.length - 2)); }
-        return PathTools.absolute(path);
-    }
-    public string key(string path, string name) {
-        if (!FileSystem.exists(path)) {
-            FileSystem.mkdirp(PathTools.dirname(path));
-            var secret = self.command(["key", "generate-secret", "--key-name", name]);
-            if (!ciWriteSigningKey(path, f"{secret}\n")) { throw "Cannot exclusively create cache signing key"; }
-            Console.error(f"publish: generated {path} — keep a copy");
-        }
-        return self.command(["key", "convert-secret-to-public"], Path.readAll(path));
-    }
-    public int run(CLIArgs args) {
-        bool all = false;
-        var directory = "~/.cache/nix-cache"; var keyPath = "~/.config/nix/nixos-cache-1.key";
-        Vector<string> requested = [];
-        for (int i = 1; i < args.length; i++) {
-            var value = args.get(i);
-            if (value == "--") { for (int rest = i + 1; rest < args.length; rest++) { requested.push(args.get(rest)); } break; }
-            if (value == "--all") { all = true; }
-            else if (value == "--dir") { directory = args.require(++i, "--dir requires a directory"); }
-            else if (value == "--key") { keyPath = args.require(++i, "--key requires a file"); }
-            else if (value.startsWith("--dir=")) { directory = value.substring(6, value.length - 6); }
-            else if (value.startsWith("--key=")) { keyPath = value.substring(6, value.length - 6); }
-            else if (value == "--help" || value == "-h") {
-                print("Usage: repo-tools publish [--all] [--dir DIR] [--key FILE] [ATTR...]"); return 0;
-            } else if (value.startsWith("--")) { throw f"Unknown publish option: {value}"; }
-            else { requested.push(value); }
-        }
-        var targets = JSONValue.parse(self.command(["eval", "--json", "--file", PathTools.join(self.root, ".github/ci/targets.nix")]));
-        if (!targets.isObject()) { throw "Invalid cache target configuration"; }
-        var system = self.command(["eval", "--raw", "--impure", "--expr", "builtins.currentSystem"]);
-        var publicKey = self.key(CachePublisher.expand(keyPath), targets.get("cache").get("name").asString());
-        var declared = targets.get("cache").get("publicKey").asString();
-        if (!declared.isEmpty() && declared != publicKey) { Console.error(f"publish: this key is {publicKey} but .github/ci/targets.nix declares {declared}"); }
-        var wanted = requested.isEmpty() ? CachePublisher.attributes(targets, system, all) : requested;
-        if (wanted.isEmpty()) { throw f".github/ci/targets.nix names nothing for {system}"; }
-        directory = CachePublisher.expand(directory); FileSystem.mkdirp(directory);
-        for attr in wanted {
-            Console.error(f"publish: {system}#{attr}");
-            var built = Strings.split(self.command(["build", "--no-link", "--print-out-paths", self.root + "#" + attr]), "\n");
-            var sign = ["store", "sign", "--key-file", CachePublisher.expand(keyPath), "--recursive"];
-            var copy = ["copy", "--to", f"file://{directory}?compression=zstd"];
-            for path in built { if (!path.isEmpty()) { sign.push(path); copy.push(path); } }
-            if (copy.length == 3) { throw f"Build returned no output paths for {attr}"; }
-            self.command(sign, stream=true); self.command(copy, stream=true);
-        }
-        int served = 0; for name in FileSystem.listDir(directory) { if (name.endsWith(".narinfo")) { served++; } }
-        var host = ciHostname();
-        if (host == null) { throw "Cannot read local hostname"; }
-        print(f"publish: {directory} holds {served} paths. Serve it with btrc-build task cache-serve.");
-        print(f"  settings.nix.substituters = [ \"http://{host}.local:8080\" ];");
-        print(f"  settings.nix.trustedPublicKeys = [ \"{publicKey}\" ];");
-        return 0;
-    }
+/// Builds and signs flake cache targets into a local `file://` binary cache directory.
+public class CachePublisher {
+	public string root;
+
+	public CachePublisher(string root) {
+		self.root = root;
+	}
+
+	public string command(Vector<string> arguments, string? input = null, bool stream = false) {
+		ShellResult result = Shell.runProgram(
+			"nix",
+			arguments,
+			stdinData = input == null ? null : input.toBytes(),
+			cwd = self.root,
+			stream = stream,
+		);
+		if (!result.isOk) {
+			throw Error("Nix cache command failed");
+		}
+		return result.trimmed();
+	}
+
+	public static Vector<string> attributes(JSONValue targets, string system, bool all) {
+		Vector<string> result = [];
+		JSONNode view = JSON.view(targets);
+		if (all) {
+			if (view["local"].kind == JSONTapeKind.Array) {
+				for value in view["local"].items {
+					if (value.kind == JSONTapeKind.Text) {
+						result.push(value.text);
+					}
+				}
+			}
+			return result;
+		}
+		if (view["systems"].kind == JSONTapeKind.Array) {
+			for entry in view["systems"].items {
+				if (entry["system"].textOr("") == system && entry["attrs"].kind == JSONTapeKind.Array) {
+					for value in entry["attrs"].items {
+						if (value.kind == JSONTapeKind.Text) {
+							result.push(value.text);
+						}
+					}
+					break;
+				}
+			}
+		}
+		return result;
+	}
+
+	public static string expand(string path) {
+		string home = Env.get("HOME") || "";
+		if (path == "~") {
+			return home;
+		}
+		if (path.startsWith("~/")) {
+			return Path.join(home, path.sliceFrom(2));
+		}
+		return path.startsWith("/") ? path : Path.join(Directory.current(), path);
+	}
+
+	public string key(string path, string name) {
+		if (!File.exists(path)) {
+			Directory.createAll(Path.parent(path));
+			string secret = self.command(["key", "generate-secret", "--key-name", name]);
+			if (!ciWriteSigningKey(path, f"{secret}\n")) {
+				throw Error("Cannot exclusively create cache signing key");
+			}
+			Console.printError(f"publish: generated {path} - keep a copy");
+		}
+		return self.command(["key", "convert-secret-to-public"], File.readText(path));
+	}
+
+	public i32 run(Vector<string> args) {
+		bool all = false;
+		string directory = "~/.cache/nix-cache";
+		string keyPath = "~/.config/nix/nixos-cache-1.key";
+		Vector<string> requested = [];
+		for (i64 i = 1; i < args.length; i += 1) {
+			string value = args[i];
+			if (value == "--") {
+				for (i64 rest = i + 1; rest < args.length; rest += 1) {
+					requested.push(args[rest]);
+				}
+				break;
+			}
+			if (value == "--all") {
+				all = true;
+			} else if (value == "--dir") {
+				i += 1;
+				if (i >= args.length) {
+					throw Error("--dir requires a directory");
+				}
+				directory = args[i];
+			} else if (value == "--key") {
+				i += 1;
+				if (i >= args.length) {
+					throw Error("--key requires a file");
+				}
+				keyPath = args[i];
+			} else if (value.startsWith("--dir=")) {
+				directory = value.sliceFrom(6);
+			} else if (value.startsWith("--key=")) {
+				keyPath = value.sliceFrom(6);
+			} else if (value == "--help" || value == "-h") {
+				Console.print("Usage: repo-tools publish [--all] [--dir DIR] [--key FILE] [ATTR...]");
+				return 0;
+			} else if (value.startsWith("--")) {
+				throw Error(f"Unknown publish option: {value}");
+			} else {
+				requested.push(value);
+			}
+		}
+		JSONValue targets = JSON.parse(self.command(["eval", "--json", "--file", Path.join(self.root, ".github/ci/targets.nix")]));
+		if (JSON.asObject(targets) == null) {
+			throw Error("Invalid cache target configuration");
+		}
+		string system = self.command(["eval", "--raw", "--impure", "--expr", "builtins.currentSystem"]);
+		JSONNode targetView = JSON.view(targets);
+		string expandedKey = CachePublisher.expand(keyPath);
+		string publicKey = self.key(expandedKey, targetView["cache"]["name"].text);
+		string declared = targetView["cache"]["publicKey"].textOr("");
+		if (!declared.isEmpty && declared != publicKey) {
+			Console.printError(f"publish: this key is {publicKey} but .github/ci/targets.nix declares {declared}");
+		}
+		Vector<string> wanted = requested.isEmpty ? CachePublisher.attributes(targets, system, all) : requested;
+		if (wanted.isEmpty) {
+			throw Error(f".github/ci/targets.nix names nothing for {system}");
+		}
+		directory = CachePublisher.expand(directory);
+		Directory.createAll(directory);
+		for attr in wanted {
+			Console.printError(f"publish: {system}#{attr}");
+			Vector<string> built = self.command(["build", "--no-link", "--print-out-paths", self.root + "#" + attr]).split("\n");
+			Vector<string> sign = ["store", "sign", "--key-file", expandedKey, "--recursive"];
+			Vector<string> copy = ["copy", "--to", f"file://{directory}?compression=zstd"];
+			for path in built {
+				if (!path.isEmpty) {
+					sign.push(path);
+					copy.push(path);
+				}
+			}
+			if (copy.length == 3) {
+				throw Error(f"Build returned no output paths for {attr}");
+			}
+			self.command(sign, null, true);
+			self.command(copy, null, true);
+		}
+		i64 served = 0;
+		for entry in Directory.list(directory) {
+			if (entry.name.endsWith(".narinfo")) {
+				served += 1;
+			}
+		}
+		string? host = ciHostname();
+		if (host == null) {
+			throw Error("Cannot read local hostname");
+		}
+		Console.print(f"publish: {directory} holds {served} paths.");
+		Console.print(f"  settings.nix.substituters = [ \"http://{host}.local:8080\" ];");
+		Console.print(f"  settings.nix.trustedPublicKeys = [ \"{publicKey}\" ];");
+		return 0;
+	}
 }
