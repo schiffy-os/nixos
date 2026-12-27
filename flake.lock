@@ -120,8 +120,7 @@
         "emulator-ryujinx": "emulator-ryujinx",
         "esde": "esde",
         "nixpkgs": [
-          "btrc-v1",
-          "nixpkgs"
+          "nixpkgs-btremu"
         ],
         "renderer": "renderer",
         "retroarch": "retroarch",
@@ -919,6 +918,22 @@
         "type": "github"
       }
     },
+    "nixpkgs-btremu": {
+      "locked": {
+        "lastModified": 1796171705,
+        "narHash": "sha256-I9pn9wdXH4dhwQGMhbLLtUeVp1t4Rh1Y9s1PMA6SPaY=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "38ecf12a383071a988ae94e929e06447d74a34e4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "38ecf12a383071a988ae94e929e06447d74a34e4",
+        "type": "github"
+      }
+    },
     "nixpkgs-darwin": {
       "locked": {
         "lastModified": 1796171705,
@@ -1167,6 +1182,7 @@
         "night-curtain": "night-curtain",
         "nix-darwin": "nix-darwin",
         "nixpkgs": "nixpkgs_4",
+        "nixpkgs-btremu": "nixpkgs-btremu",
         "nixpkgs-darwin": "nixpkgs-darwin_3",
         "plasma-manager": "plasma-manager",
         "proton": "proton",
