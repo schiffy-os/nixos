@@ -19,7 +19,7 @@
     btrdrive = { url = "github:btr-apps/btrdrive"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc-v1"; };
     immutability = { url = "github:schiffy-os/immutability"; inputs.nixpkgs.follows = "nixpkgs"; inputs.btrc.follows = "btrc"; };
     proton = { url = "github:schiffy-gaming/proton"; inputs.btrc.follows = "btrc"; };  # its own nixpkgs: a package-set update here must not rebuild Wine
-    btremu = { url = "github:btr-apps/btremu"; inputs.btrc.follows = "btrc-v1"; inputs.steam-cli.follows = "steam-cli-v1"; };  # its own nixpkgs: package-set updates here must not rebuild or break local emulators
+    btremu = { url = "github:btr-apps/btremu"; inputs.nixpkgs.follows = "btrc-v1/nixpkgs"; inputs.btrc.follows = "btrc-v1"; inputs.steam-cli.follows = "steam-cli-v1"; };  # pinned to btrc-v1's nixpkgs: package-set updates here must not rebuild or break local emulators
     night-curtain = { url = "github:schiffy-misc/night-curtain"; inputs.btrc.follows = "btrc"; };
     logitech-trueforce = { url = "github:mescon/logitech-trueforce-linux-driver"; inputs.nixpkgs.follows = "nixpkgs"; };
   };

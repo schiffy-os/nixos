@@ -119,7 +119,10 @@
         "emulator-ppsspp": "emulator-ppsspp",
         "emulator-ryujinx": "emulator-ryujinx",
         "esde": "esde",
-        "nixpkgs": "nixpkgs_4",
+        "nixpkgs": [
+          "btrc-v1",
+          "nixpkgs"
+        ],
         "renderer": "renderer",
         "retroarch": "retroarch",
         "steam-cli": [
@@ -998,22 +1001,6 @@
     },
     "nixpkgs_4": {
       "locked": {
-        "lastModified": 1796087880,
-        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "nixos-unstable",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
-    "nixpkgs_5": {
-      "locked": {
         "lastModified": 1798271609,
         "narHash": "sha256-RyqXT19cGiIB62mtaHsO+FqelbvC+LbF0q211xQyCxY=",
         "owner": "NixOS",
@@ -1028,7 +1015,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_6": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1796087880,
         "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
@@ -1094,7 +1081,7 @@
         "btrc": [
           "btrc"
         ],
-        "nixpkgs": "nixpkgs_6"
+        "nixpkgs": "nixpkgs_5"
       },
       "locked": {
         "lastModified": 1798388200,
@@ -1179,7 +1166,7 @@
         "logitech-trueforce": "logitech-trueforce",
         "night-curtain": "night-curtain",
         "nix-darwin": "nix-darwin",
-        "nixpkgs": "nixpkgs_5",
+        "nixpkgs": "nixpkgs_4",
         "nixpkgs-darwin": "nixpkgs-darwin_3",
         "plasma-manager": "plasma-manager",
         "proton": "proton",
