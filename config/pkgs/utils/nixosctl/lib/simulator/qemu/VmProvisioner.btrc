@@ -22,7 +22,7 @@ public class VmProvisioner {
 		self.state = state;
 	}
 
-	static string keyCodeFor(string character) {
+	public static string keyCodeFor(string character) {
 		if ("abcdefghijklmnopqrstuvwxyz".contains(character)) {
 			return character;
 		}
@@ -44,7 +44,7 @@ public class VmProvisioner {
 		return "";
 	}
 
-	static Vector<string> keyCodesFor(string text) {
+	public static Vector<string> keyCodesFor(string text) {
 		Vector<string> codes = [];
 		for (i64 i = 0; i < text.length; i += 1) {
 			string code = VmProvisioner.keyCodeFor(text.slice(i, i + 1));

@@ -1,0 +1,8 @@
+[package]
+name = "HostPickerTests"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosCtlLib = { path = "../../config/pkgs/utils/nixosctl/lib" }
+NixosSupport = { path = "../../config/lib/support" }
+Testkit = { path = "../testkit" }

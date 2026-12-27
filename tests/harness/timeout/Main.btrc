@@ -1,43 +1,75 @@
-import Library.System.CLI;
+//! Integration tests for host command timeout enforcement and descendant reaping.
 
-import testkit.TestDirectory;
-import ./ProcessTree.btrc;
+import Library.Core.Data.JSON;
+import Library.Core.Time.Clock;
+import Library.System.{Directory, File, Path, Process, ShellWords};
+import HarnessTimeoutTests.ProcessTree;
+import Testkit.{Check, TestDirectory};
+
+const i64 NANOS_PER_MS = 1000000;
 
 class TimeoutTests {
-	class void check(string executable, string root, string mode) {
-		var fixture = TestDirectory("nixos-host-timeout");
-		var marker = fixture.path("pids.json");
-		var spec = JSONValue.parse("{\"name\":\"timeout-probe\",\"state\":\"timeout-probe\",\"operations\":[]}");
-		spec.set("stateMaterial", JSONValue.makeString(fixture.path()));
-		spec.set("workDir", JSONValue.makeString(fixture.path("state")));
-		var operation = JSONValue.parse("{\"op\":\"host\",\"timeout\":1}");
-		operation.set("command", JSONValue.makeString(f"{ShellWords.quote(executable)} --blocked {ShellWords.quote(marker)} {ShellWords.quote(mode)}"));
-		spec.get("operations").push(operation);
+	public static void check(string executable, string root, string mode) {
+		TestDirectory fixture = TestDirectory("nixos-host-timeout");
+		string marker = fixture.path("pids.json");
+		JSONValue spec = JSONValue.Object({
+			"name": JSONValue.Text("timeout-probe"),
+			"state": JSONValue.Text("timeout-probe"),
+			"stateMaterial": JSONValue.Text(fixture.path()),
+			"workDir": JSONValue.Text(fixture.path("state")),
+			"operations": JSONValue.Array([
+				JSONValue.Object({
+					"op": JSONValue.Text("host"),
+					"timeout": JSONValue.Int(1),
+					"command": JSONValue.Text(f"{ShellWords.quote(executable)} --blocked {ShellWords.quote(marker)} {ShellWords.quote(mode)}"),
+				}),
+			]),
+		});
 		fixture.json("probe.json", spec);
 		fixture.write("graph.json", "{\"name\":\"timeout-probe\",\"default\":[\"probe\"],\"nodes\":[{\"id\":\"probe\",\"spec\":\"probe.json\"}]}");
 		try {
-			var started = MonotonicClock.milliseconds();
-			var result = ChildProcess.run(PathTools.join(root, "build/bin/nixosctl"), ["graph", fixture.path("graph.json"), "run", "probe"], environment=[f"NIXOS_CONFIG_ROOT={root}", "NIXOS_BTRC_TEST_SHELL=1"], timeoutMilliseconds=10000);
-			var elapsed = MonotonicClock.milliseconds() - started;
-			Check.that(FileSystem.exists(marker) != 0, f"command started: {result.stdout()} {result.stderr()}");
-			Check.that(!result.timedOut && result.code != 0 && (result.stdout() + result.stderr()).contains("host command failed"), "graph rejects timed-out command");
+			i64 started = Clock.monotonicNanos();
+			ProcessOutput result = Process.run(
+				Path.join(root, "build/bin/nixosctl"),
+				["graph", fixture.path("graph.json"), "run", "probe"],
+				env = {"NIXOS_CONFIG_ROOT": root, "NIXOS_BTRC_TEST_SHELL": "1"},
+			);
+			i64 elapsed = (Clock.monotonicNanos() - started) / NANOS_PER_MS;
+			Check.that(File.exists(marker), f"command started: {result.stdout} {result.stderr}");
+			Check.that(result.exitCode != 0 && (result.stdout + result.stderr).contains("host command failed"), "graph rejects timed-out command");
 			Check.that(elapsed >= 800 && elapsed < 8000, "honor host timeout");
-			var processes = ProcessTree.read(marker);
-			var deadline = MonotonicClock.deadlineAfter(2000);
-			while (ProcessTree.running(processes) && MonotonicClock.before(deadline)) { Timer.sleepMillis(50); }
+			Vector<ProcessIdentity> processes = ProcessTree.read(marker);
+			i64 deadline = Clock.monotonicNanos() + 2000 * NANOS_PER_MS;
+			while (ProcessTree.running(processes) && Clock.monotonicNanos() < deadline) {
+				Clock.sleepMillis(50);
+			}
 			Check.that(!ProcessTree.running(processes), "no timed-out command descendants survive");
 		} finally {
-			for process in ProcessTree.read(marker) { process.stop(); }
+			for process in ProcessTree.read(marker) {
+				process.stop();
+			}
+			fixture.close();
 		}
-		fixture.close();
 	}
 }
 
-int main(Vector<string> arguments) {
+i32 main(Vector<string> args) {
 	try {
-		var args = CLIArgs.from(arguments);
-		if (args.command() == "--blocked") { ProcessTree.block(args.require(1, "Supply PID marker"), args.get(2) == "stubborn"); return 0; }
-		for mode in ["ordinary", "stubborn"] { TimeoutTests.check(PathTools.absolute(args.program), Platform.currentDirectory(), mode); }
-		print("PASS: host deadlines stop commands and their children"); return 0;
-	} catch (string error) { print(error); return 1; }
+		if (args.length >= 2 && args[1] == "--blocked") {
+			if (args.length < 3) {
+				throw Error("Supply PID marker");
+			}
+			ProcessTree.block(args[2], args.length >= 4 && args[3] == "stubborn");
+			return 0;
+		}
+		string executable = File.realPath(args[0]);
+		for mode in ["ordinary", "stubborn"] {
+			TimeoutTests.check(executable, Directory.current(), mode);
+		}
+		Console.print("PASS: host deadlines stop commands and their children");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
 }

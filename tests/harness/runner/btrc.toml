@@ -1,0 +1,7 @@
+[package]
+name = "HarnessRunnerTests"
+stdlib = ["Library.Core", "Library.Net", "Library.System"]
+
+[dependencies]
+NixosSupport = { path = "../../../config/lib/support" }
+Testkit = { path = "../../testkit" }

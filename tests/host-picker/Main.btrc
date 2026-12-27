@@ -1,47 +1,78 @@
-import Library.System.CLI;
-import Library.System.Platform;
+//! Integration tests for `Interactive.askHostPath` against real and fixture flake host registries.
 
-import testkit.TestDirectory;
-import ../../config/pkgs/utils/nixosctl/lib/core/Interactive.btrc;
+import Library.Core.Data.{JSON, JSONNode};
+import Library.System.{Directory, File, Path, Process};
+import NixosCtlLib.core.Interactive;
+import NixosSupport.Shell;
+import Testkit.{Check, TestDirectory};
 
 class HostPickerTests {
 	private string picker;
-	public HostPickerTests(string picker) { self.picker = picker; }
 
-	private ExecResult select(string root, string input) { return ChildProcess.run(self.picker, ["--picker", PathTools.join(root, "config/hosts")], stdinData=input, timeoutMilliseconds=30000); }
+	public HostPickerTests(string picker) {
+		self.picker = picker;
+	}
+
+	private ShellResult select(string root, string input) {
+		return Shell.runProgram(self.picker, ["--picker", Path.join(root, "config/hosts")], stdinData = input.toBytes());
+	}
 
 	public void check(string root) {
-		var registry = Check.exited(ChildProcess.run("nix", ["--extra-experimental-features", "nix-command flakes", "eval", "--json", f"{root}#lib.hosts"], timeoutMilliseconds=60000));
-		var hosts = JSONValue.parse(registry.stdout()).elements();
-		Check.that(!hosts.isEmpty(), "nonempty host registry");
-		for (int index = 0; index < hosts.length; index++) {
-			var host = hosts.get(index);
-			Check.that(host.get("system").asString().endsWith("-linux"), "only Linux hosts in picker");
-			var expected = PathTools.join(PathTools.join(root, "config/hosts"), host.get("path").asString());
-			var result = Check.exited(self.select(root, f"{index + 1}\n"));
-			Check.that(result.stdout().contains(f"SELECTED={expected}") && FileSystem.isFile(expected), "select registered host");
+		ProcessOutput registry = Check.exited(Process.run("nix", ["--extra-experimental-features", "nix-command flakes", "eval", "--json", f"{root}#lib.hosts"]));
+		JSONNode hosts = JSON.read(registry.stdout);
+		Check.that(hosts.items.length > 0, "nonempty host registry");
+		i64 index = 0;
+		string firstPath = "";
+		for host in hosts.items {
+			string hostSystem = host["system"].text;
+			string relPath = host["path"].text;
+			if (index == 0) {
+				firstPath = relPath;
+			}
+			Check.that(hostSystem.endsWith("-linux"), "only Linux hosts in picker");
+			string expected = Path.join(Path.join(root, "config/hosts"), relPath);
+			ShellResult result = self.select(root, f"{index + 1}\n");
+			Check.that(result.isOk, f"picker exited {result.code}: {result.stderr}");
+			Check.that(result.stdout.contains(f"SELECTED={expected}") && File.exists(expected) && File.info(expected).isFile, "select registered host");
+			index += 1;
 		}
-		var expected = PathTools.join(PathTools.join(root, "config/hosts"), hosts.get(0).get("path").asString());
-		Check.that(Check.exited(self.select(root, "999\n1\n")).stdout().contains(f"SELECTED={expected}"), "retry invalid selection");
-		var eof = self.select(root, "");
-		Check.that(!eof.timedOut && eof.code != 0 && eof.stderr().contains("No host chosen"), "bound EOF input");
-		var fixture = TestDirectory("host-picker");
-		fixture.write("config/hosts/x86_64/FIXTURE/default.nix", "{}\n");
-		fixture.write("flake.nix", "{ outputs = _: { lib.hosts = builtins.trace \"host-picker diagnostic\" [{ name = \"FIXTURE\"; system = \"x86_64-linux\"; outputName = \"FIXTURE\"; path = \"x86_64/FIXTURE/default.nix\"; }]; }; }\n");
-		var diagnostic = Check.exited(self.select(fixture.path(), "1\n"));
-		Check.that(diagnostic.stderr().contains("host-picker diagnostic"), "Nix diagnostics reach stderr");
-		Check.that(diagnostic.stdout().contains(f"SELECTED={fixture.path("config/hosts/x86_64/FIXTURE/default.nix")}"), "Nix diagnostics do not corrupt JSON");
-		fixture.close();
+		string expected = Path.join(Path.join(root, "config/hosts"), firstPath);
+		ShellResult retried = self.select(root, "999\n1\n");
+		Check.that(retried.isOk && retried.stdout.contains(f"SELECTED={expected}"), "retry invalid selection");
+		ShellResult eof = self.select(root, "");
+		Check.that(!eof.isOk && eof.stderr.contains("No host chosen"), "bound EOF input");
+
+		TestDirectory fixture = TestDirectory("host-picker");
+		try {
+			fixture.write("config/hosts/x86_64/FIXTURE/default.nix", "{}\n");
+			fixture.write(
+				"flake.nix",
+				"{ outputs = _: { lib.hosts = builtins.trace \"host-picker diagnostic\" [{ name = \"FIXTURE\"; system = \"x86_64-linux\"; outputName = \"FIXTURE\"; path = \"x86_64/FIXTURE/default.nix\"; }]; }; }\n",
+			);
+			ShellResult diagnostic = self.select(fixture.path(), "1\n");
+			Check.that(diagnostic.isOk, f"fixture picker exited {diagnostic.code}: {diagnostic.stderr}");
+			Check.that(diagnostic.stderr.contains("host-picker diagnostic"), "Nix diagnostics reach stderr");
+			Check.that(diagnostic.stdout.contains(f"SELECTED={fixture.path("config/hosts/x86_64/FIXTURE/default.nix")}"), "Nix diagnostics do not corrupt JSON");
+		} finally {
+			fixture.close();
+		}
 	}
 }
 
-int main(Vector<string> arguments) {
+i32 main(Vector<string> args) {
 	try {
-		var args = CLIArgs.from(arguments);
-		if (args.command() == "--picker") {
-			print(f"SELECTED={Interactive().askHostPath(args.require(1, "Supply hosts directory"))}"); return 0;
+		if (args.length >= 2 && args[1] == "--picker") {
+			if (args.length < 3) {
+				throw Error("Supply hosts directory");
+			}
+			Console.print(f"SELECTED={Interactive().askHostPath(args[2])}");
+			return 0;
 		}
-		HostPickerTests(PathTools.absolute(args.program)).check(Platform.currentDirectory());
-		print("PASS: real registry selects every Linux host, tolerates Nix diagnostics and bounds invalid/EOF input"); return 0;
-	} catch (string error) { Console.error(error); return 1; }
+		HostPickerTests(File.realPath(args[0])).check(Directory.current());
+		Console.print("PASS: real registry selects every Linux host, tolerates Nix diagnostics and bounds invalid/EOF input");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
 }

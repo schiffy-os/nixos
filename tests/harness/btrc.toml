@@ -1,0 +1,8 @@
+[package]
+name = "NixosHarnessUnitTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+NixosCtlLab = { path = "../../config/pkgs/utils/nixosctl/lib/simulator" }
+NixosCtlLib = { path = "../../config/pkgs/utils/nixosctl/lib" }
+NixosSupport = { path = "../../config/lib/support" }

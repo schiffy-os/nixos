@@ -1,0 +1,44 @@
+//! CLI entry point for `boot-evidence` panel and boot-health assertions.
+
+import Library.Core.Text.UTF8;
+import Library.Image.Image;
+import Library.System.{File, Path};
+import BootEvidenceLib.{BootHealth, PanelEvidence};
+
+string requireArg(Vector<string> args, i64 index, string message) {
+	if (index >= args.length) {
+		throw Error(message);
+	}
+	return args[index];
+}
+
+i32 main(Vector<string> args) {
+	try {
+		string command = requireArg(args, 1, "Usage: boot-evidence panel|responds|health <file> ...");
+		string path = requireArg(args, 2, "Usage: boot-evidence panel|responds|health <file> ...");
+		if (command == "panel") {
+			PanelEvidence(PanelEvidence.load(path)).verify(requireArg(args, 3, "Supply the unlock agent"));
+			Console.print("panel-graphical");
+		} else if (command == "responds") {
+			Image after = PanelEvidence.load(requireArg(args, 3, "Supply the after screenshot"));
+			PanelEvidence.responds(PanelEvidence.load(path), after, requireArg(args, 4, "Supply the unlock agent"));
+			Console.print("panel-responds");
+		} else if (command == "health") {
+			i64 bootIndex = requireArg(args, 3, "Supply the boot index").parseI64() || 0;
+			BootHealth health = BootHealth(UTF8.decodeLossy(File.readBytes(path)), bootIndex);
+			Vector<string> observations = [];
+			for tag in ["STATE", "HOMEMANAGER", "UNLOCKAGENT", "SNAPSHOTS", "UNLOCKUNIT", "SBCTL", "SIGNED", "VENDORKEYS", "SECUREBOOT"] {
+				observations.push(f"{tag}={health.value(tag)}");
+			}
+			Console.print(f"log={Path.fileName(path)} {string.join(observations, " | ")}");
+			health.verify(args.length > 5 && args[5] == "true");
+			Console.print("host-healthy");
+		} else {
+			throw Error(f"Unknown evidence command: {command}");
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

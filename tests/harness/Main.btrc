@@ -1,0 +1,7 @@
+//! Test runner for VM harness spec, state-hash, and key-code unit tests.
+
+import Library.Testing.TestProgram;
+
+i32 main(Vector<string> args) {
+	return TestProgram.run(@tests(), args);
+}

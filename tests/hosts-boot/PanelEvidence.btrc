@@ -1,58 +1,165 @@
-import Library.Media.Image.Pixels;
+//! Inspects QMP PPM screenshots for quiet boot splashes, touch keyboards, and keystroke responses.
 
-class PanelEvidence {
-	private int width;
-	private int height;
-	private double black;
-	private double bright;
+import Library.Image.{Color, Image};
+import Library.System.File;
+
+/// Analyzes framebuffer screenshots captured during early boot and session handoff.
+public class PanelEvidence {
+	private i64 width;
+	private i64 height;
+	private f64 black;
+	private f64 bright;
 
 	public PanelEvidence(Image image) {
-		if (image.isEmpty()) { throw "Cannot inspect an empty panel"; }
 		self.width = image.width;
 		self.height = image.height;
-		var black = 0;
-		var bright = 0;
-		var count = 0;
-		var topCount = 0;
-		var top = image.height / 5;
-		if (top == 0) { top = 1; }
-		for (int y = 0; y < image.height; y++) {
-			for (int x = 0; x < image.width; x += 2) {
-				var pixel = image.pixel(x, y);
-				count++;
-				if (pixel.red < 16 && pixel.green < 16 && pixel.blue < 16) { black++; }
+		i64 black = 0;
+		i64 bright = 0;
+		i64 count = 0;
+		i64 topCount = 0;
+		i64 top = image.height / 5;
+		if (top == 0) {
+			top = 1;
+		}
+		for (i64 y = 0; y < image.height; y += 1) {
+			for (i64 x = 0; x < image.width; x += 2) {
+				Color pixel = image.colorAt(x, y);
+				count += 1;
+				if (pixel.r < 16 && pixel.g < 16 && pixel.b < 16) {
+					black += 1;
+				}
 				if (y < top) {
-					topCount++;
-					if (pixel.red > 90 || pixel.green > 90 || pixel.blue > 90) { bright++; }
+					topCount += 1;
+					if (pixel.r > 90 || pixel.g > 90 || pixel.b > 90) {
+						bright += 1;
+					}
 				}
 			}
 		}
-		self.black = (double)black / (double)count;
-		self.bright = (double)bright / (double)topCount;
+		self.black = f64(black) / f64(count);
+		self.bright = f64(bright) / f64(topCount);
 	}
 
 	public void verify(string agent) {
-		print(f"panel {self.width}x{self.height} agent={agent} near_black={self.black} top_band_bright={self.bright}");
+		Console.print(f"panel {self.width}x{self.height} agent={agent} near_black={self.black} top_band_bright={self.bright}");
 		// An opaque keyboard hides earlier console output; only the uncovered
 		// splash and post-unlock console can prove the top band stayed quiet.
 		if (agent == "unl0kr") {
-			if (self.black > 0.5) { throw "FAIL: unl0kr is not drawing its keyboard"; }
+			if (self.black > 0.5) {
+				throw Error("FAIL: unl0kr is not drawing its keyboard");
+			}
 		} else if (agent == "plymouth" || agent == "console-silent") {
-			if (agent == "plymouth" && self.black < 0.5) { throw "FAIL: panel is not plymouth's dark splash"; }
-			if (self.black > 0.5 && self.bright > 0.02) { throw "FAIL: panel top band contains bright console text"; }  // a drawn session is not a console
-		} else { throw f"No panel expectation defined for {agent}"; }
+			if (agent == "plymouth" && self.black < 0.5) {
+				throw Error("FAIL: panel is not plymouth's dark splash");
+			}
+			if (self.black > 0.5 && self.bright > 0.02) {
+				throw Error("FAIL: panel top band contains bright console text");
+			}
+		} else {
+			throw Error(f"No panel expectation defined for {agent}");
+		}
 	}
 
-	class Image load(string path) {
-		var result = ImageIO.loadPpm(path);
-		if (!result.ok()) { throw f"Cannot read panel {path}: {result.error}"; }
-		return result.image;
+	static bool isSpace(u8 byte) {
+		return byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
 	}
 
-	class void responds(Image before, Image after, string agent) {
-		var difference = before.diff(after, 12);
-		if (!difference.comparable) { throw "FAIL: panel changed resolution"; }
-		print(f"agent={agent} changed_pixels={difference.changedPixels}");
-		if (difference.changedPixels < 40) { throw f"FAIL: {agent} did not draw the keystroke"; }
+	static i64 skipWhitespaceAndComments(const MemoryRange<u8> data, i64 start) {
+		i64 i = start;
+		while (i < data.length) {
+			if (PanelEvidence.isSpace(data[i])) {
+				i += 1;
+				continue;
+			}
+			if (data[i] == '#') {
+				while (i < data.length && data[i] != '\n') {
+					i += 1;
+				}
+				continue;
+			}
+			break;
+		}
+		return i;
+	}
+
+	/// Decodes a binary P6 PPM image, returning `null` if truncated or malformed.
+	public static Image? decodePpm(const MemoryRange<u8> data) {
+		if (data.length < 3 || data[0] != 'P' || data[1] != '6' || !PanelEvidence.isSpace(data[2])) {
+			return null;
+		}
+		Vector<i64> header = [];
+		i64 pos = 2;
+		while (header.length < 3) {
+			pos = PanelEvidence.skipWhitespaceAndComments(data, pos);
+			i64 tokenStart = pos;
+			while (pos < data.length && data[pos] >= '0' && data[pos] <= '9') {
+				pos += 1;
+			}
+			if (pos == tokenStart) {
+				return null;
+			}
+			i64 value = 0;
+			for (i64 k = tokenStart; k < pos; k += 1) {
+				value = value * 10 + i64(data[k] - '0');
+				if (value > 65536) {
+					return null;
+				}
+			}
+			header.push(value);
+		}
+		if (pos >= data.length || !PanelEvidence.isSpace(data[pos])) {
+			return null;
+		}
+		pos += 1;
+		i64 width = header[0];
+		i64 height = header[1];
+		i64 maxVal = header[2];
+		if (width < 1 || height < 1 || maxVal != 255) {
+			return null;
+		}
+		i64 needed = width * height * 3;
+		if (data.length - pos < needed) {
+			return null;
+		}
+		Image image = Image.allocate(width, height);
+		i64 offset = pos;
+		for (i64 y = 0; y < height; y += 1) {
+			for (i64 x = 0; x < width; x += 1) {
+				image.setColorAt(x, y, Color(data[offset], data[offset + 1], data[offset + 2]));
+				offset += 3;
+			}
+		}
+		return image;
+	}
+
+	public static Image load(string path) {
+		Image? image = PanelEvidence.decodePpm(File.readBytes(path));
+		if (image == null) {
+			throw Error(f"Cannot read panel {path}: invalid or truncated P6 PPM");
+		}
+		return image;
+	}
+
+	public static void responds(Image before, Image after, string agent) {
+		if (before.width != after.width || before.height != after.height) {
+			throw Error("FAIL: panel changed resolution");
+		}
+		i64 changed = 0;
+		for (i64 y = 0; y < before.height; y += 1) {
+			for (i64 x = 0; x < before.width; x += 1) {
+				Color a = before.colorAt(x, y);
+				Color b = after.colorAt(x, y);
+				i64 dr = Math.abs(i64(a.r) - i64(b.r));
+				i64 dg = Math.abs(i64(a.g) - i64(b.g));
+				i64 db = Math.abs(i64(a.b) - i64(b.b));
+				if (dr > 12 || dg > 12 || db > 12) {
+					changed += 1;
+				}
+			}
+		}
+		Console.print(f"agent={agent} changed_pixels={changed}");
+		if (changed < 40) {
+			throw Error(f"FAIL: {agent} did not draw the keystroke");
+		}
 	}
 }

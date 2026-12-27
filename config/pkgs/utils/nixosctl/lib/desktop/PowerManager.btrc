@@ -10,17 +10,21 @@ public class PowerManager {
 
 	public static Vector<string> parseProfiles(string text) {
 		Vector<string> profiles = [];
-		JSONNode data = JSON.read(text)["data"];
-		if (data.kind != JSONTapeKind.Array) {
-			return profiles;
-		}
-		for entry in data.items {
-			string profile = entry["Profile"]["data"].textOr("");
-			if (profile == "performance" || profile == "balanced" || profile == "power-saver") {
-				if (!profiles.contains(profile)) {
-					profiles.push(profile);
+		try {
+			JSONNode data = JSON.read(text)["data"];
+			if (data.kind != JSONTapeKind.Array) {
+				return profiles;
+			}
+			for entry in data.items {
+				string profile = entry["Profile"]["data"].textOr("");
+				if (profile == "performance" || profile == "balanced" || profile == "power-saver") {
+					if (!profiles.contains(profile)) {
+						profiles.push(profile);
+					}
 				}
 			}
+		} catch (IError ignored) {
+			return profiles;
 		}
 		return profiles;
 	}

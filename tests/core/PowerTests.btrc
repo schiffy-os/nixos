@@ -1,16 +1,15 @@
-import Library.Testing;
+//! Unit tests for `PowerManager` profile parsing and labels.
 
-import ../../config/pkgs/utils/nixosctl/lib/desktop/PowerManager.btrc;
+import Library.Testing.Expect;
+import NixosCtlLib.desktop.PowerManager;
 
-int main() {
-	var profiles = PowerManager.parseProfiles("{\"type\":\"aa{sv}\",\"data\":[{\"Profile\":{\"type\":\"s\",\"data\":\"balanced\"}},{\"Profile\":{\"type\":\"s\",\"data\":\"power-saver\"}}]}");
-	Expect.intEq(profiles.length, 2);
+@test void powerProfileParsingAndLabels() {
+	Vector<string> profiles = PowerManager.parseProfiles("{\"type\":\"aa{sv}\",\"data\":[{\"Profile\":{\"type\":\"s\",\"data\":\"balanced\"}},{\"Profile\":{\"type\":\"s\",\"data\":\"power-saver\"}}]}");
+	Expect.equal(profiles.length, i64(2));
 	Expect.isTrue(profiles.contains("balanced") && profiles.contains("power-saver"));
 	Expect.isFalse(profiles.contains("performance"));
 	for invalid in ["", "not json", "{}", "{\"data\":null}", "{\"data\":[{}]}"] {
-		Expect.intEq(PowerManager.parseProfiles(invalid).length, 0);
+		Expect.equal(PowerManager.parseProfiles(invalid).length, i64(0));
 	}
-	Expect.strEq(PowerManager.label("performance"), "Performance");
-	print("PASS: power profile availability and missing backend data");
-	return 0;
+	Expect.equal(PowerManager.label("performance"), "Performance");
 }

@@ -4,9 +4,10 @@ let
     name = "chrome-launcher-contracts";
     src = (import ../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../..;
-      fileset = pkgs.lib.fileset.unions [ ./ChromeLaunchers.btrc ];
+      fileset = pkgs.lib.fileset.unions [ ./btrc.toml ./ChromeLaunchers.btrc ];
     };
-    programs.chrome-launcher-tests = "tests/checks/ChromeLaunchers.btrc";
+    package = "tests/checks";
+    binName = "chrome-launcher-tests";
   };
   launcher = import ../../config/pkgs/utils/chrome-launchers/package.nix { inherit pkgs inputs; };
 in pkgs.runCommand "chrome-launcher-check" {} ''

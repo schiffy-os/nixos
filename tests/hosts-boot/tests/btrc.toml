@@ -1,0 +1,7 @@
+[package]
+name = "BootEvidenceTests"
+stdlib = ["Library.Core", "Library.Image", "Library.System", "Library.Testing"]
+
+[dependencies]
+BootEvidenceLib = { path = ".." }
+Testkit = { path = "../../testkit" }

@@ -1,12 +1,17 @@
-import Library.Testing;
+//! Unit tests for offline installer prebuilt manifest lookup and disko commands.
 
-import ../../config/pkgs/utils/nixosctl/lib/Installer.btrc;
+import Library.Testing.{Expect, TestProgram};
+import NixosCtlLib.Installer;
 
-string manifest() { return "{\"STEAM-DECK-OLED-Standard-Boot\":{" + "\"system\":\"/nix/store/aaa-nixos-system\"," + "\"disko\":\"/nix/store/bbb-disko\"," + "\"mount\":\"/nix/store/ccc-disko-mount\"}," + "\"STEAM-DECK-OLED-Secure-Boot\":{" + "\"system\":\"/nix/store/ddd-nixos-system\"," + "\"disko\":\"/nix/store/eee-disko\"," + "\"mount\":\"/nix/store/fff-disko-mount\"}}"; }
+string manifest() {
+	return "{\"STEAM-DECK-OLED-Standard-Boot\":{\"system\":\"/nix/store/aaa-nixos-system\",\"disko\":\"/nix/store/bbb-disko\",\"mount\":\"/nix/store/ccc-disko-mount\"},\"STEAM-DECK-OLED-Secure-Boot\":{\"system\":\"/nix/store/ddd-nixos-system\",\"disko\":\"/nix/store/eee-disko\",\"mount\":\"/nix/store/fff-disko-mount\"}}";
+}
 
-void expectEntry(string host, string target, string field, string expected) { Expect.strEq(Installer.prebuiltEntryIn(manifest(), host, target, field), expected); }
+void expectEntry(string host, string target, string field, string expected) {
+	Expect.equal(Installer.prebuiltEntryIn(manifest(), host, target, field), expected);
+}
 
-int main() {
+@test void offlineInstallPrebuiltManifestAndDisko() {
 	expectEntry("STEAM-DECK-OLED", "Standard-Boot", "system", "/nix/store/aaa-nixos-system");
 	expectEntry("STEAM-DECK-OLED", "Standard-Boot", "disko", "/nix/store/bbb-disko");
 	expectEntry("STEAM-DECK-OLED", "Standard-Boot", "mount", "/nix/store/ccc-disko-mount");
@@ -15,32 +20,33 @@ int main() {
 	expectEntry("FRACTAL-NORTH", "Standard-Boot", "system", "");
 	expectEntry("STEAM-DECK-OLED", "Disk-Operation", "system", "");
 	expectEntry("STEAM-DECK-OLED", "Standard-Boot", "toplevel", "");
-	expectEntry("STEAM-DECK-OLED-x86_64", "Standard-Boot", "system", ""); /* the bug that shipped */
+	expectEntry("STEAM-DECK-OLED-x86_64", "Standard-Boot", "system", "");
 
-	Expect.strEq(Installer.prebuiltEntryIn("{}", "STEAM-DECK-OLED", "Standard-Boot", "system"), "");
-	Expect.strEq(Installer.prebuiltEntryIn("[]", "STEAM-DECK-OLED", "Standard-Boot", "system"), "");
-	Expect.strEq(Installer.prebuiltEntryIn("{\"STEAM-DECK-OLED-Standard-Boot\":\"/nix/store/old-flat-format\"}", "STEAM-DECK-OLED", "Standard-Boot", "system"), "");
+	Expect.equal(Installer.prebuiltEntryIn("{}", "STEAM-DECK-OLED", "Standard-Boot", "system"), "");
+	Expect.equal(Installer.prebuiltEntryIn("[]", "STEAM-DECK-OLED", "Standard-Boot", "system"), "");
+	Expect.equal(Installer.prebuiltEntryIn("{\"STEAM-DECK-OLED-Standard-Boot\":\"/nix/store/old-flat-format\"}", "STEAM-DECK-OLED", "Standard-Boot", "system"), "");
 
-	var source = Installer.installSourceFor("/nix/store/aaa-nixos-system", "'/mnt/etc/nixos#STEAM-DECK-OLED-Standard-Boot'");
-	Expect.isTrue(Strings.find(source, "--system", 0) >= 0);
-	Expect.isTrue(Strings.find(source, "--flake", 0) < 0);
+	string source = Installer.installSourceFor("/nix/store/aaa-nixos-system", "'/mnt/etc/nixos#STEAM-DECK-OLED-Standard-Boot'");
+	Expect.isTrue(source.contains("--system"));
+	Expect.isFalse(source.contains("--flake"));
 
-	var fallbackSource = Installer.installSourceFor("", "'/mnt/etc/nixos#STEAM-DECK-OLED-Standard-Boot'");
-	Expect.isTrue(Strings.find(fallbackSource, "--flake", 0) >= 0);
-	Expect.isTrue(Strings.find(fallbackSource, "--system", 0) < 0);
+	string fallbackSource = Installer.installSourceFor("", "'/mnt/etc/nixos#STEAM-DECK-OLED-Standard-Boot'");
+	Expect.isTrue(fallbackSource.contains("--flake"));
+	Expect.isFalse(fallbackSource.contains("--system"));
 
-	var githubFallback = "nix run github:nix-community/disko/abc123 -- --mode destroy,format,mount";
-	var formatCommand = Installer.diskoCommandFor("/nix/store/bbb-disko", githubFallback);
-	Expect.isTrue(Strings.find(formatCommand, "github:", 0) < 0);
-	Expect.isTrue(Strings.find(formatCommand, "/nix/store/bbb-disko", 0) >= 0);
-	Expect.isTrue(Strings.find(formatCommand, "nix run", 0) < 0);
+	string githubFallback = "nix run github:nix-community/disko/abc123 -- --mode destroy,format,mount";
+	string formatCommand = Installer.diskoCommandFor("/nix/store/bbb-disko", githubFallback);
+	Expect.isFalse(formatCommand.contains("github:"));
+	Expect.isTrue(formatCommand.contains("/nix/store/bbb-disko"));
+	Expect.isFalse(formatCommand.contains("nix run"));
 
-	var mountCommand = Installer.diskoCommandFor("/nix/store/ccc-disko-mount", githubFallback);
-	Expect.isTrue(Strings.find(mountCommand, "github:", 0) < 0);
-	Expect.isTrue(Strings.find(mountCommand, "/nix/store/ccc-disko-mount", 0) >= 0);
+	string mountCommand = Installer.diskoCommandFor("/nix/store/ccc-disko-mount", githubFallback);
+	Expect.isFalse(mountCommand.contains("github:"));
+	Expect.isTrue(mountCommand.contains("/nix/store/ccc-disko-mount"));
 
-	Expect.strEq(Installer.diskoCommandFor("", githubFallback), githubFallback);
+	Expect.equal(Installer.diskoCommandFor("", githubFallback), githubFallback);
+}
 
-	print("PASS: prebuilt manifest lookup, --system over --flake, disko formats without GitHub");
-	return 0;
+i32 main(Vector<string> args) {
+	return TestProgram.run(@tests(), args);
 }

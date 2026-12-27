@@ -1,60 +1,91 @@
-import Library.System.FileSystem;
-import Library.System.Platform;
+//! Process-tree helper for verifying descendant cleanup on host command timeout.
 
-import testkit.Check;
+import Library.Core.Data.{JSON, JSONNode};
+import Library.Core.Time.Clock;
+import Library.System.{File, Process};
+import HarnessTimeoutTests.RawProcessTree;
+import Testkit.Check;
 
-class ProcessIdentity {
-	private int pid;
+public class ProcessIdentity {
+	private i32 pid;
 	private string started;
 
-	public ProcessIdentity(int pid, string started) { self.pid = pid; self.started = started; }
-
-	class Vector<string> fields(int pid) {
-		var path = f"/proc/{pid}/stat";
-		if (!FileSystem.exists(path)) { return []; }
-		var text = Path.readAll(path);
-		var end = text.lastIndexOf(")");
-		if (end < 0) { return []; }
-		return Strings.split(text.substring(end + 1, text.length - end - 1).trim(), " ");
+	public ProcessIdentity(i32 pid, string started) {
+		self.pid = pid;
+		self.started = started;
 	}
 
-	class string stamp(int pid) {
-		var fields = ProcessIdentity.fields(pid);
+	static Vector<string> fields(i32 pid) {
+		string path = f"/proc/{pid}/stat";
+		if (!File.exists(path)) {
+			return [];
+		}
+		string text = File.readText(path);
+		i64 end = text.lastIndexOf(")");
+		if (end < 0) {
+			return [];
+		}
+		return text.sliceFrom(end + 1).trim().split(" ");
+	}
+
+	public static string stamp(i32 pid) {
+		Vector<string> fields = ProcessIdentity.fields(pid);
 		Check.that(fields.length > 19, "record process start identity");
-		return fields.get(19);
+		return fields[19];
 	}
 
 	public bool running() {
-		var fields = ProcessIdentity.fields(self.pid);
-		return fields.length > 19 && fields.get(19) == self.started && fields.get(0) != "Z" && fields.get(0) != "X";
+		Vector<string> fields = ProcessIdentity.fields(self.pid);
+		return fields.length > 19 && fields[19] == self.started && fields[0] != "Z" && fields[0] != "X";
 	}
 
-	public void stop() { if (self.running()) { testKillProcess(self.pid); } }
+	public void stop() {
+		if (self.running()) {
+			testKillProcess(self.pid);
+		}
+	}
 }
 
-class ProcessTree {
-	class void block(string marker, bool stubborn) {
-		if (stubborn) { Check.that(testIgnoreTermination() != 0, "ignore graceful termination"); }
-		var child = testFork();
+public class ProcessTree {
+	public static void block(string marker, bool stubborn) {
+		if (stubborn) {
+			Check.that(testIgnoreTermination() != 0, "ignore graceful termination");
+		}
+		i32 child = testFork();
 		Check.that(child >= 0, "fork command descendant");
 		if (child > 0) {
-			var records = JSONValue.makeObject();
-			for pid in [Platform.pid(), child] { records.set(f"{pid}", JSONValue.makeString(ProcessIdentity.stamp(pid))); }
-			Check.that(FileSystem.writeText(marker, records.stringify()), "publish process identities");
+			Map<string, JSONValue> records = {};
+			for pid in [Process.pid(), child] {
+				records[f"{pid}"] = JSONValue.Text(ProcessIdentity.stamp(pid));
+			}
+			File.writeText(marker, JSON.stringify(JSONValue.Object(records)));
 		}
-		while (true) { Timer.sleepMillis(60000); }
+		while (true) {
+			Clock.sleepMillis(60000);
+		}
 	}
 
-	class Vector<ProcessIdentity> read(string marker) {
+	public static Vector<ProcessIdentity> read(string marker) {
 		Vector<ProcessIdentity> processes = [];
-		if (!FileSystem.exists(marker)) { return processes; }
-		var records = Path.readJSON(marker);
-		for pid in records.keys() { processes.push(ProcessIdentity(Strings.toInt(pid), records.get(pid).asString())); }
+		if (!File.exists(marker)) {
+			return processes;
+		}
+		JSONNode records = JSON.read(File.readText(marker));
+		for entry in records.fields {
+			i64? pid = entry.key.parseI64();
+			if (pid != null) {
+				processes.push(ProcessIdentity(i32(pid), entry.value.text));
+			}
+		}
 		return processes;
 	}
 
-	class bool running(Vector<ProcessIdentity> processes) {
-		for process in processes { if (process.running()) { return true; } }
+	public static bool running(Vector<ProcessIdentity> processes) {
+		for process in processes {
+			if (process.running()) {
+				return true;
+			}
+		}
 		return false;
 	}
 }

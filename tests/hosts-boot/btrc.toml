@@ -1,0 +1,3 @@
+[package]
+name = "BootEvidenceLib"
+stdlib = ["Library.Core", "Library.Image", "Library.System"]

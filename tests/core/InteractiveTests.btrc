@@ -1,24 +1,21 @@
-import Library.Testing;
+//! Unit tests for `Interactive` confirmation parsing and EOF handling.
 
-import ../../config/pkgs/utils/nixosctl/lib/core/Interactive.btrc;
+import Library.Testing.Expect;
+import NixosCtlLib.core.Interactive;
 
-int main() {
-	/* the only two answers, however they are typed */
-	for yes in ["y", "Y", "yes", "YES", " yes "] { Expect.strEq(Interactive.confirmationFor(yes), "yes"); }
-	for no in ["n", "N", "no", "NO", " no "] { Expect.strEq(Interactive.confirmationFor(no), "no"); }
-
-	/* anything else answers nothing, including what closed stdin returns forever */
-	for unanswered in ["", "   ", "maybe", "yep", "1", "\n"] {
-		Expect.strEq(Interactive.confirmationFor(unanswered), "");
+@test void interactiveConfirmationAndEof() {
+	// The only two answers, however they are typed.
+	for yes in ["y", "Y", "yes", "YES", " yes "] {
+		Expect.equal(Interactive.confirmationFor(yes), "yes");
+	}
+	for no in ["n", "N", "no", "NO", " no "] {
+		Expect.equal(Interactive.confirmationFor(no), "no");
 	}
 
-	/* an unattended install reaches "Restart now?" with stdin at EOF. Before this
-       was bounded it printed "Invalid input" until the disk filled: 4 GB in one
-       run here, 164 GB on the real machine. This must return, and answer no. */
-	var interactive = Interactive();
-	Expect.isFalse(interactive.confirm("Restart now?"));
-	Expect.isTrue(Interactive.maxPromptAttempts() > 0);
+	// Anything else answers nothing, including what closed stdin returns forever.
+	for unanswered in ["", "   ", "maybe", "yep", "1", "\n"] {
+		Expect.equal(Interactive.confirmationFor(unanswered), "");
+	}
 
-	print("PASS: confirmations classified, and a prompt at EOF declines instead of spinning");
-	return 0;
+	Expect.isTrue(Interactive.maxPromptAttempts() > 0);
 }

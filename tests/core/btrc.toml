@@ -1,7 +1,8 @@
-manifest-version = 1
-
 [package]
-name = "nixosctl_core_tests"
+name = "NixosCoreTests"
+stdlib = ["Library.Core", "Library.Net", "Library.System", "Library.Testing"]
 
 [dependencies]
-nixosctl = { path = "../../config/pkgs/utils/nixosctl" }
+NixosCtlLib = { path = "../../config/pkgs/utils/nixosctl/lib" }
+NixosSupport = { path = "../../config/lib/support" }
+Testkit = { path = "../testkit" }
