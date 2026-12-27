@@ -4,39 +4,39 @@
     "url": "https://github.com/Stanzilla/AdvancedInterfaceOptions/releases/download/2.1.14/AdvancedInterfaceOptions-2.1.14.zip"
   },
   "auctionator": {
-    "hash": "sha256-pp2NbUyHo2JA2t6BQ9yO5BLG/Hu8NLi+VzKDp77R3Dw=",
-    "url": "https://edge.forgecdn.net/files/9572/997/Auctionator-346.zip"
+    "hash": "sha256-N932lcdZjFBlVVKQ9z41g1tguAWW8HXWPFdCeYBLvEI=",
+    "url": "https://edge.forgecdn.net/files/10609/357/Auctionator-361.zip"
   },
   "betterBags": {
     "hash": "sha256-N1/nkDrAjGQ8kTHpZmd6k5iJE9qRZxcVDPXSKxbePew=",
     "url": "https://github.com/Cidan/BetterBags/releases/download/v0.9.7/BetterBags-v0.9.7.zip"
   },
   "bigWigs": {
-    "hash": "sha256-XI90pIhN/T5mx9+d2fWMoCQgNf+wbQOE6Ifuu55RkBs=",
-    "url": "https://github.com/BigWigsMods/BigWigs/releases/download/v429.3/BigWigs-v429.3.zip"
+    "hash": "sha256-RbdlSEX35JNAzHTsspAFHRFM57RoNdEkVCLupfgmjp0=",
+    "url": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip"
   },
   "consolePort": {
     "hash": "sha256-dTW8XWpjBfJ/S+YExU0QYAHsQPRJQHfk+2Hx1JS8fug=",
     "url": "https://github.com/seblindfors/ConsolePort/releases/download/3.3.22/ConsolePort-3.3.22.zip"
   },
   "details": {
-    "hash": "sha256-FD43/nyTeFVELwuB3oTYFz5ByNjCRCGj8MStBLs8s24=",
-    "url": "https://edge.forgecdn.net/files/9447/255/Details-Details.20261104.15400.172.zip"
+    "hash": "sha256-IZYZc2mwFIhKRu7J9nK/pZhm3zZmYgBxR+2abA6yz/M=",
+    "url": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dialogueUI": {
-    "hash": "sha256-5juRaAmTiHlA2sDayNBPy3ZtoKFoPtNarUsnZFEWYNc=",
-    "url": "https://github.com/Peterodox/YUI-Dialogue/releases/download/v1.0.7-d/DialogueUI-1.0.7-d.zip"
+    "hash": "sha256-XMlKgyXGYqrvVhA8P43IfAi/p244K8rly18UIHSnJ1s=",
+    "url": "https://github.com/Peterodox/YUI-Dialogue/releases/download/v1.0.7-e/DialogueUI-1.0.7-e.zip"
   },
   "flareUI": {
-    "hash": "sha256-tRNMSXlxSZQUJ6p9r5o3OMvN9KjoA6Y20udQzUhpc6g=",
-    "url": "https://github.com/malkkav/FlareUI/releases/download/7.3.3/FlareUI-7.3.3-forever.zip"
+    "hash": "sha256-8DsurYFok9kP9ea7xXAWmGsCHItMk8etXMQFGmcevkk=",
+    "url": "https://github.com/malkkav/FlareUI/releases/download/7.4.7/FlareUI-7.4.7-forever.zip"
   },
   "foreverFadeChat": {
     "hash": "sha256-t9+IWZzCHAjkY1RKMinshGAiHKgybGO6qZqri03SSMg=",
     "url": "https://edge.forgecdn.net/files/8994/554/ForeverFadeChat.zip"
   },
   "questie": {
-    "hash": "sha256-BwMOWtOMcChtVqkF3KnTxOhHL3cTpHeuB8jZZQkVCwI=",
-    "url": "https://github.com/Questie/Questie/releases/download/bundle%2Fv12.19.0%2Bv1.1.12/Questie-v12.19.0+v1.1.12.zip"
+    "hash": "sha256-ACf9PV+2fnORqzaxggUUA4AyL6LuWj5t5Ebg7nAS+lU=",
+    "url": "https://github.com/Questie/Questie/releases/download/bundle%2Fv12.22.1%2Bv1.1.17/Questie-v12.22.1+v1.1.17.zip"
   }
 }

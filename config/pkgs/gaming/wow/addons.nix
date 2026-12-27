@@ -3,7 +3,7 @@ let
   lib = pkgs.lib;
   lock = builtins.fromJSON (builtins.readFile ./addons.lock.json);
   changes = override: lib.concatStrings (
-    map (patch: "patch -p1 < ${patch}\n") (override.patches or [])
+    map (patch: "patch --batch --fuzz=0 -p1 < ${patch}\n") (override.patches or [])
     ++ lib.mapAttrsToList (target: source: "cp ${source} ${lib.escapeShellArg target}\n") (override.files or {})
     ++ lib.mapAttrsToList (toc: lines: "printf '\\n%s\\n' ${lib.escapeShellArg (lib.concatStringsSep "\n" lines)} >> ${lib.escapeShellArg toc}\n") (override.tocAppend or {}));
 in lib.mapAttrs (name: pin: pkgs.runCommand "wow-addon-${name}" {

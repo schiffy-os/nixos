@@ -1,6 +1,6 @@
 --- a/FlareUI/Modules/Auras.lua
 +++ b/FlareUI/Modules/Auras.lua
-@@ -914,7 +914,7 @@
+@@ -967,7 +967,7 @@
      local container = holder.container
      local step = (kdb.size or 30) + (kdb.spacing or 6)
      container:ClearAllPoints()
@@ -9,8 +9,7 @@
          local edge = kdb.wrap == "UP" and "BOTTOM" or "TOP"
          container:SetPoint(edge, holder, edge, 0, 0)
      else
- 
-@@ -987,7 +995,15 @@
+@@ -1222,7 +1222,15 @@
      local store = GetLayoutStore(layoutName)
      local pos = store and store[kind] or KINDS[kind].default
      holder:ClearAllPoints()
@@ -27,7 +26,7 @@
  end
  
  local function OnFrameMoved(holder, layoutName, point, x, y)
-@@ -1031,6 +1047,9 @@
+@@ -1267,6 +1275,9 @@
            get = get("max"), set = set("max") },
          { name = L["Spacing"], kind = LEM.SettingType.Slider, default = defaults.spacing or 6, minValue = 0, maxValue = 20, valueStep = 1,
            get = get("spacing"), set = set("spacing") },
@@ -37,7 +36,7 @@
          { name = L["Growth"], kind = LEM.SettingType.Dropdown, default = defaults.grow or "LEFT", values = GROW_VALUES,
            get = get("grow"), set = set("grow") },
          { name = L["Wrap"], kind = LEM.SettingType.Dropdown, default = defaults.wrap or "DOWN", values = WRAP_VALUES,
-@@ -1208,6 +1227,9 @@
+@@ -1446,6 +1457,9 @@
          LayoutKind(kind)
      end
  
@@ -49,7 +48,7 @@
      end)
 --- a/FlareUI/Modules/UnitFrames.lua
 +++ b/FlareUI/Modules/UnitFrames.lua
-@@ -5240,7 +5240,9 @@
+@@ -6408,7 +6408,9 @@
          pos.y = math_floor(pos.y - UIParent:GetHeight() / scale + 0.5)
      end
      f:ClearAllPoints()
@@ -62,7 +61,7 @@
  local function OnFrameMoved(f, layoutName, point, x, y)
 --- a/FlareUI/Modules/UnitFramesRing.lua
 +++ b/FlareUI/Modules/UnitFramesRing.lua
-@@ -175,7 +175,7 @@
+@@ -163,7 +163,7 @@
                        auraStyle = true, auraTimer = true, font = true, fontPower = true, fontCast = true, auraFont = true,
                        auraCountFont = true, auraCountFontSeeded = true, styleSavesThin = true,
                        -- (frameFonts, each frame's fonts, is NOT shared: every style keeps its own)
@@ -71,8 +70,8 @@
  -- a stored setup may lack these
  local TILE_KEYS = { party = true, boss = true }
  
-@@ -1103,11 +1103,13 @@
-     -- Level Disc Size (11-20: each frame's Edit Mode Text section; unset, the old shared size)
+@@ -1762,11 +1762,13 @@
+     -- Level Disc Scale (each frame's Edit Mode Text section; unset, the old shared size)
      local db, own = GetDb(), Db(f)
      local size = math.min(1, math.max(0.5, tonumber(own and own.levelSize) or tonumber(db and db.levelSize) or 1))
 +    local settings = db or {}
@@ -87,7 +86,7 @@
      if SetAtlasSafe(ring.Skull, SKULL) then
          local info = C_Texture.GetAtlasInfo(SKULL)
          ring.Skull:SetSize(info.width * k, info.height * k)
-@@ -1115,10 +1117,10 @@
+@@ -1774,10 +1776,10 @@
      -- Show Level: the disc goes with the number
      local udb = Db(f)
      ring.Disc:SetShown(udb and udb.showLevel and true or false)
@@ -99,8 +98,8 @@
 +        if dx then SetHit(ring.DiscHit, ring.Disc:IsShown(), f, g, dx, dy, dw * size * (settings.levelScale or 1), dh * size * (settings.levelScale or 1))
          else SetHit(ring.DiscHit, false) end
      end
-     f.Level:SetParent(ring.Disc)
-@@ -1127,9 +1129,16 @@
+     Ring.FitSelection(f)   -- (the portrait and the disc placed: Edit Mode's box round them)
+@@ -1787,9 +1789,16 @@
      f.Level:SetPoint("CENTER", ring.Disc, "CENTER", 0, 0)
      -- through FlareUI's font setter: a file not loaded yet falls back to the client's font and
      -- retries; a raw SetFont left the party tiles' level (no font of its own) blank

@@ -11,7 +11,8 @@ let
     printf old > "$out/Details/version"
   '';
   options = import ./options.nix { inherit pkgs inputs; };
-  consolePort = (import ../../../config/pkgs/gaming/wow/addons.nix { inherit pkgs; overrides = import ../../../config/pkgs/gaming/wow/overrides.nix; }).consolePort;
+  addonPackages = import ../../../config/pkgs/gaming/wow/addons.nix { inherit pkgs; overrides = import ../../../config/pkgs/gaming/wow/overrides.nix; };
+  inherit (addonPackages) consolePort flareUI foreverFadeChat;
   tools = import ../../../config/pkgs/gaming/wow/package.nix { inherit pkgs inputs; };
   programs = (inputs.btrc.lib.buildPackage pkgs) {
     name = "wow-lock-contract-tests";
@@ -30,6 +31,9 @@ let
   };
 in assert options; pkgs.runCommand "wow-contract-check" { nativeBuildInputs = [ pkgs.coreutils pkgs.zip ]; } ''
   ${pkgs.lua5_1}/bin/lua ${./KeyboardInputTests.lua} ${consolePort}/ConsolePort_Keyboard/Core/Observer.lua
+  ${pkgs.lua5_1}/bin/luac -p ${flareUI}/FlareUI/Modules/Auras.lua ${flareUI}/FlareUI/Modules/UnitFrames.lua ${flareUI}/FlareUI/Modules/UnitFramesRing.lua ${foreverFadeChat}/ForeverFadeChat/ForeverFadeChat.lua
+  grep -q 'pos.anchor == "playerHealth"' ${flareUI}/FlareUI/Modules/Auras.lua
+  grep -q 'C_Timer.After(0, function() ApplyPosition("buffs") end)' ${flareUI}/FlareUI/Modules/Auras.lua
   ${pkgs.lua5_1}/bin/lua ${./ControllerTargetingTests.lua} ${../../../config/pkgs/gaming/wow/controller-targeting.lua}
   ${pkgs.lua5_1}/bin/lua ${./DisplayLayoutTests.lua} ${../../../config/pkgs/gaming/wow/display-layout.lua}
   ${pkgs.lua5_1}/bin/lua ${./ProfileReloadTests.lua} ${../../../config/pkgs/gaming/wow/display-layout.lua}
