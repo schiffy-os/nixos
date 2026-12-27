@@ -130,11 +130,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798390137,
-        "narHash": "sha256-fRISN61x8aW1yzg/hxbcMaSg216ob0aaK9XyUvtR4rw=",
+        "lastModified": 1798390364,
+        "narHash": "sha256-FHXUOFZzkjxEYuNCUfwLSFZs5Mdgl5vRHg7uitO7MWI=",
         "owner": "btr-apps",
         "repo": "btremu",
-        "rev": "da54360c60ba6cce365637a20d0b3a0e0a8bd563",
+        "rev": "4aa2b65d515e31c89847fe373e51ad4efc35f0f8",
         "type": "github"
       },
       "original": {
