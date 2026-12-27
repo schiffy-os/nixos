@@ -1,0 +1,7 @@
+[package]
+name = "PasswordFileContracts"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosCtlLib = { path = "../../../../../config/pkgs/utils/nixosctl/lib" }
+Testkit = { path = "../../../../testkit" }

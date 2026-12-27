@@ -1,0 +1,63 @@
+//! Verifies dimensions and alpha channel coverage for all curated Steam artwork assets.
+
+import Library.Image.{Image, PNGCodec};
+import Library.System.{Directory, File, Path};
+import Testkit.Check;
+
+class ArtworkTests {
+	static Image png(string path) {
+		Image image = PNGCodec.decode(File.readBytes(path));
+		Check.that(image.problem == null, f"undamaged PNG: {path}");
+		return image;
+	}
+
+	static void check(string root) {
+		Vector<string> apps = [];
+		for entry in Directory.list(root) {
+			apps.push(entry.name);
+		}
+		apps.sort();
+		Check.equal(string.join(apps, ","), "battlenet,btremu,chiaki,chrome,deckpad,moonlight", "artwork applications");
+		for app in apps {
+			string directory = Path.join(root, app);
+			for name in ["p", "landscape", "_hero"] {
+				Image image = ArtworkTests.png(Path.join(directory, f"{name}.png"));
+				bool valid = false;
+				if (name == "p") {
+					valid = image.width == 600 && image.height == 900;
+				} else if (name == "landscape") {
+					valid = image.width == 920 && image.height == 430;
+				} else {
+					valid = (image.width == 1920 && image.height == 620) || (image.width == 3840 && image.height == 1240);
+				}
+				Check.that(valid, f"{app} {name}: dimensions {image.width}x{image.height}");
+			}
+			Image logo = ArtworkTests.png(Path.join(directory, "_logo.png"));
+			Check.that(logo.width > logo.height, f"{app}: wordmark proportions");
+			bool transparent = false;
+			bool opaque = false;
+			for (i64 y = 0; y < logo.height; y += 1) {
+				for (i64 x = 0; x < logo.width; x += 1) {
+					u8 alpha = logo.colorAt(x, y).a;
+					transparent = transparent || alpha == 0;
+					opaque = opaque || alpha == 255;
+				}
+			}
+			Check.that(transparent && opaque, f"{app}: logo alpha spans transparent to opaque");
+		}
+	}
+}
+
+i32 main(Vector<string> args) {
+	try {
+		if (args.length < 2) {
+			throw Error("Supply artwork directory");
+		}
+		ArtworkTests.check(args[1]);
+		Console.print("All six apps have valid portrait, landscape, hero and transparent logo assets");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

@@ -8,9 +8,10 @@ let
     name = "sunshine-ssh-contracts";
     src = (import ../../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../../..;
-      fileset = pkgs.lib.fileset.unions [ ../sunshine/Fixture.btrc ./GuestTests.btrc ];
+      fileset = pkgs.lib.fileset.unions [ ../sunshine/lib ./bin/contracts ];
     };
-    programs.sunshine-ssh-contracts = "tests/nixosctl/sunshine-ssh/GuestTests.btrc";
+    package = "tests/nixosctl/sunshine-ssh/bin/contracts";
+    binName = "sunshine-ssh-contracts";
   };
 in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
   name = "sunshine-ssh-login";

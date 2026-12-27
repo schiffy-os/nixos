@@ -1,47 +1,66 @@
-import Library.System.CLI;
-import Library.System.Platform;
+//! End-to-end verification of `game-run` CPU affinity pinning, opt-out, and argv/env preservation.
 
-import testkit.CommandLog;
-import ./Affinity.btrc;
+import GamingAffinityTests.Affinity;
+import Library.Core.Data.{JSON, JSONNode};
+import Library.System.{Env, File, Process};
+import Testkit.{Check, CommandLog};
 
 class AffinityTests {
-	class JSONValue cpus() {
-		var result = JSONValue.makeArray();
-		for cpu in Affinity().values() { result.push(JSONValue.makeInt(cpu)); }
-		Check.that(result.length > 0, "process has available CPUs");
-		return result;
+	static JSONValue cpus() {
+		Vector<JSONValue> items = [];
+		for cpu in Affinity.values() {
+			items.push(JSONValue.Int(cpu));
+		}
+		Check.that(!items.isEmpty, "process has available CPUs");
+		return JSONValue.Array(items);
 	}
 
-	class JSONValue run(string launcher, string probe, string affinity) {
-		var result = Check.exited(ChildProcess.run(launcher, ["env", "GAME_TEST=value with spaces", probe, "--probe", "one argument", "$(literal)"], environment=[f"GAME_CPU_AFFINITY={affinity}"], timeoutMilliseconds=5000));
-		return JSONValue.parse(result.stdout());
+	static JSONValue run(string launcher, string probe, string affinity) {
+		ProcessOutput result = Check.exited(Process.run(launcher, ["env", "GAME_TEST=value with spaces", probe, "--probe", "one argument", "$(literal)"], env = {"GAME_CPU_AFFINITY": affinity}, timeoutMs = 5000));
+		return JSON.parse(result.stdout);
 	}
 }
 
-int main(Vector<string> words) {
+i32 main(Vector<string> words) {
 	try {
-		var args = CLIArgs.from(words);
-		if (args.command() == "--exit") { return 37; }
-		if (args.command() == "--probe") {
-			var result = JSONValue.makeArray();
-			result.push(AffinityTests.cpus());
-			result.push(CommandLog.arguments(args.values.slice(1, args.length)));
-			result.push(JSONValue.makeString(Environment.get("GAME_TEST", "")));
-			print(result.stringify()); return 0;
+		string command = words.length > 1 ? words[1] : "";
+		if (command == "--exit") {
+			return 37;
 		}
-		var launcher = args.require(0, "Supply game launcher");
-		var probe = PathTools.absolute(args.program);
-		var available = AffinityTests.cpus();
-		var cpu = available.at(0).asInt();
-		var selected = AffinityTests.run(launcher, probe, f"{cpu}");
-		Check.equal(selected.at(0).stringify(), f"[{cpu}]", "real CPU affinity");
-		Check.equal(selected.at(1).stringify(), CommandLog.arguments(["one argument", "$(literal)"]).stringify(), "preserve argv");
-		Check.equal(selected.at(2).asString(), "value with spaces", "preserve environment");
+		if (command == "--probe") {
+			Vector<string> rest = [];
+			for (i64 i = 2; i < words.length; i += 1) {
+				rest.push(words[i]);
+			}
+			JSONValue result = JSONValue.Array([
+				AffinityTests.cpus(),
+				CommandLog.arguments(rest),
+				JSONValue.Text(Env.getOr("GAME_TEST", "")),
+			]);
+			Console.print(JSON.stringify(result));
+			return 0;
+		}
+		if (words.length < 2) {
+			throw Error("Supply game launcher");
+		}
+		string launcher = words[1];
+		string probe = File.realPath(words[0]);
+		JSONValue available = AffinityTests.cpus();
+		i64 cpu = JSON.view(available).items[0].integer;
+		JSONNode selected = JSON.view(AffinityTests.run(launcher, probe, f"{cpu}"));
+		Check.equal(JSON.stringify(selected.items[0].value), f"[{cpu}]", "real CPU affinity");
+		Check.equal(JSON.stringify(selected.items[1].value), JSON.stringify(CommandLog.arguments(["one argument", "$(literal)"])), "preserve argv");
+		Check.equal(selected.items[2].text, "value with spaces", "preserve environment");
 		for optout in ["all", ""] {
-			Check.equal(AffinityTests.run(launcher, probe, optout).at(0).stringify(), available.stringify(), "opt-out preserves inherited affinity");
+			JSONNode actual = JSON.view(AffinityTests.run(launcher, probe, optout));
+			Check.equal(JSON.stringify(actual.items[0].value), JSON.stringify(available), "opt-out preserves inherited affinity");
 		}
-		Check.exited(ChildProcess.run(launcher, [probe, "--exit"], environment=[f"GAME_CPU_AFFINITY={cpu}"], timeoutMilliseconds=5000), 37);
-		Check.exited(ChildProcess.run(launcher, [], timeoutMilliseconds=5000), 2);
-		print("PASS: real CPU affinity, opt-out, environment/argv preservation, and exit status"); return 0;
-	} catch (string error) { print(error); return 1; }
+		Check.exited(Process.run(launcher, [probe, "--exit"], env = {"GAME_CPU_AFFINITY": f"{cpu}"}, timeoutMs = 5000), 37);
+		Check.exited(Process.run(launcher, [], timeoutMs = 5000), 2);
+		Console.print("PASS: real CPU affinity, opt-out, environment/argv preservation, and exit status");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
 }

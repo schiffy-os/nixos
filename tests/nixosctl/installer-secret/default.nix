@@ -4,34 +4,32 @@
 }:
 let
   pkgs = import inputs.nixpkgs { inherit system; };
-  driver = pkgs.stdenv.mkDerivation {
+  driver = (inputs.btrc.lib.buildPackage pkgs) {
     name = "installer-secret-test";
-    src = (import ../../lib/test-source.nix { inherit pkgs inputs; }) {
+    src = pkgs.lib.fileset.toSource {
       root = ../../..;
-      fileset = pkgs.lib.fileset.unions [ ../../../config/pkgs/utils/nixosctl/lib ../../../config/pkgs/utils/nixosctl/btrc.toml ../../../config/pkgs/utils/nixosctl/btrc.lock ./Driver.btrc ./btrc.toml ./btrc.lock ];
+      fileset = pkgs.lib.fileset.unions [
+        ../../../config/pkgs/utils/nixosctl/lib
+        ../../../config/pkgs/utils/nixosctl/bin/password-file
+        ../../../config/lib/support
+        ./bin/driver
+      ];
     };
-    nativeBuildInputs = [ inputs.btrc.packages.${system}.btrcpy ];
+    packages = {
+      installer-secret-test = "tests/nixosctl/installer-secret/bin/driver";
+      nixosctl-password-file = "config/pkgs/utils/nixosctl/bin/password-file";
+    };
     buildInputs = [ pkgs.libxcrypt ];
-    buildPhase = ''
-      export HOME="$TMPDIR"
-      btrcpy --strict-imports tests/nixosctl/installer-secret/Driver.btrc -o driver.c
-      $CC -std=c11 -O2 driver.c -lm -lpthread -lutil -lcrypt -o driver
-      btrcpy --strict-imports config/pkgs/utils/nixosctl/lib/PasswordHashFileMain.btrc -o password-file.c
-      $CC -std=c11 -O2 password-file.c -lm -lpthread -lcrypt -o nixosctl-password-file
-    '';
-    installPhase = ''
-      install -Dm755 driver $out/bin/installer-secret-test
-      install -Dm755 nixosctl-password-file $out/bin/nixosctl-password-file
-    '';
   };
   contracts = (inputs.btrc.lib.buildPackage pkgs) {
     name = "installer-secret-contracts";
     src = (import ../../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../..;
-      fileset = pkgs.lib.fileset.unions [ ./GuestTests.btrc ];
+      fileset = pkgs.lib.fileset.unions [ ./bin/contracts ];
     };
-    programs.installer-secret-contracts = "nixosctl/installer-secret/GuestTests.btrc";
-    linkFlags = [ "-lutil" ];
+    package = "nixosctl/installer-secret/bin/contracts";
+    binName = "installer-secret-contracts";
+    runtimeInputs = [ pkgs.socat ];
   };
 in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
   name = "installer-secret";

@@ -1,0 +1,33 @@
+//! Exercises `sudo` password fallback over a real PTY when SSH agent authentication fails.
+
+import Testkit.TerminalSession;
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length < 2) {
+			throw Error("Supply SSH agent socket");
+		}
+		string socket = arguments[1];
+		bool success = !(arguments.length > 2 && arguments[2] == "--wrong-password");
+		TerminalSession terminal = TerminalSession(
+			"runuser",
+			[
+				"--pty", "-u", "operator", "--",
+				"env", f"SSH_AUTH_SOCK={socket}", "sudo", "-k", "-p", "Password: ",
+				"sh", "-ec", "test $(id -u) -eq 0; test -r /etc/shadow; test -t 0; touch /root/sudo-password-fallback",
+			],
+		);
+		try {
+			terminal.expect("Password: ");
+			terminal.line(success ? "testpass123" : "wrong-password");
+			terminal.finish(success);
+		} finally {
+			terminal.close();
+		}
+		Console.print("PASS: sudo password fallback");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

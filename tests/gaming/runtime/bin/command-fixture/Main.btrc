@@ -1,0 +1,44 @@
+//! Stub `kscreen-doctor` and `krfb-virtualmonitor` fixture for Sunshine virtual display tests.
+
+import Library.Core.Data.JSON;
+import Library.System.{Env, File, Path, Signal, SignalListener};
+import Testkit.{Check, CommandLog};
+
+i32 main(Vector<string> arguments) {
+	string name = Path.fileName(arguments[0]);
+	string root = Env.getOr("FIXTURE_ROOT", "");
+	if (name == "krfb-virtualmonitor") {
+		SignalListener signals = SignalListener([Signal.SIGTERM, Signal.SIGINT]);
+		try {
+			File.writeText(Path.join(root, "monitor"), "");
+			signals.next();
+			File.remove(Path.join(root, "monitor"));
+		} finally {
+			signals.close();
+		}
+		return 0;
+	}
+	Vector<string> values = [];
+	Vector<string> command = [name];
+	for (i64 i = 1; i < arguments.length; i += 1) {
+		values.push(arguments[i]);
+		command.push(arguments[i]);
+	}
+	CommandLog.append(Path.join(root, "calls"), command);
+	if (name == "kscreen-doctor" && values.contains("--json")) {
+		JSONValue inventory = JSON.parse(File.readText(Path.join(root, "inventory.json")));
+		if (File.exists(Path.join(root, "monitor"))) {
+			Map<string, JSONValue>? obj = JSON.asObject(inventory);
+			Check.that(obj != null, "inventory JSON object");
+			if (obj != null) {
+				Vector<JSONValue>? outputs = JSON.asArray(obj["outputs"]);
+				Check.that(outputs != null, "inventory outputs array");
+				if (outputs != null) {
+					outputs.push(JSON.parse("{\"name\":\"Virtual-Sunshine\",\"connected\":true}"));
+				}
+			}
+		}
+		Console.print(JSON.stringify(inventory));
+	}
+	return 0;
+}

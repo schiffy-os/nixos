@@ -18,15 +18,23 @@ let
     name = "wow-lock-contract-tests";
     src = (import ../../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../../..;
-      fileset = pkgs.lib.fileset.unions [ ../../../config/pkgs/gaming/wow ./LockTests.btrc ./RefreshTests.btrc ./RefreshFixture.btrc ./InstallTests.btrc ./SettingsTests.btrc ./btrc.toml ./btrc.lock ];
+      fileset = pkgs.lib.fileset.unions [
+        ../../../config/pkgs/gaming/wow/btrc.toml
+        ../../../config/pkgs/gaming/wow/Lock.btrc
+        ../../../config/pkgs/gaming/wow/Install.btrc
+        ../../../config/pkgs/gaming/wow/Settings.btrc
+        ../../../config/pkgs/gaming/wow/bin
+        ../../../config/lib/support
+        ./bin
+      ];
     };
-    programs = {
-      wow-addons-lock = "config/pkgs/gaming/wow/Main.btrc";
-      wow-lock-tests = "tests/gaming/wow/LockTests.btrc";
-      wow-refresh-tests = "tests/gaming/wow/RefreshTests.btrc";
-      wow-refresh-fixture = "tests/gaming/wow/RefreshFixture.btrc";
-      wow-install-tests = "tests/gaming/wow/InstallTests.btrc";
-      wow-settings-tests = "tests/gaming/wow/SettingsTests.btrc";
+    packages = {
+      wow-addons-lock = "config/pkgs/gaming/wow/bin/lock";
+      wow-lock-tests = "tests/gaming/wow/bin/lock-tests";
+      wow-refresh-tests = "tests/gaming/wow/bin/refresh-tests";
+      wow-refresh-fixture = "tests/gaming/wow/bin/refresh-fixture";
+      wow-install-tests = "tests/gaming/wow/bin/install-tests";
+      wow-settings-tests = "tests/gaming/wow/bin/settings-tests";
     };
   };
 in assert options; pkgs.runCommand "wow-contract-check" { nativeBuildInputs = [ pkgs.coreutils pkgs.zip ]; } ''

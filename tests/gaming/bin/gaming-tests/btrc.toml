@@ -1,0 +1,10 @@
+[package]
+name = "GamingToolsTests"
+stdlib = ["Library.Core", "Library.Crypto", "Library.System", "Library.Testing"]
+
+[dependencies]
+GamingLib = { path = "../../../../config/pkgs/gaming/lib" }
+NixosAssetto = { path = "../../../../config/pkgs/gaming/assettocorsa/src" }
+NixosSteamLib = { path = "../../../../config/pkgs/gaming/steam/lib" }
+NixosWine = { path = "../../../../config/pkgs/gaming/wine/src" }
+Steam = { path = "../../../../config/pkgs/gaming/steam/steam-cli" }

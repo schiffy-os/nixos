@@ -1,0 +1,7 @@
+[package]
+name = "GamingCaptureTests"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+HdrScreencastTest = { path = "../../../../config/pkgs/gaming/sunshine/hdr-screencast-test" }
+Testkit = { path = "../../../testkit" }

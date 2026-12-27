@@ -1,18 +1,27 @@
+//! Reads the current process CPU affinity mask via Linux `sched_getaffinity`.
 
-class Affinity {
-	private TestCpuSet cpus;
+import GamingAffinityTests.RawCpuSet;
 
-	public Affinity() {
-		var cpus = testCpuSetCreate();
-		if (cpus == null) { throw "Cannot observe CPU affinity"; }
-		self.cpus = cpus;
-	}
-
-	public Vector<int> values() {
-		Vector<int> values = [];
-		for (int cpu = 0; cpu < testCpuSetCapacity(self.cpus); cpu++) {
-			if (testCpuSetContains(self.cpus, cpu) != 0) { values.push(cpu); }
+/// Observes the active Linux CPU affinity set of the current process.
+public class Affinity {
+	public static Vector<i64> values() {
+		MemoryRange<u8> buffer = MemoryRange.allocate<u8>(65536);
+		i32 length = testCpuSetRead(buffer);
+		if (length < 0) {
+			throw Error("Cannot observe CPU affinity");
 		}
-		return values;
+		Vector<i64> result = [];
+		string text = string.fromBytes(buffer.subrange(0, i64(length)));
+		if (text.isEmpty) {
+			return result;
+		}
+		for part in text.split(",") {
+			i64? value = part.parseI64();
+			if (value == null) {
+				throw Error(f"Invalid CPU index: {part}");
+			}
+			result.push(value);
+		}
+		return result;
 	}
 }

@@ -1,15 +1,31 @@
-import Library.System.CLI;
+//! VM scenario running Sunshine credential lifecycle contracts across reboot.
 
-import testkit.Lab;
+import Testkit.{Guest, Lab};
 
-int main(Vector<string> args) {
+i32 main(Vector<string> args) {
 	try {
-		var lab = Lab(CLIArgs.from(args).require(0, "Supply VM descriptor")); var machine = lab.guest("machine");
-		for phase in ["", "reboot"] {
-			machine.start(); machine.waitForUnit("user@1000.service"); machine.waitUntil("test -S /tmp/.X11-unix/X0 && test -s /srv/operator/.Xauthority");
-			print(machine.succeed("sunshine-credentials-contracts " + phase, 300));
-			if (phase.isEmpty()) { machine.shutdown(); }
+		if (args.length < 2) {
+			throw Error("Supply VM descriptor");
 		}
-		lab.close(); print("PASS: Sunshine credential lifecycle across reboot"); return 0;
-	} catch (string error) { print(error); return 1; }
+		Lab lab = Lab(args[1]);
+		try {
+			Guest machine = lab.guest("machine");
+			for phase in ["", "reboot"] {
+				machine.start();
+				machine.waitForUnit("user@1000.service");
+				machine.waitUntil("test -S /tmp/.X11-unix/X0 && test -s /srv/operator/.Xauthority");
+				Console.print(machine.succeed("sunshine-credentials-contracts " + phase, 300));
+				if (phase.isEmpty) {
+					machine.shutdown();
+				}
+			}
+			Console.print("PASS: Sunshine credential lifecycle across reboot");
+		} finally {
+			lab.close();
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
 }

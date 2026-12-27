@@ -1,8 +1,6 @@
-manifest-version = 1
-
 [package]
-name = "nixos_installer_secret_tests"
+name = "InstallerSecretVmTest"
+stdlib = ["Library.Core", "Library.System"]
 
 [dependencies]
-testkit = { path = "../../testkit" }
-nixosctl = { path = "../../../config/pkgs/utils/nixosctl" }
+Testkit = { path = "../../testkit" }

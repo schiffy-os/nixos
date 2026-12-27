@@ -10,18 +10,20 @@ let
       root = ../../..;
       fileset = pkgs.lib.fileset.unions [
         ../../../config/pkgs/gaming/sunshine/credentials/src
+        ../../../config/pkgs/gaming/sunshine/credentials/bin/credentials
         ../../../config/pkgs/gaming/sunshine/virtual-display
-        ./. ];
+        ../../../config/lib/support
+        ./bin
+      ];
     };
-    programs = {
-      contracts = "tests/gaming/runtime/Contracts.btrc";
-      integration = "tests/gaming/runtime/Integration.btrc";
-      login-server = "tests/gaming/runtime/LoginServer.btrc";
-      command-fixture = "tests/gaming/runtime/CommandFixture.btrc";
-      credentials = "config/pkgs/gaming/sunshine/credentials/src/Main.btrc";
-      virtual-display = "config/pkgs/gaming/sunshine/virtual-display/Main.btrc";
+    packages = {
+      contracts = "tests/gaming/runtime/bin/contracts";
+      integration = "tests/gaming/runtime/bin/integration";
+      login-server = "tests/gaming/runtime/bin/login-server";
+      command-fixture = "tests/gaming/runtime/bin/command-fixture";
+      credentials = "config/pkgs/gaming/sunshine/credentials/bin/credentials";
+      virtual-display = "config/pkgs/gaming/sunshine/virtual-display/bin/virtual-display";
     };
-    buildInputs = [ pkgs.openssl ];
   };
   ssh = import ../../../config/pkgs/gaming/sunshine/ssh-login/package.nix { inherit pkgs inputs; };
 in pkgs.runCommand "gaming-runtime-contracts" {

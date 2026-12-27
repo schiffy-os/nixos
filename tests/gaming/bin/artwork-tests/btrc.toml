@@ -1,0 +1,6 @@
+[package]
+name = "GamingArtworkTests"
+stdlib = ["Library.Core", "Library.Image", "Library.System"]
+
+[dependencies]
+Testkit = { path = "../../../testkit" }

@@ -82,7 +82,7 @@ in (import ../lib/vm-test.nix { inherit pkgs inputs; }) {
     };
   };
   scenario = ./Main.btrc;
-  extraFiles = [ ./Scenario.btrc ./Screen.btrc ];
+  extraFiles = [ ./Scenario.btrc ./Screen.btrc ../lib/ppm ];
   settings = nodes: {
     inherit rotate layout light multi scale;
     system = toString nodes.machine.specialisation.encrypted.configuration.system.build.toplevel;

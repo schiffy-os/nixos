@@ -1,0 +1,44 @@
+//! Stub `curl`, `git`, and `nix` command fixture for `wow-addons-lock` refresh tests.
+
+import Library.System.{Env, Path};
+import Testkit.{Check, CommandLog};
+
+i32 main(Vector<string> arguments) {
+	try {
+		string command = Path.fileName(arguments[0]);
+		Vector<string> record = [command];
+		for (i64 i = 1; i < arguments.length; i += 1) {
+			record.push(arguments[i]);
+		}
+		CommandLog.append(Env.getOr("CALLS", ""), record);
+		if (command == "git") {
+			Console.print("hash\trefs/tags/bundle/2\nhash\trefs/tags/bundle/10\nhash\trefs/tags/bundle/10^{}");
+		} else if (command == "nix") {
+			if (Env.get("FAIL_PREFETCH") != null) {
+				return 9;
+			}
+			Console.print("{\"hash\":\"sha256-fixture\"}");
+		} else if (command == "curl") {
+			string url = arguments[arguments.length - 1];
+			if (url.endsWith("releases.atom")) {
+				Console.print("<a href=\"https://github.com/Org/Addon/releases/tag/new\"/><a href=\"https://github.com/Org/Addon/releases/tag/old\"/>");
+			} else if (url.endsWith("/new")) {
+				if (Env.get("FAIL_RELEASE") != null) {
+					return 22;
+				}
+				Console.print("no archive");
+			} else {
+				Vector<string> pieces = url.split("expanded_assets/");
+				Check.that(pieces.length == 2, "expanded assets URL");
+				string tag = pieces[1];
+				Console.print(f"<a href=\"/Org/Addon/releases/download/{tag}/Addon.zip\"/><a href=\"/Org/Addon/releases/download/{tag}/Addon-forever.zip\"/>");
+			}
+		} else {
+			throw Error(f"Unexpected refresh command: {command}");
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

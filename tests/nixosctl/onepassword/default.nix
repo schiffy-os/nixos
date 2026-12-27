@@ -12,10 +12,11 @@ let
     name = "sudo-password-fallback";
     src = (import ../../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../../..;
-      fileset = pkgs.lib.fileset.unions [ ./PasswordFallback.btrc ];
+      fileset = pkgs.lib.fileset.unions [ ./bin/password-fallback ];
     };
-    programs.sudo-password-fallback = "tests/nixosctl/onepassword/PasswordFallback.btrc";
-    linkFlags = [ "-lutil" ];
+    package = "tests/nixosctl/onepassword/bin/password-fallback";
+    binName = "sudo-password-fallback";
+    runtimeInputs = [ pkgs.socat ];
   };
 in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
   name = "onepassword-integration";

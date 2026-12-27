@@ -1,37 +1,32 @@
-{ system ? builtins.currentSystem }:
+{ system ? builtins.currentSystem, btrc ? null }:
 let
   flakeLock = import ../../config/lib/flake-lock.nix;
   pkgs = import (flakeLock.fetch "nixpkgs") { inherit system; };
-  inputs.btrc = flakeLock.flake "btrc";
+  inputs.btrc = if btrc != null then btrc else flakeLock.flake "btrc";
   sleep = import ../../config/system/nixos/sleep/packages.nix { inherit pkgs inputs; };
   # Keep this inventory explicit: repo-tools checks it against repository sources.
   coveredSources = [
     ".github/ci/native.h"
+    "config/lib/support/posix.h"
     "config/system/nixos/sleep/helpers/posix.h"
-    "config/system/nixos/sleep/helpers/pam.h"
-    "config/system/nixos/sleep/helpers/drm.h"
-    "config/system/nixos/recovery/signals.h"
+    "config/system/nixos/sleep/helpers/native/pam.h"
+    "config/system/nixos/sleep/helpers/blank/drm.h"
     "config/system/nixos/opportunistic-unlock/handoff.h"
     "config/system/nixos/opportunistic-unlock/native.h"
-    "config/system/nixos/networking/native.h"
-    "config/pkgs/utils/chrome-launchers/native.h"
-    "config/pkgs/gaming/wow/files.h"
     "config/pkgs/utils/nixosctl/secure-boot-keys/crypto.h"
     "config/pkgs/utils/nixosctl/secure-boot-keys/files.h"
     "config/pkgs/utils/nixosctl/lib/accounts/native.h"
     "config/pkgs/utils/nixosctl/lib/credentials.h"
     "config/pkgs/utils/nixosctl/lib/password-hash.h"
+    "config/pkgs/utils/nixosctl/lib/pty.h"
     "config/pkgs/gaming/sunshine/credentials/src/native.h"
     "config/pkgs/gaming/sunshine/ssh-login/native.h"
-    "config/pkgs/gaming/assettocorsa/src/compression.h"
     "config/pkgs/gaming/battlenet/tests/battlenet-capture-window.c"
     "config/pkgs/gaming/sunshine/hdr-screencast-test/probe.c"
     "tests/plymouth-keyboard/input.c"
     "tests/ci/native-fixture/native.h"
     "tests/ci/process-probe.h"
     "tests/gaming/affinity/cpu-set.h"
-    "tests/gaming/runtime/tls.h"
-    "tests/gaming/runtime/signals.h"
     "tests/harness/timeout/process-tree.h"
     "tests/secure-boot/alarm-state.h"
     "tests/sleep-lock/helpers/test-native.h"
@@ -39,33 +34,28 @@ let
   ];
   helpers = pkgs.runCommandCC "native-source-helpers" {
     nativeBuildInputs = [ pkgs.pkg-config ];
-    buildInputs = [ pkgs.glib pkgs.cryptsetup pkgs.libxcrypt pkgs.liblzf pkgs.zlib pkgs.openssl pkgs.curl pkgs.pam pkgs.libdrm ];
+    buildInputs = [ pkgs.glib pkgs.cryptsetup pkgs.libxcrypt pkgs.openssl pkgs.curl pkgs.pam pkgs.libdrm ];
   } ''
     mkdir -p "$out/bin"
     $CC -O2 -Wall -Werror ${../../config/pkgs/gaming/battlenet/tests/battlenet-capture-window.c} \
       $(pkg-config --cflags --libs gio-2.0 gio-unix-2.0 glib-2.0) -o "$out/bin/battlenet-capture-window"
     $CC -Wall -Wextra -Werror ${../../tests/plymouth-keyboard/input.c} -o "$out/bin/plymouth-test-input"
     for source in ${./native.h} \
+      ${../../config/lib/support/posix.h} \
       ${../../config/system/nixos/opportunistic-unlock/native.h} \
-      ${../../config/system/nixos/networking/native.h} \
-      ${../../config/pkgs/utils/chrome-launchers/native.h} \
-      ${../../config/pkgs/gaming/wow/files.h} \
       ${../../config/pkgs/utils/nixosctl/secure-boot-keys/crypto.h} \
       ${../../config/pkgs/utils/nixosctl/secure-boot-keys/files.h} \
       ${../../config/pkgs/utils/nixosctl/lib/accounts/native.h} \
       ${../../config/pkgs/utils/nixosctl/lib/credentials.h} \
       ${../../config/pkgs/utils/nixosctl/lib/password-hash.h} \
+      ${../../config/pkgs/utils/nixosctl/lib/pty.h} \
       ${../../config/system/nixos/sleep/helpers/posix.h} \
-      ${../../config/system/nixos/sleep/helpers/pam.h} \
-      ${../../config/system/nixos/sleep/helpers/drm.h} \
-      ${../../config/system/nixos/recovery/signals.h} \
+      ${../../config/system/nixos/sleep/helpers/native/pam.h} \
+      ${../../config/system/nixos/sleep/helpers/blank/drm.h} \
       ${../../config/pkgs/gaming/sunshine/credentials/src/native.h} \
       ${../../config/pkgs/gaming/sunshine/ssh-login/native.h} \
-      ${../../config/pkgs/gaming/assettocorsa/src/compression.h} \
       ${../../tests/ci/process-probe.h} \
       ${../../tests/gaming/affinity/cpu-set.h} \
-      ${../../tests/gaming/runtime/tls.h} \
-      ${../../tests/gaming/runtime/signals.h} \
       ${../../tests/harness/timeout/process-tree.h} \
       ${../../tests/secure-boot/alarm-state.h} \
       ${(pkgs.lib.fileset.toSource {

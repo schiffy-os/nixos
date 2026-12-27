@@ -1,0 +1,90 @@
+//! Integration tests for `wow-addons-lock` refresh, release fallback, and atomic failure isolation.
+
+import Library.Core.Data.{JSON, JSONNode};
+import Library.System.{Directory, Env, File, Path, Process};
+import Testkit.{Check, CommandLog, TestDirectory};
+
+class RefreshTests {
+	private TestDirectory fixture;
+	private const string program;
+	private const string directory;
+
+	public RefreshTests(string program, string command) {
+		TestDirectory fixture = TestDirectory("wow-lock");
+		self.fixture = fixture;
+		self.program = program;
+		self.directory = fixture.path("config/pkgs/gaming/wow");
+		fixture.write("config/pkgs/gaming/wow/addons.json", "{\"pinned\":{\"url\":\"https://fixture.invalid/pinned.zip\"},\"base\":{\"repo\":\"Org/Addon\"},\"forever\":{\"repo\":\"Org/Addon\",\"flavour\":\"forever\"},\"train\":{\"repo\":\"Org/Addon\",\"train\":\"bundle\"}}");
+		Directory.createAll(fixture.path("bin"));
+		for name in ["curl", "git", "nix"] {
+			File.symlink(command, fixture.path(f"bin/{name}"));
+		}
+	}
+
+	private ProcessOutput run(string failure = "") {
+		Map<string, string> env = {
+			"NIXOS_CONFIG_ROOT": self.fixture.path(),
+			"CALLS": self.fixture.path("calls.jsonl"),
+			"PATH": f"{self.fixture.path("bin")}:{Env.getOr("PATH", "")}",
+		};
+		if (!failure.isEmpty) {
+			env[failure] = "1";
+		}
+		return Process.run(self.program, [], env = env, timeoutMs = 15000);
+	}
+
+	private string ownership(string path) {
+		return Check.exited(Process.run("stat", ["-c", "%u:%g", path])).stdout.trim();
+	}
+
+	public void check() {
+		try {
+			Check.exited(self.run());
+			string path = Path.join(self.directory, "addons.lock.json");
+			string contents = File.readText(path);
+			string owner = self.ownership(path);
+			Check.exited(self.run());
+			Check.equal(self.ownership(path), owner, "preserve lock owner");
+			JSONNode result = JSON.read(contents);
+			Check.equal(result["pinned"]["url"].text, "https://fixture.invalid/pinned.zip", "pinned release");
+			Check.that(result["base"]["url"].text.endsWith("/old/Addon.zip"), "fallback to complete release");
+			Check.that(result["forever"]["url"].text.endsWith("/old/Addon-forever.zip"), "release flavour");
+			Check.that(result["train"]["url"].text.endsWith("/bundle/10/Addon.zip"), "numeric train ordering");
+			for field in result.fields {
+				Check.equal(field.value["hash"].text, "sha256-fixture", "prefetched hash");
+			}
+			for failure in ["FAIL_PREFETCH", "FAIL_RELEASE"] {
+				self.fixture.write("calls.jsonl", "");
+				ProcessOutput failed = self.run(failure);
+				Check.that(failed.signal == 0 && failed.exitCode != 0, "refresh rejects command failure");
+				Check.equal(File.readText(path), contents, "failed refresh preserves lock bytes");
+				for entry in Directory.list(self.directory) {
+					Check.that(!entry.name.startsWith(".addons.lock."), "remove staging files");
+				}
+				if (failure == "FAIL_RELEASE") {
+					for command in CommandLog.read(self.fixture.path("calls.jsonl")) {
+						for argument in JSON.view(command).items {
+							Check.that(!argument.text.contains("expanded_assets/old"), "network errors cannot masquerade as absent assets");
+						}
+					}
+				}
+			}
+		} finally {
+			self.fixture.close();
+		}
+	}
+}
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length < 3) {
+			throw Error("Supply lock tool and command fixture");
+		}
+		RefreshTests(arguments[1], arguments[2]).check();
+		Console.print("PASS: pinned/feed/train refresh, release fallback, hashes and atomic failure isolation");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

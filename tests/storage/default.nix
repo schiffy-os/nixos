@@ -4,7 +4,7 @@
 let
   pkgs = import inputs.nixpkgs { inherit system; };
   programs = inputs.btrdrive.packages.${system};
-  cli = import ../../config/pkgs/utils/nixosctl/package.nix { inherit pkgs inputs; inherit (inputs.btrc.packages.${system}) btrcpy; lib = pkgs.lib; };
+  cli = import ../../config/pkgs/utils/nixosctl/package.nix { inherit pkgs inputs; lib = pkgs.lib; };
 in (import ../lib/vm-test.nix { inherit pkgs inputs; }) {
   name = "storage";
   nodes.machine = { ... }: {

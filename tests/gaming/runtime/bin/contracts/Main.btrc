@@ -1,0 +1,41 @@
+//! Contract tests for Sunshine credential digest and virtual display snapshot/restore logic.
+
+import Library.Core.Data.JSON;
+import Library.Testing.Expect;
+import SunshineCredentials.Credentials;
+import SunshineVirtualDisplay.Display;
+
+i32 main() {
+	Expect.equal(SunshineCredentials.digest("password", "salt"), "997B60F3DD238B10ECDEDC2805F9E3DCB42A5AFAC089909AC1EA18895CB8377A");
+	JSONValue state = JSON.parse("{\"outputs\":[{\"name\":\"DP-1\",\"enabled\":true,\"currentModeId\":\"old-id\",\"modes\":[{\"id\":\"old-id\",\"name\":\"3840x2160@60\"}],\"pos\":{\"x\":0,\"y\":200},\"scale\":1.5,\"hdr\":true,\"wcg\":false,\"priority\":2},{\"name\":\"Virtual-Sunshine\",\"enabled\":true},{\"name\":\"DP-2\",\"enabled\":false}]}");
+	JSONValue saved = SunshineDisplay.snapshot(state, "DP-1", "Virtual-Sunshine");
+	Expect.equal(JSON.view(saved)["outputs"].items.length, 1);
+	Vector<string> restored = SunshineDisplay.restore(saved);
+	Expect.isTrue(restored.contains("output.DP-1.mode.3840x2160@60"));
+	Expect.isTrue(restored.contains("output.DP-1.position.0,200"));
+	Expect.isTrue(restored.contains("output.DP-1.scale.1.5"));
+	Expect.isTrue(restored.contains("output.DP-1.hdr.enable"));
+	Expect.isTrue(restored.contains("output.DP-1.wcg.disable"));
+	Expect.isTrue(restored.contains("output.DP-1.priority.2"));
+	Expect.isTrue(!string.join(restored, " ").contains("old-id"));
+	// KScreen leaves enabled=true out of the JSON inventory.
+	JSONValue omittedEnabled = JSON.parse("{\"outputs\":[{\"name\":\"DP-1\",\"currentModeId\":\"old-id\",\"modes\":[{\"id\":\"old-id\",\"name\":\"3840x2160@60\"}],\"pos\":{\"x\":0,\"y\":200},\"scale\":1.5,\"hdr\":true,\"wcg\":false,\"priority\":2},{\"name\":\"Virtual-Sunshine\",\"enabled\":true},{\"name\":\"DP-2\",\"enabled\":false}]}");
+	Expect.equal(JSON.view(SunshineDisplay.snapshot(omittedEnabled, "DP-1", "Virtual-Sunshine"))["outputs"].items.length, 1);
+	JSONValue disablePrimaryConfig = JSON.parse("{\"name\":\"Sunshine\",\"primary\":\"DP-1\",\"scale\":\"1.25\",\"position\":\"0,0\",\"disablePrimaryOnStream\":true}");
+	Vector<string> enabled = SunshineDisplay.configure(disablePrimaryConfig, 2560, 1440, 120, true);
+	Expect.isTrue(enabled.contains("output.Virtual-Sunshine.mode.2560x1440@120"));
+	Expect.isTrue(enabled.contains("output.Virtual-Sunshine.hdr.enable") && enabled.contains("output.DP-1.disable"));
+	JSONValue keepPrimaryConfig = JSON.parse("{\"name\":\"Sunshine\",\"primary\":\"DP-1\",\"scale\":\"1.25\",\"position\":\"0,0\",\"disablePrimaryOnStream\":false}");
+	Expect.isTrue(SunshineDisplay.configure(keepPrimaryConfig, 1280, 720, 60, false).contains("output.DP-1.priority.2"));
+	for bad in ["", "0", "-1", "1;false", "99999999"] {
+		bool rejected = false;
+		try {
+			SunshineDisplay.dimension(bad, 32768);
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected);
+	}
+	Console.print("Credential digest, and display snapshot/restore contracts passed");
+	return 0;
+}

@@ -1,0 +1,27 @@
+//! Unit tests for World of Warcraft addon feed tag decoding, train filtering, and asset matching.
+
+import Library.Testing.Expect;
+import Wow.Lock;
+
+i32 main() {
+	Vector<string> tags = AddonLock.feedTags("<a href=\"https://github.com/Org/Addon/releases/tag/bundle%2F10%2Bfix\"/><a href=\"releases/tag/old\"/>");
+	Expect.equal(tags.length, 2);
+	Expect.equal(tags[0], "bundle/10+fix");
+	Vector<string> train = AddonLock.trainTags("hash\trefs/tags/bundle/2\nhash\trefs/tags/bundle/10\nhash\trefs/tags/bundle/10^{}\nhash\trefs/tags/bundle/nested/1\nhash\trefs/tags/other/3\n", "bundle");
+	Expect.equal(train.length, 2);
+	Expect.equal(train[1], "bundle/10");
+	string assets = "<a href=\"/Org/Addon/releases/download/v1/Addon-1.zip\"/><a href=\"/Org/Addon/releases/download/v1/Addon-1-retail.zip\"/><a href=\"/Org/Addon/releases/download/v1/Addon-1-forever.zip\"/>";
+	Expect.isTrue(AddonLock.asset(assets, "Org/Addon", "").endsWith("Addon-1.zip"));
+	Expect.isTrue(AddonLock.asset(assets, "Org/Addon", "forever").endsWith("Addon-1-forever.zip"));
+	Expect.isTrue(AddonLock.asset(assets, "Org/Addon", "classic").isEmpty);
+	Expect.isTrue(AddonLock.asset(assets, "Other/Addon", "").isEmpty);
+	bool ambiguous = false;
+	try {
+		AddonLock.asset(assets + "<a href=\"/Org/Addon/releases/download/v1/Other.zip\"/>", "Org/Addon", "");
+	} catch (IError ignored) {
+		ambiguous = true;
+	}
+	Expect.isTrue(ambiguous);
+	Console.print("PASS: addon feed decoding, train filtering and base/flavour asset selection");
+	return 0;
+}

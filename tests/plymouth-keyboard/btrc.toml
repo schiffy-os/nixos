@@ -1,0 +1,7 @@
+[package]
+name = "PlymouthKeyboardVmTest"
+stdlib = ["Library.Core", "Library.Image", "Library.System"]
+
+[dependencies]
+PpmImage = { path = "../lib/ppm" }
+Testkit = { path = "../testkit" }

@@ -1,0 +1,6 @@
+[package]
+name = "SunshineVirtualDisplayCli"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+SunshineVirtualDisplay = { path = "../.." }

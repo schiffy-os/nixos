@@ -7,7 +7,8 @@ let
       root = ../.;
       fileset = pkgs.lib.fileset.unions [ ./affinity ];
     };
-    programs.affinity-tests = "gaming/affinity/Main.btrc";
+    package = "gaming/affinity";
+    binName = "affinity-tests";
   };
 in pkgs.runCommand "gaming-affinity-tests" { nativeBuildInputs = [ pkgs.coreutils ]; } ''
   ${tests}/bin/affinity-tests ${launcher}/bin/game-run

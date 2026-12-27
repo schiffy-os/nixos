@@ -7,17 +7,21 @@ let
   nixosctl = import ../../../config/pkgs/utils/nixosctl/package.nix {
     inherit pkgs inputs;
     inherit (pkgs) lib;
-    btrcpy = inputs.btrc.packages.${system}.btrcpy;
   };
   contracts = (inputs.btrc.lib.buildPackage pkgs) {
     name = "password-file-contracts";
     src = (import ../../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../../..;
-      fileset = pkgs.lib.fileset.unions [ ../../../config/pkgs/utils/nixosctl ./GuestTests.btrc ./btrc.toml ./btrc.lock ];
+      fileset = pkgs.lib.fileset.unions [
+        ../../../config/pkgs/utils/nixosctl/lib
+        ../../../config/lib/support
+        ./bin/contracts
+      ];
     };
-    programs.password-file-contracts = "tests/nixosctl/password-file/GuestTests.btrc";
+    package = "tests/nixosctl/password-file/bin/contracts";
+    binName = "password-file-contracts";
     buildInputs = [ pkgs.libxcrypt ];
-    linkFlags = [ "-lutil" "-lcrypt" ];
+    runtimeInputs = [ pkgs.socat ];
   };
 in assert import ./storage.nix { inherit inputs system; };
 (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {

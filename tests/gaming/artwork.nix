@@ -5,19 +5,14 @@ let
     inherit name;
     path = assets.artwork;
   }) artwork);
-  tests = (inputs.btrc.lib.buildPackageWith {
-    inherit pkgs;
-    btrcpy = inputs.btrc.packages.${pkgs.stdenv.buildPlatform.system}.btrcpy;
-    btrc-native-plan = null;
-  }) {
+  tests = (inputs.btrc.lib.buildPackage pkgs) {
     name = "gaming-artwork-tests";
     src = (import ../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../.;
-      fileset = pkgs.lib.fileset.unions [ ./ArtworkTests.btrc ];
+      fileset = pkgs.lib.fileset.unions [ ./bin/artwork-tests ];
     };
-    programs.artwork-tests = "gaming/ArtworkTests.btrc";
-    buildInputs = [ pkgs.libpng pkgs.libjpeg_turbo ];
-    linkFlags = [ "-lpng" "-lturbojpeg" ];
+    package = "gaming/bin/artwork-tests";
+    binName = "artwork-tests";
   };
 in pkgs.runCommand "gaming-artwork-check" {} ''
   ${tests}/bin/artwork-tests ${packages}

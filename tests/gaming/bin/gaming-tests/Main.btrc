@@ -1,0 +1,738 @@
+//! Unit and integration tests for Steam, Wine DPI, and Assetto Corsa tools.
+
+import GamingLib.ModTree;
+import Library.Core.Bytes.ByteWriter;
+import Library.Core.Data.{JSON, JSONNode};
+import Library.Crypto.SHA256;
+import Library.System.{Directory, Env, File, Path, Process, ShellWords};
+import Library.Testing.Expect;
+import NixosAssetto.{Assetto, AssettoMods, ContentDirectory, ContentManager, ControlBindings, GameSettings, PresetLinks};
+import NixosSteamLib.{SteamConfiguration, SteamLibrary, SteamVdf};
+import NixosWine.{ActiveDisplay, WinePrefix};
+import Steam.SteamShortcuts;
+
+class GamingTests {
+	public const string root;
+	public const string tools;
+
+	public GamingTests() {
+		self.root = Directory.makeTempDir("gaming-tests-");
+		self.tools = Env.getOr("GAMING_TOOLS", "");
+		Expect.isTrue(!self.root.isEmpty);
+	}
+
+	static ProcessOutput runChecked(string program, Vector<string> arguments, Map<string, string>? env = null) {
+		ProcessOutput result = Process.run(program, arguments, env = env, timeoutMs = 20000);
+		Expect.isTrue(result.isSuccess, f"{program} exited {result.exitCode}: {result.stderr}");
+		return result;
+	}
+
+	static ProcessOutput runShell(string script, bool mustSucceed = true) {
+		ProcessOutput result = Process.run("sh", ["-c", script], timeoutMs = 20000);
+		if (mustSucceed) {
+			Expect.isTrue(result.isSuccess, f"sh exited {result.exitCode}: {result.stderr}");
+		}
+		return result;
+	}
+
+	public void vdf() {
+		string text = "// comment\n\"root\" { apps { \"244210\" { LaunchOptions \"path\\\\with\\\"quote\" } } empty \"\" }";
+		JSONValue parsed = SteamVdf(text).object();
+		Expect.equal(JSON.view(parsed)["root"]["apps"]["244210"]["LaunchOptions"].text, "path\\with\"quote");
+		Expect.equal(JSON.stringify(SteamVdf(SteamVdf.render(parsed)).object(), sortKeys = true), JSON.stringify(parsed, sortKeys = true));
+		for invalid in ["\"root\" {", "a \"unterminated", "a b }", "a b a c"] {
+			bool rejected = false;
+			try {
+				SteamVdf(invalid).object();
+			} catch (IError ignored) {
+				rejected = true;
+			}
+			Expect.isTrue(rejected);
+		}
+		Console.print("PASS: Steam VDF parsing, escapes, and malformed input");
+	}
+
+	public void steam() {
+		string steam = f"{self.root}/Steam";
+		string library = f"{self.root}/Separate Library";
+		ModTree.write(f"{steam}/steamapps/libraryfolders.vdf", "libraryfolders { 0 { path " + SteamVdf.quote(library) + " } }");
+		for id in ["244210", "805550"] {
+			ModTree.write(f"{library}/steamapps/appmanifest_{id}.acf", "AppState { name \"game\" StateFlags \"4\" installdir \"assettocorsa\" }");
+		}
+		string globalPath = f"{steam}/config/config.vdf";
+		ModTree.write(globalPath, "InstallConfigStore { Software { Valve { Steam { CompatToolMapping { 0 { name keep-default } 805550 { name keep-acc } } } } } }");
+		for user in ["1", "2"] {
+			string key = user == "1" ? "apps" : "Apps";
+			ModTree.write(f"{steam}/userdata/{user}/config/localconfig.vdf", "UserLocalConfigStore { Software { Valve { Steam { " + key + " { 805550 { LaunchOptions keep-acc } } } } } apps { 244210 { SteamControllerRumble -1 } 805550 { UseSteamControllerConfig 2 } } unrelated keep }");
+		}
+		string declaration = f"{self.root}/declared.json";
+		string configureBin = Path.join(self.tools, "configure-steam-apps");
+		for mode in ["disabled", "enabled", "default"] {
+			JSONValue desired = JSONValue.Object({
+				"244210": JSONValue.Object({
+					"compatTool": JSONValue.Text("proton"),
+					"launchOptions": JSONValue.Text("dpi exec -- assetto launch -- %command%"),
+					"steamInput": JSONValue.Text(mode),
+				}),
+			});
+			ModTree.write(declaration, JSON.stringify(desired));
+			Vector<string> args = ["--steam-path", steam, "--default-tool", "unused", "--app-config", declaration, "--app-id", "244210"];
+			GamingTests.runChecked(configureBin, args);
+			Map<string, JSONValue>? globalMap = JSON.asObject(SteamVdf.read(globalPath));
+			Expect.isTrue(globalMap != null);
+			if (globalMap != null) {
+				Map<string, JSONValue> mapping = SteamVdf.at(globalMap, ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"]);
+				Expect.equal(JSON.view(mapping["0"] || JSONValue.Null)["name"].text, "keep-default");
+				Expect.equal(JSON.view(mapping["805550"] || JSONValue.Null)["name"].text, "keep-acc");
+				Expect.equal(JSON.view(mapping["244210"] || JSONValue.Null)["name"].text, "proton");
+			}
+			for user in ["1", "2"] {
+				string path = f"{steam}/userdata/{user}/config/localconfig.vdf";
+				JSONValue parsed = SteamVdf.read(path);
+				JSONNode document = JSON.view(parsed)["UserLocalConfigStore"];
+				Expect.equal(document["apps"]["244210"]["UseSteamControllerConfig"].text, SteamConfiguration.inputValue(mode));
+				Expect.equal(document["apps"]["244210"]["SteamControllerRumble"].text, "-1");
+				Expect.equal(document["apps"]["805550"]["UseSteamControllerConfig"].text, "2");
+				Map<string, JSONValue>? rootMap = JSON.asObject(document.value);
+				Expect.isTrue(rootMap != null);
+				if (rootMap != null) {
+					Map<string, JSONValue> apps = SteamVdf.at(rootMap, ["Software", "Valve", "Steam", "apps"]);
+					JSONNode app244 = JSON.view(apps["244210"] || JSONValue.Null);
+					JSONNode app805 = JSON.view(apps["805550"] || JSONValue.Null);
+					Expect.equal(app244["LaunchOptions"].text, "dpi exec -- assetto launch -- %command%");
+					Expect.isTrue(!app244["UseSteamControllerConfig"].exists);
+					Expect.equal(app805["LaunchOptions"].text, "keep-acc");
+				}
+				string before = File.readText(path);
+				GamingTests.runChecked(configureBin, args);
+				Expect.equal(File.readText(path), before);
+			}
+		}
+		Expect.equal(SteamLibrary(steam).game("244210").prefix(), f"{library}/steamapps/compatdata/244210/pfx");
+		for options in ["MODE=test %command%", "dpi exec -- assetto launch -- %command%"] {
+			JSONValue desired = JSONValue.Object({
+				"244210": JSONValue.Object({
+					"compatTool": JSONValue.Text("proton"),
+					"launchOptions": JSONValue.Text(options),
+					"steamInput": JSONValue.Text("default"),
+				}),
+			});
+			ModTree.write(declaration, JSON.stringify(desired));
+			Vector<string> args = ["--steam-path", steam, "--default-tool", "unused", "--app-config", declaration, "--app-id", "244210", "--launch-wrapper", "game-run env"];
+			for (i64 attempt = 0; attempt < 2; attempt += 1) {
+				GamingTests.runChecked(configureBin, args);
+				Map<string, JSONValue>? docMap = JSON.asObject(SteamVdf.read(f"{steam}/userdata/1/config/localconfig.vdf"));
+				Expect.isTrue(docMap != null);
+				if (docMap != null) {
+					Map<string, JSONValue> apps = SteamVdf.at(docMap, ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"]);
+					Expect.equal(JSON.view(apps["244210"] || JSONValue.Null)["LaunchOptions"].text, f"game-run env {options}");
+					Expect.equal(JSON.view(apps["805550"] || JSONValue.Null)["LaunchOptions"].text, "keep-acc");
+				}
+			}
+		}
+		// --check says whether what is declared is what Steam has, and writes nothing either way.
+		JSONValue checkedDoc = JSONValue.Object({
+			"244210": JSONValue.Object({
+				"compatTool": JSONValue.Text("proton"),
+				"launchOptions": JSONValue.Text("CHECKED=1 %command%"),
+				"steamInput": JSONValue.Text("default"),
+			}),
+		});
+		ModTree.write(declaration, JSON.stringify(checkedDoc));
+		Vector<string> baseArgs = ["--steam-path", steam, "--default-tool", "unused", "--app-config", declaration, "--app-id", "244210"];
+		Vector<string> checkArgs = ["--steam-path", steam, "--default-tool", "unused", "--app-config", declaration, "--app-id", "244210", "--check"];
+		string local = f"{steam}/userdata/1/config/localconfig.vdf";
+		string untouched = File.readText(local);
+		Expect.equal(Process.run(configureBin, checkArgs, timeoutMs = 20000).exitCode, 2); // the answer, not a failure
+		Expect.equal(File.readText(local), untouched);
+		GamingTests.runChecked(configureBin, baseArgs);
+		Expect.isTrue(File.readText(local) != untouched);
+		Expect.equal(Process.run(configureBin, checkArgs, timeoutMs = 20000).exitCode, 0);
+		Console.print("PASS: Steam CLI, separate library, account casing, controller modes, ACC isolation, idempotence, check without writing");
+	}
+
+	static MemoryRange<u8> shortcutFile(Vector<MemoryRange<u8>> bodies) {
+		ByteWriter out = ByteWriter();
+		out.writeU8(0);
+		SteamShortcut.appendText(out, "shortcuts");
+		for (i64 index = 0; index < bodies.length; index += 1) {
+			out.writeU8(0);
+			SteamShortcut.appendText(out, f"{index}");
+			out.writeBytes(bodies[index]);
+		}
+		out.writeU8(8);
+		out.writeU8(8);
+		return out.take();
+	}
+
+	public void shortcuts() {
+		Expect.equal(SteamShortcut.crc32("123456789"), i64(0xCBF43926));
+		string steam = f"{self.root}/Shortcuts Steam";
+		ModTree.write(f"{steam}/userdata/1/config/localconfig.vdf", "UserLocalConfigStore { }");
+		ByteWriter foreignWriter = ByteWriter();
+		SteamShortcut.appendField(foreignWriter, "appname", "Keep");
+		SteamShortcut.appendField(foreignWriter, "exe", "\"/opt/keep\"");
+		foreignWriter.writeU8(0);
+		SteamShortcut.appendText(foreignWriter, "tags");
+		SteamShortcut.appendField(foreignWriter, "0", "favorite");
+		foreignWriter.writeU8(8);
+		foreignWriter.writeU8(8);
+		MemoryRange<u8> foreign = foreignWriter.take();
+		MemoryRange<u8> stale = SteamShortcut.create("Moonlight", "/usr/bin/flatpak").body();
+		string chromePath = "/run/current-system/sw/bin/google-chrome-stable";
+		MemoryRange<u8> played = SteamShortcut.create("Chrome", chromePath).body();
+		played[played.length - 27] = 123;
+		string path = f"{steam}/userdata/1/config/shortcuts.vdf";
+		ModTree.writeBytes(path, GamingTests.shortcutFile([foreign, stale, played]));
+		string declaration = f"{self.root}/shortcuts.json";
+		ModTree.write(declaration, "{\"Moonlight\":\"/run/current-system/sw/bin/moonlight\",\"Chrome\":\"/run/current-system/sw/bin/google-chrome-stable\",\"BTREmu\":\"/run/current-system/sw/bin/btremu-es-de\"}");
+		string installBin = Path.join(self.tools, "install-steam-shortcuts");
+		Vector<string> args = ["--steam-path", steam, "--shortcuts", declaration];
+		GamingTests.runChecked(installBin, args);
+		Vector<SteamShortcut> entries = SteamShortcuts.read(path).entries;
+		Expect.equal(entries.length, 4);
+		Expect.isTrue(entries[0].body() == foreign);
+		Expect.isTrue(entries[1].body() == played);
+		// Retained entries keep their positions relative to each other. New and replaced shortcuts append in name order.
+		Expect.isTrue(entries[2].body() == SteamShortcut.create("BTREmu", "/run/current-system/sw/bin/btremu-es-de").body(), "append BTREmu first");
+		Expect.isTrue(entries[3].name == "Moonlight" && entries[3].runs("/run/current-system/sw/bin/moonlight"), "replace the stale Moonlight shortcut");
+		MemoryRange<u8> before = ModTree.read(path);
+		GamingTests.runChecked(installBin, args);
+		Expect.isTrue(ModTree.read(path) == before);
+		Map<string, JSONValue> iconsMap = {
+			"Moonlight": JSONValue.Text("/run/current-system/sw/bin/moonlight"),
+			"BTREmu": JSONValue.Text("/run/current-system/sw/bin/btremu-es-de"),
+			"Chrome": JSONValue.Object({
+				"exe": JSONValue.Text("/run/current-system/sw/bin/google-chrome-stable"),
+				"icon": JSONValue.Text("/icons/Chrome Icon.png"),
+			}),
+			"New Game": JSONValue.Object({
+				"exe": JSONValue.Text("/opt/new-game"),
+				"icon": JSONValue.Text("/icons/new-game.png"),
+			}),
+		};
+		ModTree.write(declaration, JSON.stringify(JSONValue.Object(iconsMap)));
+		GamingTests.runChecked(installBin, args);
+		entries = SteamShortcuts.read(path).entries;
+		Expect.equal(entries.length, 5);
+		Expect.isTrue(entries[0].body() == foreign);
+		Expect.equal(entries[1].icon, "/icons/Chrome Icon.png");
+		entries[1].setIcon("");
+		Expect.isTrue(entries[1].body() == played); // Every non-icon byte, including playtime, survived.
+		Expect.isTrue(entries[4].name == "New Game" && entries[4].icon == "/icons/new-game.png");
+		before = ModTree.read(path);
+		GamingTests.runChecked(installBin, args);
+		Expect.isTrue(ModTree.read(path) == before);
+		// Older/manual shortcuts can omit the icon field entirely.
+		entries[0].setIcon("/icons/keep.png");
+		SteamShortcut reparsed = SteamShortcuts.parse(GamingTests.shortcutFile([entries[0].body()])).entries[0];
+		Expect.isTrue(reparsed.icon == "/icons/keep.png" && reparsed.name == "Keep");
+		string artwork = f"{self.root}/Chrome Artwork";
+		for filename in ["p", "landscape", "_hero", "_logo"] {
+			ModTree.write(f"{artwork}/{filename}.png", filename);
+		}
+		iconsMap["Chrome"] = JSONValue.Object({
+			"exe": JSONValue.Text("/run/current-system/sw/bin/google-chrome-stable"),
+			"icon": JSONValue.Text("/icons/Chrome Icon.png"),
+			"artwork": JSONValue.Text(artwork),
+		});
+		ModTree.write(declaration, JSON.stringify(JSONValue.Object(iconsMap)));
+		// Steam may retain an ID that differs from the executable/name CRC.
+		SteamShortcuts renumbered = SteamShortcuts.read(path);
+		renumbered.entries[1].setId(2147483648);
+		ModTree.writeBytes(path, renumbered.render());
+		before = ModTree.read(path);
+		string grid = f"{steam}/userdata/1/config/grid";
+		ModTree.write(f"{grid}/2147483648_hero.jpg", "custom-hero");
+		GamingTests.runChecked(installBin, args);
+		Expect.isTrue(ModTree.read(path) == before);
+		Expect.equal(File.readText(f"{grid}/2147483648p.png"), "p");
+		Expect.equal(File.readText(f"{grid}/2147483648.png"), "landscape");
+		Expect.equal(File.readText(f"{grid}/2147483648_logo.png"), "_logo");
+		Expect.isTrue(!File.exists(f"{grid}/2147483648_hero.png"));
+		// New curated defaults replace only files still matching our ownership record.
+		ModTree.write(f"{artwork}/landscape.png", "new-landscape");
+		GamingTests.runChecked(installBin, args);
+		Expect.equal(File.readText(f"{grid}/2147483648.png"), "new-landscape");
+		// Recognize the exact old generator output even without an ownership record.
+		ModTree.remove(f"{grid}/.nixos-artwork/2147483648_logo.sha256");
+		JSONValue legacy = JSONValue.Object({"_logo": JSONValue.Text(SHA256.hashStringHex("_logo"))});
+		ModTree.write(f"{artwork}/legacy.json", JSON.stringify(legacy));
+		ModTree.write(f"{artwork}/_logo.png", "curated-logo");
+		GamingTests.runChecked(installBin, args);
+		Expect.equal(File.readText(f"{grid}/2147483648_logo.png"), "curated-logo");
+		ModTree.write(f"{grid}/2147483648p.png", "custom-cover");
+		ModTree.write(f"{grid}/2147483648.jpeg", "custom-landscape");
+		ModTree.write(f"{artwork}/landscape.png", "third-landscape");
+		GamingTests.runChecked(installBin, args);
+		Expect.equal(File.readText(f"{grid}/2147483648p.png"), "custom-cover");
+		Expect.equal(File.readText(f"{grid}/2147483648.jpeg"), "custom-landscape");
+		Expect.equal(File.readText(f"{grid}/2147483648.png"), "new-landscape");
+		// Two machines that declare one shortcut must not give it one number: Steam renumbers the local one at every start.
+		MemoryRange<u8> shared = SteamShortcut.create("Chrome", chromePath).body();
+		shared[shared.length - 27] = 123;
+		i64 plain = SteamShortcut.idOf("Chrome", chromePath);
+		SteamShortcut chosen = SteamShortcut.create("Moonlight", "/run/current-system/sw/bin/moonlight");
+		chosen.setId(2147483648);
+		for machine in ["DECK", "DESKTOP"] {
+			string home = f"{self.root}/Shortcuts {machine}";
+			string file = f"{home}/userdata/1/config/shortcuts.vdf";
+			string pictures = f"{home}/userdata/1/config/grid";
+			ModTree.write(f"{home}/userdata/1/config/localconfig.vdf", "UserLocalConfigStore { }");
+			ModTree.writeBytes(file, GamingTests.shortcutFile([foreign, shared, chosen.body()]));
+			Vector<string> ownArgs = ["--steam-path", home, "--shortcuts", declaration, "--machine", machine];
+			GamingTests.runChecked(installBin, ownArgs);
+			Vector<SteamShortcut> numbered = SteamShortcuts.read(file).entries;
+			i64 number = SteamShortcut.idOf("Chrome", chromePath, machine);
+			Expect.isTrue(numbered.length == 5 && numbered[0].body() == foreign);
+			Expect.isTrue(numbered[1].id == number && number != plain);
+			Expect.equal(numbered[2].id, 2147483648);
+			Expect.isTrue(numbered[3].name == "BTREmu" && numbered[3].id == SteamShortcut.idOf("BTREmu", "/run/current-system/sw/bin/btremu-es-de", machine), "assign a local BTREmu ID");
+			Expect.isTrue(numbered[4].name == "New Game" && numbered[4].id == SteamShortcut.idOf("New Game", "/opt/new-game", machine), "assign a local New Game ID");
+			Expect.equal(File.readText(f"{pictures}/{number}_hero.png"), "_hero");
+			MemoryRange<u8> settled = ModTree.read(file);
+			GamingTests.runChecked(installBin, ownArgs);
+			Expect.isTrue(ModTree.read(file) == settled);
+			numbered[1].setId(plain);
+			numbered[1].setIcon("");
+			Expect.isTrue(numbered[1].body() == shared);
+		}
+		Expect.isTrue(SteamShortcut.idOf("Chrome", chromePath, "DECK") != SteamShortcut.idOf("Chrome", chromePath, "DESKTOP"));
+		MemoryRange<u8> unknown = "not a shortcuts file".toBytes();
+		ModTree.writeBytes(path, unknown);
+		Expect.isTrue(!Process.run(installBin, args, timeoutMs = 20000).isSuccess);
+		Expect.isTrue(ModTree.read(path) == unknown);
+		Console.print("PASS: Steam shortcuts CRC, foreign entries byte for byte, stale replacement, icon updates preserve playtime, missing icon fields, idempotence, a number of the machine's own, unknown format refusal");
+	}
+
+	public void presetLinks() {
+		string prefix = f"{self.root}/preset-prefix";
+		string name = "Video Settings/FRACTAL-NORTH.cmpreset";
+		string local = f"{prefix}/drive_c/users/steamuser/AppData/Local/AcTools Content Manager/Presets/{name}";
+		string saved = f"{self.root}/Games/Assetto Corsa/FRACTAL-NORTH.cmpreset";
+		JSONValue declaration = JSONValue.Object({name: JSONValue.Text(saved)});
+		ModTree.write(local, "saved-settings");
+		PresetLinks.apply(prefix, declaration);
+		Expect.isTrue(File.isSymlink(local) && File.readLink(local) == saved);
+		Expect.equal(File.readText(saved), "saved-settings");
+		File.writeText(local, "changed-in-CM");
+		PresetLinks.apply(prefix, declaration);
+		Expect.equal(File.readText(saved), "changed-in-CM");
+		PresetLinks.apply(prefix, JSONValue.Object({}));
+		Expect.isTrue(!File.isSymlink(local) && File.readText(local) == "changed-in-CM");
+		Expect.equal(File.readText(saved), "changed-in-CM");
+		ModTree.write(local, "different-local-settings");
+		bool rejected = false;
+		try {
+			PresetLinks.apply(prefix, declaration);
+		} catch (IError error) {
+			rejected = error.message().contains("copies differ");
+		}
+		Expect.isTrue(rejected && File.readText(saved) == "changed-in-CM" && File.readText(local) == "different-local-settings");
+		JSONValue invalid = JSONValue.Object({"../escape.cmpreset": JSONValue.Text(saved)});
+		rejected = false;
+		try {
+			PresetLinks.apply(prefix, invalid);
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected);
+		string controls = "Controls/FRACTAL-NORTH.ini";
+		string controlLocal = PresetLinks.path(prefix, controls);
+		string controlSaved = f"{self.root}/Games/Assetto Corsa/Controls/FRACTAL-NORTH.ini";
+		ModTree.write(controlLocal, "[STEER]\nAXLE=0\n");
+		JSONValue controlDeclaration = JSONValue.Object({controls: JSONValue.Text(controlSaved)});
+		PresetLinks.apply(prefix, controlDeclaration);
+		Expect.isTrue(File.isSymlink(controlLocal) && File.readText(controlSaved).contains("AXLE=0"));
+		File.writeText(controlLocal, "[STEER]\nAXLE=1\n");
+		PresetLinks.apply(prefix, JSONValue.Object({}));
+		Expect.isTrue(!File.isSymlink(controlLocal) && File.readText(controlLocal).contains("AXLE=1"));
+		Console.print("PASS: preset migration, writes through link, idempotence, disable, conflicts, traversal refusal");
+	}
+
+	public void contentDirectory() {
+		string downloads = f"{self.root}/Games/Assetto Corsa";
+		string cache = f"{self.root}/mod-cache";
+		string fixture = f"{self.root}/archive-fixture";
+		string game = f"{self.root}/directory-game";
+		ModTree.directory(downloads);
+		ModTree.write(f"{fixture}/wrapped/car/ui/ui_car.json", "{}");
+		ModTree.write(f"{fixture}/wrapped/car/body.kn5", "car-model");
+		ModTree.write(f"{fixture}/wrapped/track/ui/layout/ui_track.json", "{}");
+		ModTree.write(f"{fixture}/wrapped/track/layout/models.ini", "track-layout");
+		ModTree.write(f"{fixture}/wrapped/track/extension/ext_config.ini", "track-shaders");
+		string archive = f"{downloads}/a mod.zip";
+		GamingTests.runChecked("bsdtar", ["--format=zip", "-cf", archive, "-C", fixture, "."]);
+		ModTree.copy(archive, f"{downloads}/duplicate.zip");
+		Vector<string> sources = ContentDirectory.sources(downloads, cache);
+		Expect.equal(sources.length, 1);
+		AssettoMods.reconcileSources(game, sources);
+		Expect.equal(File.readText(f"{game}/content/cars/car/body.kn5"), "car-model");
+		Expect.equal(File.readText(f"{game}/content/tracks/track/layout/models.ini"), "track-layout");
+		Expect.equal(File.readText(f"{game}/content/tracks/track/extension/ext_config.ini"), "track-shaders");
+		Expect.isTrue(!File.exists(f"{game}/a mod.zip"));
+		ModTree.write(f"{downloads}/content/cars/car/body.kn5", "car-model");
+		AssettoMods.reconcileSources(game, ContentDirectory.sources(downloads, cache));
+		string before = File.readText(f"{game}/.nix-assettocorsa/files.json");
+		ModTree.write(f"{downloads}/content/cars/car/body.kn5", "other-version");
+		bool rejected = false;
+		try {
+			AssettoMods.reconcileSources(game, ContentDirectory.sources(downloads, cache));
+		} catch (IError error) {
+			rejected = error.message().contains("Conflicting mod versions");
+		}
+		Expect.isTrue(rejected);
+		Expect.equal(File.readText(f"{game}/content/cars/car/body.kn5"), "car-model");
+		Expect.equal(File.readText(f"{game}/.nix-assettocorsa/files.json"), before);
+		File.symlink("/tmp", f"{fixture}/link");
+		GamingTests.runChecked("bsdtar", ["--format=zip", "-cf", f"{downloads}/unsafe.zip", "-C", fixture, "."]);
+		rejected = false;
+		try {
+			ContentDirectory.sources(downloads, cache);
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected);
+		Console.print("PASS: automatic archive layouts, duplicate downloads, loose content, conflict atomicity, unsafe archive refusal");
+	}
+
+	public void dpi() {
+		string prefix = f"{self.root}/prefix";
+		ModTree.write(f"{prefix}/user.reg", "WINE REGISTRY Version 2\n\n[Control Panel\\\\Desktop] 123\n\"LogPixels\"=dword:00000060\n\"keep\"=\"value\"\n\n[Other] 456\n\"keep\"=\"other\"\n");
+		ModTree.write(f"{prefix}/system.reg", "WINE REGISTRY Version 2\n");
+		WinePrefix(prefix).setDpi(240);
+		Expect.equal(WinePrefix(prefix).dpi(), 240);
+		string before = File.readText(f"{prefix}/user.reg");
+		Expect.isTrue(before.contains("\"keep\"=\"value\""));
+		Expect.isTrue(before.contains("[Other] 456"));
+		WinePrefix(prefix).setDpi(240);
+		Expect.equal(File.readText(f"{prefix}/user.reg"), before);
+		ProcessOutput result = GamingTests.runShell(f"WINEPREFIX={ShellWords.quote(prefix)} {ShellWords.quote(self.tools)}/wine-prefix-dpi exec --dpi 192 -- sh -c 'printf %s \"$1\"' sh 'argument with spaces'");
+		Expect.equal(result.stdout, "argument with spaces");
+		Expect.equal(WinePrefix(prefix).dpi(), 192);
+		string desk = "{\"outputs\":[{\"name\":\"DP-1\",\"enabled\":true,\"priority\":1,\"scale\":2.5},{\"name\":\"HDMI-A-1\",\"enabled\":true,\"priority\":2,\"scale\":1.75}]}";
+		string stream = "{\"outputs\":[{\"name\":\"DP-1\",\"enabled\":false,\"priority\":0,\"scale\":2.5},{\"name\":\"Virtual-sunshine-vmon\",\"enabled\":true,\"priority\":1,\"scale\":1}]}";
+		Expect.equal(ActiveDisplay.dpi(desk, 96), 240);
+		Expect.equal(ActiveDisplay.dpi(stream, 240), 96);
+		Expect.equal(ActiveDisplay.dpi("{\"outputs\":[{\"name\":\"DP-1\",\"enabled\":false,\"priority\":2,\"scale\":2.5},{\"name\":\"Virtual-sunshine-vmon\",\"connected\":true,\"priority\":1,\"scale\":1}]}", 240), 96);
+		Expect.equal(ActiveDisplay.dpi("{\"outputs\":[{\"name\":\"DP-1\",\"connected\":true,\"priority\":1,\"scale\":2.5}]}", 96), 240);
+		Expect.equal(ActiveDisplay.dpi("{\"outputs\":[{\"enabled\":false,\"priority\":1,\"scale\":1}]}", 240), 240);
+		Expect.equal(ActiveDisplay.dpi("{\"outputs\":[{\"enabled\":true,\"priority\":1,\"scale\":40}]}", 240), 240);
+		Expect.equal(ActiveDisplay.dpi("not json", 240), 240);
+		GamingTests.runShell(f"env -u WAYLAND_DISPLAY -u DISPLAY WINEPREFIX={ShellWords.quote(prefix)} {ShellWords.quote(self.tools)}/wine-prefix-dpi exec --dpi 144 --follow-display -- true");
+		Expect.equal(WinePrefix(prefix).dpi(), 144);
+		Console.print("PASS: shared DPI CLI, registry preservation, exec arguments, live display scale with declared fallback");
+	}
+
+	public void mods() {
+		Vector<string> hashPaths = [];
+		for (i64 index = 0; index < 65; index += 1) {
+			string path = f"{self.root}/hashes/file {index}\\\n.bin";
+			ModTree.write(path, "abc");
+			hashPaths.push(path);
+		}
+		Map<string, string> hashes = AssettoMods.digests(hashPaths);
+		for path in hashPaths {
+			Expect.equal(hashes[path] || "", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+		}
+		string game = f"{self.root}/game";
+		string pack = f"{self.root}/pack";
+		ModTree.write(f"{game}/font.ttf", "original");
+		ModTree.write(f"{game}/unmanaged.ini", "keep");
+		ModTree.write(f"{pack}/font.ttf", "mod");
+		ModTree.write(f"{pack}/extension/patch.ini", "v1");
+		AssettoMods.reconcile(game, pack);
+		AssettoMods.reconcile(game, pack);
+		ModTree.write(f"{pack}/extension/patch.ini", "v2");
+		AssettoMods.reconcile(game, pack);
+		Expect.equal(File.readText(f"{game}/extension/patch.ini"), "v2");
+		ModTree.write(f"{game}/extension/patch.ini", "manual");
+		ModTree.write(f"{pack}/new-file", "deploy");
+		AssettoMods.reconcile(game, pack);
+		Expect.equal(File.readText(f"{game}/extension/patch.ini"), "manual");
+		Expect.equal(File.readText(f"{game}/new-file"), "deploy");
+		string editedHash = AssettoMods.digest(f"{game}/extension/patch.ini");
+		ModTree.write(f"{pack}/extension/patch.ini", "v3");
+		AssettoMods.reconcile(game, pack);
+		Expect.equal(File.readText(f"{game}/extension/patch.ini"), "v3");
+		Expect.equal(File.readText(f"{game}/.nix-assettocorsa/edits/{editedHash}/extension/patch.ini"), "manual");
+		ModTree.write(f"{game}/font.ttf", "edited-font");
+		string fontHash = AssettoMods.digest(f"{game}/font.ttf");
+		AssettoMods.reconcile(game, "");
+		Expect.equal(File.readText(f"{game}/.nix-assettocorsa/edits/{fontHash}/font.ttf"), "edited-font");
+		Expect.equal(File.readText(f"{game}/font.ttf"), "original");
+		Expect.equal(File.readText(f"{game}/unmanaged.ini"), "keep");
+		Expect.isTrue(!File.exists(f"{game}/extension/patch.ini"));
+		ModTree.write(f"{game}/font.ttf", "steam-update");
+		AssettoMods.reconcile(game, pack);
+		AssettoMods.reconcile(game, "");
+		Expect.equal(File.readText(f"{game}/font.ttf"), "steam-update");
+		string outside = f"{self.root}/outside";
+		ModTree.directory(outside);
+		Directory.removeAll(f"{game}/extension");
+		File.symlink(outside, f"{game}/extension");
+		bool rejected = false;
+		try {
+			AssettoMods.reconcile(game, pack);
+		} catch (IError error) {
+			rejected = error.message().contains("symlink");
+		}
+		Expect.isTrue(rejected && Directory.list(outside).isEmpty);
+		rejected = false;
+		try {
+			ModTree.inside(game, "../escape");
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected);
+		ModTree.write(f"{self.root}/other/FONT.ttf", "collision");
+		rejected = false;
+		try {
+			AssettoMods.merge(f"{self.root}/merged", [pack, f"{self.root}/other"]);
+		} catch (IError error) {
+			rejected = error.message().contains("overlap");
+		}
+		Expect.isTrue(rejected);
+		Console.print("PASS: mod update/restore, runtime edits, upgrade/removal backups, originals, symlinks, traversal, collisions");
+	}
+
+	public void contentManager() {
+		StringBuilder builder = StringBuilder();
+		builder.append("version: 2\nUserPreset\t");
+		for (i64 i = 0; i < 50; i += 1) {
+			builder.append("preserve-");
+		}
+		string text = builder.toString();
+		MemoryRange<u8> packed = ContentManager.packLzf(text);
+		Expect.equal(ContentManager.decode(packed), text);
+		MemoryRange<u8> deflated = ContentManager.packDeflate(text);
+		Expect.equal(ContentManager.decode(deflated), text);
+		string prefix = f"{self.root}/cm-prefix";
+		string folder = f"{prefix}/drive_c/users/steamuser/AppData/Local/AcTools Content Manager";
+		ModTree.write(f"{folder}/Values.data", text);
+		string game = f"{self.root}/cm-game";
+		ModTree.write(f"{prefix}/system.reg", "WINE REGISTRY Version 2\n");
+		ModTree.write(f"{game}/content/fonts/system/segoeui.ttf", "ui-font");
+		ModTree.write(f"{game}/Content Manager.update.exe", "pending-update");
+		ContentManager.configure(f"{self.root}/Steam", game, prefix);
+		Expect.equal(File.readText(f"{prefix}/drive_c/windows/Fonts/segoeui.ttf"), "ui-font");
+		Expect.isTrue(File.readText(f"{prefix}/system.reg").contains("\"dpiAwareness\"=dword:00000002"));
+		Map<string, string> configured = ContentManager.entries(File.readText(f"{folder}/Values.data"));
+		Expect.equal(configured["UserPreset"] || "", ContentManager.entries(text)["UserPreset"] || "");
+		Expect.equal(configured["Settings.CommonSettings.UpdatePeriod"] || "", "00:00:00");
+		Expect.equal(configured["PatchUpdater.AutoUpdateMode"] || "", "disabled");
+		Expect.isTrue(File.exists(f"{folder}/Values.before-nix"));
+		Expect.isTrue(!File.exists(f"{game}/Content Manager.update.exe"));
+		Vector<string> command = Assetto.launchCommand(["runtime", "proton", "waitforexitandrun", f"{game}/AssettoCorsa.exe", "argument with spaces"], game);
+		Expect.isTrue(command[0] == "runtime" && command[1] == "proton");
+		Expect.isTrue(command[3] == f"{game}/Content Manager.exe" && command[4] == "argument with spaces");
+		Expect.isTrue(!Assetto.prerequisitesReady(prefix));
+		ModTree.write(f"{prefix}/winetricks.log", "dotnet452\nd3dx11_43\nd3dcompiler_47\nwin10\n");
+		Expect.isTrue(!Assetto.prerequisitesReady(prefix));
+		ModTree.write(f"{prefix}/winetricks.log", "dotnet48\nd3dx11_43\nd3dcompiler_47\nwin10\n");
+		Expect.isTrue(Assetto.prerequisitesReady(prefix));
+		Console.print("PASS: CM plain/LZF/DEFLATE, settings preservation, updater isolation, launch arguments, relay prerequisite guard");
+	}
+
+	public void launch() {
+		string library = f"{self.root}/Separate Library";
+		ModTree.write(f"{self.root}/Steam/steamapps/libraryfolders.vdf", "libraryfolders { 0 { path " + SteamVdf.quote(library) + " } }");
+		ModTree.write(f"{library}/steamapps/appmanifest_244210.acf", "AppState { StateFlags 4 installdir assettocorsa }");
+		string game = f"{library}/steamapps/common/assettocorsa";
+		string prefix = f"{library}/steamapps/compatdata/244210/pfx";
+		string pack = f"{self.root}/launch-pack";
+		ModTree.write(f"{game}/acs.exe", "game");
+		ModTree.write(f"{game}/AssettoCorsa.exe", "stock-launcher");
+		ModTree.write(f"{pack}/Content Manager.exe", "cm");
+		ModTree.write(f"{prefix}/user.reg", "WINE REGISTRY Version 2\n");
+		ModTree.write(f"{prefix}/system.reg", "WINE REGISTRY Version 2\n");
+		string capture = f"{self.root}/capture";
+		ModTree.write(capture, "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$PROTON_ENABLE_WAYLAND\" \"$PROTON_ENABLE_HDR\" \"$WINEDLLOVERRIDES\" \"$WINE_DBGHELP_OLD_PDB\"\n");
+		File.setPermissions(capture, 0o755);
+		string bindingFile = f"{self.root}/launch-bindings.json";
+		ModTree.write(bindingFile, "[{\"action\":\"__CM_START_SESSION\",\"joystick\":0,\"button\":0,\"modifier\":null}]");
+		string controls = f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/controls.ini";
+		ModTree.write(controls, "[STEER]\nAXLE=0\n[BRAKES]\nAXLE=3\nGAMMA=2.4\n");
+		string environment = f"STEAM_DIR={ShellWords.quote(self.root + "/Steam")} ASSETTO_UI_SCALE=2 ASSETTO_BRAKE_GAMMA=1 ASSETTO_CONTROL_BINDINGS={ShellWords.quote(bindingFile)} STEAM_COMPAT_DATA_PATH={ShellWords.quote(Path.parent(prefix))} ASSETTO_MODS={ShellWords.quote(pack)} ASSETTO_WHEEL_LAUNCHER={ShellWords.quote(self.root + "/relay")}";
+		string launchPrefix = f"LD_PRELOAD=/nonexistent/nixos-gaming-test.so {environment} {ShellWords.quote(self.tools)}/wine-prefix-dpi exec --dpi 240 -- {ShellWords.quote(self.tools)}/assetto launch --";
+		Vector<string> tail = [capture, "waitforexitandrun", f"{game}/AssettoCorsa.exe", "argument with spaces"];
+		Vector<string> quotedTail = [];
+		for value in tail {
+			quotedTail.push(ShellWords.quote(value));
+		}
+		string launch = launchPrefix + " " + string.join(quotedTail, " ");
+		ProcessOutput result = GamingTests.runShell(launch);
+		Expect.equal(result.stdout, f"waitforexitandrun\n{game}/Content Manager.exe\nargument with spaces\n0\n0\ndwrite=n,b\n1\n");
+		Expect.equal(WinePrefix(prefix).dpi(), 240);
+		Expect.isTrue(File.readText(controls).contains("[__CM_START_SESSION]\n") && File.readText(controls).contains("BUTTON=0\n"));
+		Expect.isTrue(File.readText(controls).contains("[BRAKES]\nAXLE=3\nGAMMA=1\n"));
+		Expect.isTrue(File.readText(f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/extension/gui.ini").contains("UI_SCALE=2"));
+		Expect.equal(File.readText(f"{game}/AssettoCorsa.exe"), "stock-launcher");
+		ModTree.write(f"{game}/Content Manager.exe", "runtime-edit");
+		GamingTests.runShell(launch);
+		Expect.equal(File.readText(f"{game}/Content Manager.exe"), "runtime-edit");
+		ModTree.write(f"{prefix}/winetricks.log", "dotnet48\nd3dx11_43\nd3dcompiler_47\nwin10\n");
+		ModTree.write(f"{self.root}/relay", "#!/bin/sh\nprintf 'relay-started\\n'\nexec \"$@\"\n");
+		File.setPermissions(f"{self.root}/relay", 0o755);
+		Expect.isTrue(GamingTests.runShell(launch).stdout.startsWith("relay-started\n"));
+		ModTree.write(f"{library}/steamapps/appmanifest_244210.acf", "AppState { StateFlags 1042 installdir assettocorsa }");
+		Expect.isTrue(!GamingTests.runShell(launch, mustSucceed = false).isSuccess);
+		Console.print("PASS: real DPI -> Assetto CLI -> Steam command, relay launch, unfinished download refusal");
+	}
+
+	public void gameSettings() {
+		string prefix = f"{self.root}/settings-prefix";
+		string path = f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/extension/gui.ini";
+		string original = "; keep comment\r\n[NEW_UI]\r\n UI_SCALE = 1\r\nUI_SCALE=1.5\r\nSIMPLIFIED_RENDER=0\r\n[NEW_PAUSE_MENU]\r\nENABLED=0\r\nSHIFT_CAMERA=0\r\n[OTHER]\r\nUI_SCALE=0.7\r\n";
+		ModTree.write(path, original);
+		GameSettings.configure(prefix, "2");
+		string updated = File.readText(path);
+		Expect.isTrue(updated.contains("; keep comment\r\n") && updated.contains("SIMPLIFIED_RENDER=0\r\n"));
+		Expect.isTrue(updated.contains("UI_SCALE=2\r\n") && updated.contains("REPLACE_MAIN_MENU=1\r\n"));
+		Expect.isTrue(updated.contains("[NEW_PAUSE_MENU]\r\nENABLED=1\r\nSHIFT_CAMERA=0\r\n"));
+		Expect.isTrue(updated.contains("[OTHER]\r\nUI_SCALE=0.7\r\n") && !updated.contains("UI_SCALE=1.5"));
+		Expect.equal(File.readText(f"{path}.before-nix"), original);
+		GameSettings.configure(prefix, "2");
+		Expect.equal(File.readText(path), updated);
+		GameSettings.configure(prefix, "1.5");
+		Expect.isTrue(File.readText(path).contains("UI_SCALE=1.5\r\n"));
+		for invalid in ["0", "2.5", "invalid", "1\nBAD=1"] {
+			bool rejected = false;
+			try {
+				GameSettings.configure(prefix, invalid);
+			} catch (IError ignored) {
+				rejected = true;
+			}
+			Expect.isTrue(rejected);
+		}
+		Console.print("PASS: in-game UI scale, unrelated INI preservation, duplicates, backup, repeat application, invalid scale");
+	}
+
+	public void declaredGameSettings() {
+		string prefix = f"{self.root}/declared-prefix";
+		string cfg = f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg";
+		string video = "[VIDEO]\r\nVSYNC=0\r\nWIDTH=3840\r\n[POST_PROCESS]\r\nFILTER=default\r\n";
+		ModTree.write(f"{cfg}/video.ini", video);
+		JSONValue declared = JSON.parse("{\"video.ini\":{\"POST_PROCESS\":{\"FILTER\":\"PHOTOreal\"},\"VIDEO\":{\"VSYNC\":\"1\"}},\"extension/weather_fx.ini\":{\"BASIC\":{\"IMPLEMENTATION\":\"pure\"}}}");
+		GameSettings.apply(prefix, declared);
+		string updated = File.readText(f"{cfg}/video.ini");
+		Expect.isTrue(updated.contains("VSYNC=1\r\nWIDTH=3840\r\n") && updated.contains("FILTER=PHOTOreal\r\n"));
+		Expect.equal(File.readText(f"{cfg}/video.ini.before-nix"), video);
+		Expect.isTrue(File.readText(f"{cfg}/extension/weather_fx.ini").contains("[BASIC]\nIMPLEMENTATION=pure\n"));
+		GameSettings.apply(prefix, declared);
+		Expect.equal(File.readText(f"{cfg}/video.ini"), updated);
+		for invalid in ["{\"../x.ini\":{}}", "{\"/x.ini\":{}}", "{\"x.txt\":{}}", "{\"x.ini\":{\"A\":{\"K\":1}}}", "{\"x.ini\":{\"A\":{\"K\":\"1\\nBAD=1\"}}}"] {
+			bool rejected = false;
+			try {
+				GameSettings.apply(prefix, JSON.parse(invalid));
+			} catch (IError ignored) {
+				rejected = true;
+			}
+			Expect.isTrue(rejected);
+		}
+		Console.print("PASS: declared video/CSP INI keys, preservation, backup, repeat application, path/value validation");
+	}
+
+	public void controlBindings() {
+		string original = "[CONTROLLERS]\nCON0=Logitech PRO\n[STEER]\nAXLE=0\nFF_GAIN=0.4\n[__CM_TO_PITS]\nJOY=-1\nBUTTON=-1\nKEY=17\n";
+		JSONValue bindings = JSON.parse("[{\"action\":\"__CM_TO_PITS\",\"joystick\":0,\"button\":2,\"modifier\":7}]");
+		string updated = ControlBindings.update(original, bindings);
+		Expect.isTrue(updated.contains("AXLE=0\nFF_GAIN=0.4\n") && updated.contains("KEY=17\n"));
+		Expect.isTrue(updated.contains("JOY_MODIFICATOR=0") && updated.contains("BUTTON_MODIFICATOR=7"));
+		Expect.equal(ControlBindings.update(updated, bindings), updated);
+		string prefix = f"{self.root}/bindings-prefix";
+		string active = f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/controls.ini";
+		string local = PresetLinks.path(prefix, "Controls/test.ini");
+		string external = f"{self.root}/external-controls.ini";
+		ModTree.write(active, original);
+		ModTree.write(local, original);
+		JSONValue presets = JSONValue.Object({"Controls/test.ini": JSONValue.Text(external)});
+		PresetLinks.apply(prefix, presets);
+		ControlBindings.configure(prefix, bindings, presets);
+		Expect.isTrue(File.isSymlink(local) && File.readText(external) == updated);
+		Expect.isTrue(File.readText(active) == updated && File.readText(f"{active}.before-nix-bindings") == original);
+		ControlBindings.configure(prefix, bindings, presets);
+		Expect.equal(File.readText(f"{external}.before-nix-bindings"), original);
+		JSONValue duplicate = JSON.parse("[{\"action\":\"__CM_TO_PITS\",\"joystick\":0,\"button\":2,\"modifier\":7},{\"action\":\"__CM_TO_PITS\",\"joystick\":0,\"button\":2,\"modifier\":7}]");
+		bool rejected = false;
+		try {
+			ControlBindings.configure(prefix, duplicate, presets);
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected && File.readText(active) == updated);
+		JSONValue extended = JSON.parse("[{\"action\":\"ABSUP\",\"joystick\":0,\"button\":null,\"modifier\":null},{\"action\":\"ABSDN\",\"joystick\":0,\"button\":null,\"modifier\":null},{\"action\":\"__EXT_WIPERS_MORE\",\"joystick\":0,\"button\":21,\"modifier\":7},{\"action\":\"ABS\",\"joystick\":0,\"button\":24,\"modifier\":7}]");
+		ControlBindings.configure(prefix, extended, presets, "1");
+		string configured = File.readText(active);
+		string compact = configured.replace("\n\n", "\n");
+		Expect.isTrue(compact.contains("[ABSUP]\nJOY=-1\nBUTTON=-1") && compact.contains("[ABSDN]\nJOY=-1\nBUTTON=-1"));
+		Expect.isTrue(configured.contains("[BRAKES]\nGAMMA=1") && configured.contains("AXLE=0\nFF_GAIN=0.4"));
+		string general = f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/extension/general.ini";
+		string gui = f"{prefix}/drive_c/users/steamuser/Documents/Assetto Corsa/cfg/extension/gui.ini";
+		Expect.isTrue(File.readText(general).contains("BINARY_MODIFIERS_FILTERING2=1"));
+		Expect.isTrue(File.readText(gui).contains("CONTROLLER_INTEGRATION_PITS=1"));
+		Expect.isTrue(File.readText(gui).contains("CONTROLLER_INTEGRATION_REPLAY=1"));
+		Expect.equal(File.readText(external), configured);
+		for invalid in ["0", "6", "invalid", "1\nBAD=1"] {
+			rejected = false;
+			try {
+				ControlBindings.configure(prefix, extended, presets, invalid);
+			} catch (IError ignored) {
+				rejected = true;
+			}
+			Expect.isTrue(rejected && File.readText(active) == configured);
+		}
+		JSONValue nativeModifier = JSON.parse("[{\"action\":\"GEARUP\",\"joystick\":0,\"button\":4,\"modifier\":7}]");
+		rejected = false;
+		try {
+			ControlBindings.configure(prefix, nativeModifier, presets);
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected && File.readText(active) == configured);
+		JSONValue conflict = JSON.parse("[{\"action\":\"ABSUP\",\"joystick\":0,\"button\":null,\"modifier\":null},{\"action\":\"ABSDN\",\"joystick\":0,\"button\":null,\"modifier\":null},{\"action\":\"__EXT_WIPERS_MORE\",\"joystick\":0,\"button\":21,\"modifier\":7},{\"action\":\"ABS\",\"joystick\":0,\"button\":24,\"modifier\":7},{\"action\":\"ACTION_HORN\",\"joystick\":0,\"button\":7,\"modifier\":null}]");
+		rejected = false;
+		try {
+			ControlBindings.configure(prefix, conflict, presets);
+		} catch (IError ignored) {
+			rejected = true;
+		}
+		Expect.isTrue(rejected && File.readText(active) == configured);
+		Console.print("PASS: wheel bindings, modifiers, unbinding, brake gamma, CSP navigation, axis preservation, backups, preset links, conflict refusal");
+	}
+}
+
+i32 main(Vector<string> words) {
+	GamingTests tests = GamingTests();
+	try {
+		string suite = words.length > 1 ? words[1] : "";
+		bool all = suite.isEmpty;
+		if (all || suite == "steam") {
+			tests.vdf();
+			tests.steam();
+			tests.shortcuts();
+		}
+		if (all || suite == "wine") {
+			tests.dpi();
+		}
+		if (all || suite == "assetto") {
+			tests.mods();
+			tests.contentDirectory();
+			tests.presetLinks();
+			tests.contentManager();
+			tests.gameSettings();
+			tests.declaredGameSettings();
+			tests.controlBindings();
+		}
+		if (all || suite == "integration") {
+			tests.launch();
+		}
+		if (!all && suite != "steam" && suite != "wine" && suite != "assetto" && suite != "integration") {
+			Console.printError(f"Unknown gaming test suite: {suite}");
+			return 1;
+		}
+		return 0;
+	} finally {
+		Directory.removeAll(tests.root);
+	}
+}

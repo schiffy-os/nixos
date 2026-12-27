@@ -1,0 +1,65 @@
+//! TLS 1.3 HTTPS fixture server testing `sunshine-ssh-login` certificate pinning and challenge validation.
+
+import Library.Core.Concurrency.Mutex;
+import Library.Core.Data.{JSON, JSONNode};
+import Library.Net.{HTTP, HTTPRoutes, HTTPServer, SocketAddr, TLSConfig};
+import Library.System.{File, Path, Process, Signal, SignalListener};
+import Testkit.{Check, CommandLog};
+
+HTTPResponse handleChallenge(string root, string origin, HTTPRequest request) {
+	JSONValue document = JSON.parse(request.bodyText());
+	CommandLog.append(Path.join(root, "requests"), ["/api/ssh/challenge", JSON.stringify(document)]);
+	string identifier = JSON.view(document)["challenge"].text;
+	string message = f"Sunshine Web UI login\nOrigin: {origin}\nChallenge: {identifier}\n";
+	string mode = File.readText(Path.join(root, "mode"));
+	JSONValue response = JSONValue.Object({
+		"challenge": JSONValue.Text(mode == "wrong-id" ? "b".repeat(64) : identifier),
+		"namespace": JSONValue.Text(mode == "wrong-purpose" ? "different-purpose" : "sunshine-web-login"),
+		"message": JSONValue.Text(mode == "wrong-origin" ? message.replace(origin, "https://attacker.invalid") : message),
+	});
+	string body = mode == "oversized" ? " ".repeat(20001) : JSON.stringify(response);
+	return HTTPResponse.withText(mode == "redirect" ? 302 : 200, body);
+}
+
+HTTPResponse handleComplete(string root, string origin, HTTPRequest request) {
+	JSONValue document = JSON.parse(request.bodyText());
+	CommandLog.append(Path.join(root, "requests"), ["/api/ssh/complete", JSON.stringify(document)]);
+	JSONNode node = JSON.view(document);
+	string identifier = node["challenge"].text;
+	string message = f"Sunshine Web UI login\nOrigin: {origin}\nChallenge: {identifier}\n";
+	string mode = File.readText(Path.join(root, "mode"));
+	string signature = Path.join(root, "login.sig");
+	File.writeText(signature, node["signature"].text);
+	Check.exited(Process.run("ssh-keygen", ["-Y", "verify", "-f", Path.join(root, "allowed_signers"), "-I", "test", "-n", "sunshine-web-login", "-s", signature], stdinData = message.toBytes(), timeoutMs = 10000));
+	return HTTPResponse.withText(mode == "redirect" ? 302 : 200, "{\"status\":true}");
+}
+
+i32 main(Vector<string> args) {
+	if (args.length < 2) {
+		throw Error("Supply fixture directory");
+	}
+	const string root = args[1];
+	const Mutex<string> originBox = Mutex<string>("");
+	HTTPRoutes routes = HTTPRoutes();
+	routes.post("/api/ssh/challenge", (request) => handleChallenge(root, originBox.lock().value, request));
+	routes.post("/api/ssh/complete", (request) => handleComplete(root, originBox.lock().value, request));
+	SignalListener signals = SignalListener([Signal.SIGTERM, Signal.SIGINT]);
+	try {
+		HTTPServer server = HTTPServer.start(
+			SocketAddr.parse("127.0.0.1:0"),
+			routes,
+			tls = TLSServerConfig.fromPEMFiles(Path.join(root, "tls.crt"), Path.join(root, "tls.key")),
+		);
+		try {
+			string origin = f"https://{server.address}";
+			originBox.lock().value = origin;
+			File.writeText(Path.join(root, "origin"), origin);
+			signals.next();
+		} finally {
+			server.stop();
+		}
+	} finally {
+		signals.close();
+	}
+	return 0;
+}

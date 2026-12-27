@@ -1,0 +1,7 @@
+[package]
+name = "SunshineSshContracts"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+SunshineTestLib = { path = "../../../sunshine/lib" }
+Testkit = { path = "../../../../testkit" }

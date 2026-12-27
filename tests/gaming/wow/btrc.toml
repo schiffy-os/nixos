@@ -1,6 +1,0 @@
-manifest-version = 1
-[package]
-name = "nixos_wow_tests"
-[dependencies]
-testkit = { path = "../../testkit" }
-wow = { path = "../../../config/pkgs/gaming/wow" }

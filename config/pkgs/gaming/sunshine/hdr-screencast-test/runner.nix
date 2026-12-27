@@ -9,12 +9,12 @@ in (inputs.btrc.lib.buildPackage pkgs) {
     root = ../../../..;
     fileset = pkgs.lib.fileset.unions [
       ./btrc.toml
-      ./Main.btrc
       ./Capture.btrc
+      ./bin
       ../../../../lib/support
     ];
   };
-  package = "pkgs/gaming/sunshine/hdr-screencast-test";
+  package = "pkgs/gaming/sunshine/hdr-screencast-test/bin/hdr-screencast-test";
   runtimeInputs = [ pkgs.dbus ];
   wrapperArgs = [ "--set" "HDR_SCREENCAST_PROBE" "${probe}/bin/hdr-screencast-probe" ];
 }

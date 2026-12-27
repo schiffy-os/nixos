@@ -8,9 +8,10 @@ let
     name = "sunshine-credentials-contracts";
     src = (import ../../lib/test-source.nix { inherit pkgs inputs; }) {
       root = ../../..;
-      fileset = pkgs.lib.fileset.unions [ ./GuestTests.btrc ./Fixture.btrc ];
+      fileset = pkgs.lib.fileset.unions [ ./lib ./bin/contracts ];
     };
-    programs.sunshine-credentials-contracts = "tests/nixosctl/sunshine/GuestTests.btrc";
+    package = "tests/nixosctl/sunshine/bin/contracts";
+    binName = "sunshine-credentials-contracts";
   };
 in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
   name = "sunshine-credentials";
@@ -39,7 +40,6 @@ in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
       contracts pkgs.curl pkgs.openssl pkgs.netcat-openbsd pkgs.moonlight-qt
       (import ../../../config/pkgs/utils/nixosctl/package.nix {
         inherit pkgs lib inputs;
-        btrcpy = inputs.btrc.packages.${system}.btrcpy;
       })
     ];
     virtualisation.memorySize = 4096;

@@ -1,0 +1,29 @@
+//! Test driver exercising `SecretsManager.createIfMissing` and `releaseInstallerPassword` in a VM guest.
+
+import NixosCtlLib.{NixosConfig, SecretsManager};
+import NixosCtlLib.core.{Interactive, NixosLog};
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length < 4) {
+			throw Error("Supply passphrase path, hash path, and mode");
+		}
+		NixosConfig config = NixosConfig("/var/lib/installer-test/config");
+		config.cache.put(f"{config.flakeRef()}:config.settings.secrets.path:raw-string", "/var/lib/installer-test/legacy");
+		config.cache.put(f"{config.flakeRef()}:config.settings.users.admin.hashedPasswordFile:raw-string", arguments[2]);
+		SecretsManager manager = SecretsManager(config);
+		try {
+			manager.createIfMissing(arguments[1]);
+			Interactive().ask("prepared:");
+			if (arguments[3] == "fail") {
+				throw Error("Injected failure after preparation");
+			}
+		} finally {
+			manager.releaseInstallerPassword();
+		}
+		return 0;
+	} catch (IError error) {
+		NixosLog.error(error.message());
+		return 1;
+	}
+}

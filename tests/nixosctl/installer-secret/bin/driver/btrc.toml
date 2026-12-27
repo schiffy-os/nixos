@@ -1,0 +1,6 @@
+[package]
+name = "InstallerSecretDriver"
+stdlib = ["Library.Core", "Library.System"]
+
+[dependencies]
+NixosCtlLib = { path = "../../../../../config/pkgs/utils/nixosctl/lib" }

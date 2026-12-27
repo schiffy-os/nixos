@@ -1,0 +1,6 @@
+[package]
+name = "WowLockTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+Wow = { path = "../../../../../config/pkgs/gaming/wow" }

@@ -1,0 +1,7 @@
+[package]
+name = "GamingRuntimeContracts"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
+
+[dependencies]
+SunshineCredentials = { path = "../../../../../config/pkgs/gaming/sunshine/credentials/src" }
+SunshineVirtualDisplay = { path = "../../../../../config/pkgs/gaming/sunshine/virtual-display" }

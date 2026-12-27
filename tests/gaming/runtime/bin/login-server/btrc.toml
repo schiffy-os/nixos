@@ -1,0 +1,6 @@
+[package]
+name = "GamingRuntimeLoginServer"
+stdlib = ["Library.Core", "Library.Net", "Library.System"]
+
+[dependencies]
+Testkit = { path = "../../../../testkit" }

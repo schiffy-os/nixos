@@ -1,8 +1,6 @@
-manifest-version = 1
-
 [package]
-name = "password_file_tests"
+name = "PasswordFileVmTest"
+stdlib = ["Library.Core", "Library.System"]
 
 [dependencies]
-testkit = { path = "../../testkit" }
-nixosctl = { path = "../../../config/pkgs/utils/nixosctl" }
+Testkit = { path = "../../testkit" }

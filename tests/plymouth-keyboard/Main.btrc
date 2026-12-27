@@ -1,7 +1,22 @@
-import Library.System.CLI;
+//! Entry point for Plymouth touch-keyboard VM tests.
 
-import ./Scenario.btrc;
-int main(Vector<string> args) {
-	try { var lab = Lab(CLIArgs.from(args).require(0, "VM descriptor")); PlymouthScenario(lab).run(); lab.close(); return 0; }
-	catch (string error) { print(error); return 1; }
+import PlymouthKeyboardVmTest.Scenario;
+import Testkit.Lab;
+
+i32 main(Vector<string> args) {
+	try {
+		if (args.length < 2) {
+			throw Error("Supply VM descriptor");
+		}
+		Lab lab = Lab(args[1]);
+		try {
+			PlymouthScenario(lab).run();
+		} finally {
+			lab.close();
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
 }

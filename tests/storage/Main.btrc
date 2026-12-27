@@ -1,17 +1,17 @@
-import Library.System.CLI;
+//! VM scenario verifying declared encrypted external SD card and USB drive lifecycles, hotplug, sleep, and recovery.
+
+import Library.Core.Data.JSON;
+import Library.Core.Time.Clock;
 import Library.System.Process;
+import StorageVmTest.DriveFixture;
+import Testkit.{Check, Guest, Lab};
 
-import testkit.Lab;
-import ./DriveFixture.btrc;
-
-// Declared, encrypted external storage, a card and a USB drive: each opened with its key file whenever it is
-// attached, at boot or later, and mounted; never in the way of a boot without it; gone cleanly when pulled, and
-// back when put in again.
 class StorageScenario {
 	private Guest machine;
 	private DriveFixture drive;
-	private string card = "/dev/mmcblk0";
-	private string key = "/var/lib/nixos/storage/sdcard/key";
+	private const string card = "/dev/mmcblk0";
+	private const string key = "/var/lib/nixos/storage/sdcard/key";
+	private const string place = "--place Games/Library=/sd/drive --place-device /sd/drive=/dev/disk/by-label/SD-crypt";
 
 	public StorageScenario(Guest machine) {
 		self.machine = machine;
@@ -23,18 +23,22 @@ class StorageScenario {
 		self.machine.waitUntil(f"test ! -e {self.card}");
 	}
 
-	private void insert() { self.machine.succeed("cat /run/sd-controller > /sys/bus/pci/drivers/sdhci-pci/bind"); }
+	private void insert() {
+		self.machine.succeed("cat /run/sd-controller > /sys/bus/pci/drivers/sdhci-pci/bind");
+	}
 
-	// A card that did not come up says why: what the machine logged about it, and what is there.
 	private void mounted() {
-		try { self.machine.waitUntil("mountpoint -q /sd && test -b /dev/mapper/sdcard", 60); }
-		catch (string error) {
-			print(self.machine.execute("lsblk; blkid /dev/mmcblk0; dmsetup info -c; systemctl --no-pager --failed; systemctl --no-pager status sd.mount systemd-cryptsetup@sdcard.service storage-reconcile-sdcard.service 2>&1 | tail -40; journalctl -b --no-pager --since -90s | tail -120", 60).output);
+		try {
+			self.machine.waitUntil("mountpoint -q /sd && test -b /dev/mapper/sdcard", 60);
+		} catch (IError error) {
+			Console.print(self.machine.execute("lsblk; blkid /dev/mmcblk0; dmsetup info -c; systemctl --no-pager --failed; systemctl --no-pager status sd.mount systemd-cryptsetup@sdcard.service storage-reconcile-sdcard.service 2>&1 | tail -40; journalctl -b --no-pager --since -90s | tail -120", 60).output);
 			throw error;
 		}
 	}
 
-	private void gone() { self.machine.waitUntil("! mountpoint -q /sd && ! test -e /dev/mapper/sdcard", 60); }
+	private void gone() {
+		self.machine.waitUntil("! mountpoint -q /sd && ! test -e /dev/mapper/sdcard", 60);
+	}
 
 	private void boot() {
 		self.machine.start();
@@ -42,20 +46,19 @@ class StorageScenario {
 		self.machine.succeed("basename $(realpath /sys/class/mmc_host/mmc0/device) > /run/sd-controller");
 	}
 
-	private string place = "--place Games/Library=/sd/drive --place-device /sd/drive=/dev/disk/by-label/SD-crypt";
-
-	private void plainCard(string extra) {  // the card as it is before any of this: one plain filesystem, automounted
+	private void plainCard(string extra) {
 		self.machine.succeed(f"mkfs.ext4 -q -F -L OLD {self.card}", 300);
 		self.machine.succeed(f"mkdir -p /run/media/carduser/OLD && mount {self.card} /run/media/carduser/OLD");
 		self.machine.succeed(f"mkdir /run/media/carduser/OLD/Library && cp {self.drive.source}/a /run/media/carduser/OLD/Library/a.bin {extra}");
 	}
 
 	private void prepared() {
-		print("A card that is not ours does not delay or fail the boot");
+		Console.print("A card that is not ours does not delay or fail the boot");
 		self.machine.waitUntil(f"test -b {self.card}");
 		Check.equal(self.machine.succeed("systemctl --failed --no-legend | wc -l").trim(), "0", "nothing failed with a blank card in the slot");
 		self.machine.fail("mountpoint -q /sd");
-		Check.that(Strings.toInt(self.machine.succeed("systemd-analyze | grep -o 'userspace) = [0-9.]*' | grep -o '[0-9]*' | head -1 || echo 0").trim()) < 60, "and the boot did not wait for one");
+		i64 bootSecs = self.machine.succeed("systemd-analyze | grep -o 'userspace) = [0-9.]*' | grep -o '[0-9]*' | head -1 || echo 0").trim().parseI64() || 0;
+		Check.that(bootSecs < 60, "and the boot did not wait for one");
 
 		self.drive.prepare();
 		self.machine.succeed(f"head -c 100000 /dev/urandom > {self.drive.source}/a");
@@ -64,7 +67,7 @@ class StorageScenario {
 		self.drive.startEngine(f"--quiet 1 --budget-files 0 --pin Games/Library {self.place}");
 		self.drive.startDoor(self.place);
 
-		print("A card is only formatted when everything on it is the library and all of that is on the Drive");
+		Console.print("A card is only formatted when everything on it is the library and all of that is on the Drive");
 		self.plainCard("&& mkdir /run/media/carduser/OLD/Photos");
 		string refused = self.machine.fail(f"echo y | DRIVE_RUNTIME={self.drive.runtime} nixosctl storage prepare sdcard {self.card} 2>&1");
 		Check.that(refused.contains("holds more than Library: Photos"), f"something else on the card stops it: {refused}");
@@ -72,9 +75,9 @@ class StorageScenario {
 		Check.that(self.machine.fail(f"echo y | DRIVE_RUNTIME={self.drive.runtime} nixosctl storage prepare sdcard {self.card} 2>&1").contains("save.dat"), "a file the Drive does not have stops it, by name");
 		self.machine.succeed("rm /run/media/carduser/OLD/Library/save.dat");
 		self.machine.fail(f"echo n | DRIVE_RUNTIME={self.drive.runtime} nixosctl storage prepare sdcard {self.card}");
-		self.machine.succeed(f"cmp /run/media/carduser/OLD/Library/a.bin {self.drive.source}/a");  // a no leaves the card as it was
+		self.machine.succeed(f"cmp /run/media/carduser/OLD/Library/a.bin {self.drive.source}/a");
 
-		print("With a yes it is encrypted, opens with the key file, and mounts by itself");
+		Console.print("With a yes it is encrypted, opens with the key file, and mounts by itself");
 		self.machine.succeed(f"echo y | DRIVE_RUNTIME={self.drive.runtime} nixosctl storage prepare sdcard {self.card}");
 		self.mounted();
 		self.machine.succeed(f"printf 'boot password\\nboot password\\n' | nixosctl storage password sdcard {self.card}");
@@ -83,9 +86,8 @@ class StorageScenario {
 		Check.equal(self.machine.succeed(f"stat -c %a {self.key}; cryptsetup luksDump {self.card} | grep -c 'luks2$'").trim(), "400\n2", "the key file is root's alone, and the card has two ways in");
 	}
 
-	// The same command and the same module serve a second volume of another kind, by its name.
 	private void second() {
-		print("A USB drive is a second volume: named on the command line, with a key file and a mount point of its own");
+		Console.print("A USB drive is a second volume: named on the command line, with a key file and a mount point of its own");
 		string usb = self.machine.succeed("readlink -f /dev/disk/by-id/usb-*STORAGE* | head -1").trim();
 		Check.that(usb.startsWith("/dev/sd"), f"the USB drive is there: {usb}");
 		string unnamed = self.machine.fail(f"echo y | nixosctl storage prepare {usb} 2>&1");
@@ -98,7 +100,7 @@ class StorageScenario {
 		self.machine.waitUntil("mountpoint -q /usb && test -b /dev/mapper/usb", 60);
 		self.machine.succeed("su - carduser -c 'echo there > /usb/file'");
 		Check.equal(self.machine.succeed("findmnt -no SOURCE,FSTYPE /usb; stat -c %a /var/lib/nixos/storage/usb/key; cryptsetup luksDump /var/lib/nixos/storage/usb/header | grep -q 'USB-crypt' && echo header").trim(), "/dev/mapper/usb ext4\n400\nheader", "it is mounted at /usb from its own container, with its own key file and labelled header copy");
-		Check.that(!self.machine.succeed(f"cmp {self.key} /var/lib/nixos/storage/usb/key 2>&1 || true").trim().isEmpty(), "and the two volumes do not share a key");
+		Check.that(!self.machine.succeed(f"cmp {self.key} /var/lib/nixos/storage/usb/key 2>&1 || true").trim().isEmpty, "and the two volumes do not share a key");
 		string both = self.machine.succeed("nixosctl storage status");
 		Check.that(both.contains("sdcard: attached") && both.contains("usb: attached") && both.contains("mounted at /sd: yes") && both.contains("mounted at /usb: yes"), f"the status names both: {both}");
 		self.machine.fail("nixosctl storage status other");
@@ -106,7 +108,7 @@ class StorageScenario {
 	}
 
 	private void acrossBoots() {
-		print("After a restart it is there with nothing typed");
+		Console.print("After a restart it is there with nothing typed");
 		self.machine.shutdown();
 		self.boot();
 		self.mounted();
@@ -117,7 +119,7 @@ class StorageScenario {
 	}
 
 	private void pulled() {
-		print("Pulled while a program holds a file on it, it comes off at once; put back, it returns");
+		Console.print("Pulled while a program holds a file on it, it comes off at once; put back, it returns");
 		self.machine.succeed("systemd-run --unit hold --collect /run/current-system/sw/bin/sh -c 'exec 9< /sd/file; exec /run/current-system/sw/bin/sleep 900'");
 		self.machine.waitUntil("ls -l /proc/$(systemctl show -p MainPID --value hold.service)/fd | grep -q /sd/file");
 		self.pull();
@@ -132,8 +134,8 @@ class StorageScenario {
 	}
 
 	private void placement() {
-		print("A Drive folder kept on the card is unavailable while the card is out and back when it returns");
-		self.drive.startFake();  // the Drive as it was is gone with the restart; a new one, and a store to match
+		Console.print("A Drive folder kept on the card is unavailable while the card is out and back when it returns");
+		self.drive.startFake();
 		self.machine.succeed(f"rm -rf {self.drive.store} && mkdir -p {self.drive.runtime} {self.drive.mount}");
 		self.drive.put(self.drive.folder(self.drive.folder("root", "Games"), "Library"), "a.bin", "a");
 		self.drive.startEngine(f"--quiet 1 --budget-files 0 --pin Games/Library {self.place}");
@@ -143,47 +145,44 @@ class StorageScenario {
 		self.machine.waitUntil(f"cmp -s {self.drive.mount}/Games/Library/a.bin {self.drive.source}/a && test -e /sd/drive/tree/a.bin");
 		self.pull();
 		self.machine.waitUntil(f"(ls {self.drive.mount}/Games/Library 2>&1 || true) | grep -q 'No such device'");
-		self.gone();  // the client let go, so the card's container could close
+		self.gone();
 		self.machine.waitUntil(f"btrdrive status --runtime {self.drive.runtime} | grep -q 'waiting for the volume of Games/Library'");
 		self.insert();
 		self.mounted();
 		try {
 			self.machine.waitUntil(f"cmp -s {self.drive.mount}/Games/Library/a.bin {self.drive.source}/a", 40);
-		} catch (string error) {
-			print(self.machine.succeed(f"(ls -la {self.drive.mount}/Games/Library 2>&1 || true); (cmp {self.drive.mount}/Games/Library/a.bin {self.drive.source}/a 2>&1 || true); btrdrive status --runtime {self.drive.runtime}; ls -la /sd/drive/tree /dev/disk/by-label/ 2>&1 | head -20; getfattr --absolute-names -d /sd/drive/tree {self.drive.store}/tree/Games/Library 2>&1 | head -20; journalctl -u btrdrive-door -u btrdrive-engine --no-pager | tail -20"));
+		} catch (IError error) {
+			Console.print(self.machine.succeed(f"(ls -la {self.drive.mount}/Games/Library 2>&1 || true); (cmp {self.drive.mount}/Games/Library/a.bin {self.drive.source}/a 2>&1 || true); btrdrive status --runtime {self.drive.runtime}; ls -la /sd/drive/tree /dev/disk/by-label/ 2>&1 | head -20; getfattr --absolute-names -d /sd/drive/tree {self.drive.store}/tree/Games/Library 2>&1 | head -20; journalctl -u btrdrive-door -u btrdrive-engine --no-pager | tail -20"));
 			throw error;
 		}
-		self.machine.waitUntil(f"! btrdrive status --runtime {self.drive.runtime} | grep -q 'waiting for the volume'");  // the engine carries on
+		self.machine.waitUntil(f"! btrdrive status --runtime {self.drive.runtime} | grep -q 'waiting for the volume'");
 		self.asleepReading();
 		self.drive.stop("btrdrive-engine");
 		self.drive.stop("btrdrive-door");
 		self.machine.succeed(f"umount -l {self.drive.mount} || true");
 	}
 
-	// A program blocked on the Drive's server while the server is already frozen would keep the machine awake.
-	// The power button wakes a sleeping machine, and this guest ignores it while awake (its logind is told to).
-	// A press before the guest is asleep does nothing, and the guest then sleeps on with nobody to wake it, so
-	// the button is pressed every five seconds, from ten seconds on, until the kernel has logged one more wake
-	// than it had. QEMU cannot say when the guest is asleep: it suspends to idle, and stays `running`.
 	private void wake(string exits) {
-		var deadline = MonotonicClock.deadlineAfter(180000);
-		Timer.sleepMillis(5000);
+		i64 deadline = Clock.monotonicNanos() + 180000000000;
+		Clock.sleepMillis(5000);
 		while (true) {
-			Timer.sleepMillis(5000);
-			self.machine.qmp("system_powerdown", JSONValue.makeObject());
+			Clock.sleepMillis(5000);
+			self.machine.qmp("system_powerdown", JSONValue.Object({}));
 			try {
-				if (self.machine.execute(f"test \"$(journalctl -b -k --no-pager | grep -c 'PM: suspend exit')\" -gt {exits}", 5).code == 0) { return; }
-			} catch (string asleep) {}  // a sleeping guest answers nothing: the press came too early, or has not taken yet
-			Check.that(MonotonicClock.before(deadline), "the machine slept and woke within three minutes");
+				if (self.machine.execute(f"test \"$(journalctl -b -k --no-pager | grep -c 'PM: suspend exit')\" -gt {exits}", 5).code == 0) {
+					return;
+				}
+			} catch (IError ignored) {}
+			Check.that(Clock.monotonicNanos() < deadline, "the machine slept and woke within three minutes");
 		}
 	}
 
 	private void asleepReading() {
-		print("Asleep under a program that keeps opening and reading through the Drive, and awake again with it still reading");
+		Console.print("Asleep under a program that keeps opening and reading through the Drive, and awake again with it still reading");
 		string exits = self.machine.succeed("journalctl -b -k --no-pager | grep -c 'PM: suspend exit' || true").trim();
 		string file = f"{self.drive.mount}/Games/Library/a.bin";
 		self.machine.succeed(f"systemd-run --unit reader --collect /run/current-system/sw/bin/sh -c 'PATH=/run/current-system/sw/bin; while cmp -s {file} {self.drive.source}/a && ls {self.drive.mount}/Games/Library > /dev/null; do :; done'");
-		Timer.sleepMillis(2000);
+		Clock.sleepMillis(2000);
 		Check.equal(self.machine.succeed("systemctl is-active reader").trim(), "active", "the program is reading");
 		self.machine.succeed("systemctl reset-failed; systemctl suspend --no-block");
 		self.wake(exits);
@@ -195,7 +194,7 @@ class StorageScenario {
 	}
 
 	private void keys() {
-		print("With the key file lost the password still opens it, and a new key file can be added");
+		Console.print("With the key file lost the password still opens it, and a new key file can be added");
 		self.pull();
 		self.gone();
 		Check.equal(self.machine.succeed("su - carduser -c 'nixosctl storage state sdcard; nixosctl storage is sdcard locked || echo not-locked'").trim(), "absent\nnot-locked", "pulled");
@@ -212,13 +211,13 @@ class StorageScenario {
 		self.insert();
 		self.mounted();
 
-		print("A damaged header is put back from its copy, even without waiting between damage and repair");
+		Console.print("A damaged header is put back from its copy, even without waiting between damage and repair");
 		self.pull();
 		self.gone();
 		self.insert();
 		self.mounted();
 		string header = "/var/lib/nixos/storage/sdcard/header";
-		for (int attempt = 0; attempt < 5; attempt++) {
+		for (i64 attempt = 0; attempt < 5; attempt += 1) {
 			self.machine.succeed("umount /sd && cryptsetup close sdcard");
 			self.machine.succeed(f"dd if=/dev/zero of={self.card} bs=1M count=1 conv=fsync status=none && ! cryptsetup isLuks {self.card}");
 			self.machine.succeed(f"cryptsetup luksHeaderRestore --batch-mode {self.card} --header-backup-file {header} && udevadm trigger --action=change {self.card}", 60);
@@ -226,13 +225,12 @@ class StorageScenario {
 			self.machine.succeed("sleep 1 && mountpoint -q /sd && test -b /dev/mapper/sdcard");
 			Check.equal(self.machine.succeed("cat /sd/file").trim(), "kept", "and the card's contents are intact");
 		}
-		// Damage and repair back to back while mounted, and rapid pull/insert without waiting for teardown.
 		self.machine.succeed(f"dd if=/dev/zero of={self.card} bs=1M count=1 conv=fsync status=none && udevadm trigger --action=change {self.card} && cryptsetup luksHeaderRestore --batch-mode {self.card} --header-backup-file {header} && udevadm trigger --action=change {self.card}", 60);
 		self.machine.succeed("sleep 2");
 		self.mounted();
 		self.machine.succeed("sleep 1 && mountpoint -q /sd && test -b /dev/mapper/sdcard");
 		Check.equal(self.machine.succeed("cat /sd/file").trim(), "kept", "damaged and repaired while mounted");
-		for (int attempt = 0; attempt < 3; attempt++) {
+		for (i64 attempt = 0; attempt < 3; attempt += 1) {
 			self.pull();
 			self.insert();
 			self.machine.succeed("sleep 2");
@@ -244,7 +242,7 @@ class StorageScenario {
 	}
 
 	private void asleep() {
-		print("Asleep and awake again, the card is still open and mounted");
+		Console.print("Asleep and awake again, the card is still open and mounted");
 		string exits = self.machine.succeed("journalctl -b -k --no-pager | grep -c 'PM: suspend exit' || true").trim();
 		self.machine.succeed("systemctl reset-failed; systemctl suspend --no-block");
 		self.wake(exits);
@@ -254,8 +252,8 @@ class StorageScenario {
 	}
 
 	public void check() {
-		Check.exited(ChildProcess.run("truncate", ["-s", "512M", self.machine.statePath("sdcard.raw")]));
-		Check.exited(ChildProcess.run("truncate", ["-s", "256M", self.machine.statePath("usbdrive.raw")]));
+		Check.exited(Process.run("truncate", ["-s", "512M", self.machine.statePath("sdcard.raw")]));
+		Check.exited(Process.run("truncate", ["-s", "256M", self.machine.statePath("usbdrive.raw")]));
 		self.boot();
 		self.prepared();
 		self.second();
@@ -267,16 +265,21 @@ class StorageScenario {
 	}
 }
 
-int main(Vector<string> args) {
+i32 main(Vector<string> args) {
 	try {
-		var lab = Lab(CLIArgs.from(args).require(0, "Supply VM descriptor"));
-		StorageScenario(lab.guest("machine")).check();
-		lab.close();
-		print("PASS: encrypted external storage opens when attached, stays out of a boot's way, and comes and goes cleanly");
+		if (args.length < 2) {
+			throw Error("Supply VM descriptor");
+		}
+		Lab lab = Lab(args[1]);
+		try {
+			StorageScenario(lab.guest("machine")).check();
+			Console.print("PASS: encrypted external storage opens when attached, stays out of a boot's way, and comes and goes cleanly");
+		} finally {
+			lab.close();
+		}
 		return 0;
-	} catch (string error) {
-		print(error);
+	} catch (IError error) {
+		Console.printError(error.message());
 		return 1;
 	}
-	return 1;
 }

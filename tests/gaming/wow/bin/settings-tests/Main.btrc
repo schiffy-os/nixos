@@ -1,0 +1,103 @@
+//! Integration tests for `wow-settings` capture allowlists, apply-once behavior, and backups.
+
+import Library.Core.Data.JSON;
+import Library.System.{Directory, File, Path, Process};
+import Testkit.{Check, TestDirectory};
+
+class SettingsTests {
+	private TestDirectory fixture;
+	private const string tool;
+
+	public SettingsTests(string tool) {
+		self.fixture = TestDirectory("wow-settings");
+		self.tool = tool;
+	}
+
+	private string read(string relative) {
+		return File.readText(self.fixture.path(relative));
+	}
+
+	private ProcessOutput run(string verb, string game, string store, bool success = true) {
+		JSONValue settings = JSONValue.Object({
+			"directory": JSONValue.Text(self.fixture.path(game)),
+			"addons": JSONValue.Text(self.fixture.path("bundle")),
+			"settings": JSONValue.Text(store),
+			"capture": JSONValue.Text(self.fixture.path("repository/settings")),
+			"excluded": JSONValue.Array([JSONValue.Text("Details_DataStorage")]),
+		});
+		self.fixture.json("settings.json", settings);
+		ProcessOutput result = Process.run(self.tool, [verb, self.fixture.path("settings.json")], timeoutMs = 10000);
+		Check.that(result.signal == 0 && (result.exitCode == 0) == success, f"{verb} status: {result.stderr}");
+		return result;
+	}
+
+	public void check() {
+		try {
+			string store = self.fixture.path("repository/settings");
+			self.fixture.write("bundle/Details/toc", "");
+			self.fixture.write("bundle/Details_DataStorage/toc", "");
+			self.fixture.write("desktop/WTF/Config.wtf", "desktop graphics");
+			self.fixture.write("desktop/WTF/Account/SavedVariables/SavedVariables/Blizzard.lua", "shared");
+			self.fixture.write("desktop/WTF/Account/FIRST/bindings-cache.wtf", "bindings");
+			self.fixture.write("desktop/WTF/Account/FIRST/macros-cache.txt", "macros");
+			self.fixture.write("desktop/WTF/Account/FIRST/SavedVariables/Details.lua", "layout");
+			self.fixture.write("desktop/WTF/Account/FIRST/SavedVariables/Details_DataStorage.lua", "history");
+			self.fixture.write("desktop/WTF/Account/FIRST/SavedVariables/Manual.lua", "unmanaged");
+			self.fixture.write("desktop/WTF/Account/FIRST/91/Character/SavedVariables/Details.lua", "character");
+			self.fixture.write("desktop/WTF/Account/FIRST/91/Character/AddOns.txt", "Details: disabled");
+			self.fixture.write("desktop/WTF/Account/FIRST/91/Character/chat-cache.txt", "chat position");
+			self.fixture.write("desktop/WTF/Account/FIRST/91/Character/macros-cache.txt", "private macro");
+			self.fixture.write("desktop/WTF/Account/FIRST/91/Character/SavedVariables/Manual.lua", "character manual");
+			self.fixture.write("repository/settings/SavedVariables/Stale.lua", "stale");
+			self.run("capture", "desktop", "");
+			Check.equal(self.read("repository/settings/bindings-cache.wtf"), "bindings", "capture layout");
+			Check.equal(self.read("repository/settings/SavedVariables/Details.lua"), "layout", "capture managed addon");
+			Check.that(Directory.list(store).length == 3 && Directory.list(Path.join(store, "SavedVariables")).length == 1, "capture only layout and managed addons");
+			Check.equal(self.read("repository/settings/91/Character/SavedVariables/Details.lua"), "character", "capture character addon settings");
+			Check.equal(self.read("repository/settings/91/Character/AddOns.txt"), "Details: disabled", "capture enabled addons");
+			Check.that(!File.exists(self.fixture.path("repository/settings/91/Character/macros-cache.txt")) && !File.exists(self.fixture.path("repository/settings/91/Character/SavedVariables/Manual.lua")), "exclude character macros and unmanaged addons");
+
+			self.fixture.write("deck/WTF/Config.wtf", "deck graphics");
+			self.fixture.write("deck/WTF/Account/SECOND/SavedVariables/Details.lua", "deck layout");
+			self.fixture.write("deck/WTF/Account/SECOND/SavedVariables/Manual.lua", "deck manual");
+			self.run("apply", "deck", store);
+			Check.equal(self.read("deck/WTF/Account/SECOND/SavedVariables/Details.lua"), "layout", "apply managed addon");
+			Check.equal(self.read("deck/WTF/Account/SECOND/bindings-cache.wtf"), "bindings", "apply layout");
+			Check.equal(self.read("deck/WTF/Account/SECOND/91/Character/AddOns.txt"), "Details: disabled", "sync enabled addons");
+			Check.equal(self.read("deck/WTF/Account/SECOND/91/Character/chat-cache.txt"), "chat position", "sync chat geometry");
+			Check.equal(self.read("deck/WTF/.nixos-wow-settings-backup/SECOND/SavedVariables/Details.lua"), "deck layout", "back up replaced settings");
+			Check.equal(self.read("deck/WTF/Config.wtf"), "deck graphics", "graphics stay per machine");
+			Check.equal(self.read("deck/WTF/Account/SECOND/SavedVariables/Manual.lua"), "deck manual", "unmanaged settings stay");
+			self.fixture.write("deck/WTF/Account/SECOND/SavedVariables/Details.lua", "in-game edit");
+			self.run("apply", "deck", store);
+			Check.equal(self.read("deck/WTF/Account/SECOND/SavedVariables/Details.lua"), "in-game edit", "one version applies once");
+
+			self.fixture.write("fresh/WTF/Config.wtf", "fresh");
+			self.run("apply", "fresh", store);
+			Check.that(!File.exists(self.fixture.path("fresh/WTF/.nixos-wow-settings")), "wait for the first account");
+			self.fixture.write("fresh/WTF/Account/LATER/SavedVariables/Other.lua", "");
+			self.run("apply", "fresh", store);
+			Check.equal(self.read("fresh/WTF/Account/LATER/SavedVariables/Details.lua"), "layout", "apply to a later account");
+			self.run("apply", "deck", "");
+			self.fixture.write("desktop/WTF/Account/THIRD/SavedVariables/Details.lua", "ambiguous");
+			Check.that(self.run("capture", "desktop", "", false).stderr.contains("exactly one account"), "refuse ambiguous capture");
+			Check.equal(self.read("repository/settings/SavedVariables/Details.lua"), "layout", "failed capture keeps the repository");
+		} finally {
+			self.fixture.close();
+		}
+	}
+}
+
+i32 main(Vector<string> arguments) {
+	try {
+		if (arguments.length < 2) {
+			throw Error("Supply wow-settings");
+		}
+		SettingsTests(arguments[1]).check();
+		Console.print("PASS: capture allowlist, apply once, backups, per-machine graphics, late accounts and ambiguous capture");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

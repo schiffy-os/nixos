@@ -1,13 +1,29 @@
-import Library.System.CLI;
+//! VM scenario verifying protected password authority survives activation and reboot.
 
-import testkit.Lab;
+import Testkit.{Guest, Lab};
 
-int main(Vector<string> args) {
+i32 main(Vector<string> args) {
 	try {
-		var lab = Lab(CLIArgs.from(args).require(0, "Supply VM descriptor")); var machine = lab.guest("machine");
-		machine.waitForUnit("multi-user.target"); print(machine.succeed("password-file-contracts", 300));
-		machine.reboot(); machine.waitForShutdown(); machine.start(); machine.waitForUnit("multi-user.target");
-		print(machine.succeed("password-file-contracts reboot", 120)); lab.close();
-		print("PASS: protected password authority survives activation and reboot"); return 0;
-	} catch (string error) { print(error); return 1; }
+		if (args.length < 2) {
+			throw Error("Supply VM descriptor");
+		}
+		Lab lab = Lab(args[1]);
+		try {
+			Guest machine = lab.guest("machine");
+			machine.waitForUnit("multi-user.target");
+			Console.print(machine.succeed("password-file-contracts", 300));
+			machine.reboot();
+			machine.waitForShutdown();
+			machine.start();
+			machine.waitForUnit("multi-user.target");
+			Console.print(machine.succeed("password-file-contracts reboot", 120));
+			Console.print("PASS: protected password authority survives activation and reboot");
+		} finally {
+			lab.close();
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
 }

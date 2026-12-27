@@ -1,0 +1,168 @@
+//! Guest-side integration tests for Sunshine SSH-key browser login, CSRF protection, and session revocation.
+
+import Library.Core.Data.JSON;
+import Library.Core.Time.Clock;
+import Library.System.{File, Process};
+import SunshineTestLib.Fixture;
+import Testkit.{Check, HTTPProbe, OwnedProcess};
+
+class BrowserChallenge {
+	public const string identifier;
+	public const string cookie;
+
+	public BrowserChallenge(string identifier, string cookie) {
+		self.identifier = identifier;
+		self.cookie = cookie;
+	}
+
+	public JSONValue payload() {
+		return JSONValue.Object({"challenge": JSONValue.Text(self.identifier)});
+	}
+}
+
+class SunshineSSHTests {
+	private const string origin = "https://sunshine.test:47990";
+	private const string home = "/srv/operator";
+	private const string socket = "/run/user/1000/sunshine-test-agent.sock";
+
+	private HTTPObservation request(string path, JSONValue? data = null, string cookie = "", string source = "https://sunshine.test:47990", string basic = "") {
+		Vector<string> headers = [];
+		if (!source.isEmpty) {
+			headers.push("Origin: " + source);
+		}
+		if (!cookie.isEmpty) {
+			headers.push("Cookie: " + cookie);
+		}
+		return HTTPProbe.fixture(self.origin + path, data, headers, basic);
+	}
+
+	private void status(HTTPObservation response, i32 expected) {
+		Check.that(response.status == expected, f"HTTP status {response.status}, expected {expected}: {response.body}");
+	}
+
+	private string cookie(HTTPObservation response) {
+		string header = response.header("Set-Cookie");
+		Check.that(header.contains("Secure; HttpOnly; SameSite=Strict"), "secure browser cookie attributes");
+		return header.split(";")[0];
+	}
+
+	private BrowserChallenge begin() {
+		HTTPObservation response = self.request("/api/ssh/begin", JSONValue.Object({}));
+		self.status(response, 200);
+		return BrowserChallenge(JSON.view(response.json())["challenge"].text, self.cookie(response));
+	}
+
+	private void approve(BrowserChallenge challenge) {
+		SunshineFixture.user(["env", "SSH_AUTH_SOCK=" + self.socket, "sunshine-ssh-login", self.origin, "--challenge", challenge.identifier, "-i", self.home + "/fixture-key.pub", "--certificate", self.home + "/.config/sunshine/server.crt"]);
+	}
+
+	private string authenticate() {
+		BrowserChallenge challenge = self.begin();
+		self.approve(challenge);
+		HTTPObservation response = self.request("/api/ssh/exchange", challenge.payload(), challenge.cookie);
+		self.status(response, 200);
+		return self.cookie(response);
+	}
+
+	private void start() {
+		SunshineFixture.user(["systemctl", "--user", "start", "sunshine"]);
+		i64 deadline = Clock.monotonicNanos() + 30000000000;
+		while (Clock.monotonicNanos() < deadline) {
+			if (self.request("/ssh-login").status == 200) {
+				return;
+			}
+			Clock.sleepMillis(500);
+		}
+		throw Error(SunshineFixture.user(["journalctl", "--user", "-u", "sunshine", "--no-pager"]).stdout);
+	}
+
+	public void check(bool reboot) {
+		self.start();
+		if (reboot) {
+			string savedCookie = JSON.read(File.readText("/var/tmp/ssh-login-session.json"))["cookie"].text;
+			self.status(self.request("/api/config", cookie = savedCookie), 401);
+			self.status(self.request("/api/config", basic = "admin:fixture-password"), 200);
+			return;
+		}
+		string credentials = self.home + "/.config/sunshine/credentials.json";
+		Check.that(!File.exists(credentials), "key-only instance needs no password file");
+		Check.equal(File.readText("/etc/sunshine/ssh-keys/key-1.pub"), File.readText("/etc/sunshine-ssh-fixture.pub"), "configured authorized key");
+		Check.that(SunshineFixture.user(["nixosctl-sunshine", "status"]).stdout.contains("SSH-key"), "report key-only authentication");
+		HTTPObservation landing = self.request("/");
+		self.status(landing, 307);
+		Check.equal(landing.header("Location"), "/ssh-login", "login redirect");
+		self.status(self.request("/api/config"), 401);
+		self.status(self.request("/api/password", JSON.parse("{\"newUsername\":\"attacker\",\"newPassword\":\"wrong\",\"confirmNewPassword\":\"wrong\"}")), 401);
+		self.status(self.request("/api/ssh/begin", JSONValue.Object({}), source = "https://attacker.invalid"), 403);
+		self.status(self.request("/api/ssh/begin", JSONValue.Object({}), source = ""), 403);
+		SunshineFixture.user(["install", "-m600", "/etc/sunshine-ssh-fixture", self.home + "/fixture-key"]);
+		SunshineFixture.user(["install", "-m644", "/etc/sunshine-ssh-fixture.pub", self.home + "/fixture-key.pub"]);
+		OwnedProcess agent = OwnedProcess("runuser", SunshineFixture.arguments(["ssh-agent", "-D", "-a", self.socket]), "/var/tmp/sunshine-agent.log");
+		try {
+			i64 deadline = Clock.monotonicNanos() + 5000000000;
+			while (!File.exists(self.socket)) {
+				Check.that(Clock.monotonicNanos() < deadline && agent.running(), "SSH agent socket ready");
+				Clock.sleepMillis(50);
+			}
+			SunshineFixture.user(["env", "SSH_AUTH_SOCK=" + self.socket, "ssh-add", self.home + "/fixture-key"]);
+			SunshineFixture.user(["rm", self.home + "/fixture-key"]);
+			BrowserChallenge challenge = self.begin();
+			self.status(self.request("/api/ssh/exchange", challenge.payload(), challenge.cookie), 202);
+			self.approve(challenge);
+			self.status(self.request("/api/ssh/exchange", challenge.payload()), 202);
+			HTTPObservation exchange = self.request("/api/ssh/exchange", challenge.payload(), challenge.cookie);
+			self.status(exchange, 200);
+			string cookie = self.cookie(exchange);
+			self.status(self.request("/api/ssh/exchange", challenge.payload(), challenge.cookie), 202);
+			self.status(self.request("/api/config", cookie = cookie), 200);
+			self.status(self.request("/api/csrf-token", cookie = cookie), 200);
+			self.status(self.request("/api/password", JSONValue.Object({}), cookie, "https://attacker.invalid"), 401);
+			self.status(self.request("/api/ssh/logout", JSONValue.Object({}), cookie, "https://attacker.invalid"), 403);
+			self.status(self.request("/api/ssh/logout", JSONValue.Object({}), cookie), 200);
+			self.status(self.request("/api/config", cookie = cookie), 401);
+			cookie = self.authenticate();
+			HTTPObservation changed = self.request("/api/password", JSON.parse("{\"newUsername\":\"admin\",\"newPassword\":\"fixture-password\",\"confirmNewPassword\":\"fixture-password\"}"), cookie);
+			self.status(changed, 200);
+			Check.that(JSON.view(changed.json())["status"].boolean, "password change accepted");
+			self.status(self.request("/api/config", cookie = cookie), 401);
+			self.status(self.request("/api/config", basic = "admin:fixture-password"), 200);
+			cookie = self.authenticate();
+			SunshineFixture.write("/var/tmp/ssh-login-session.json", JSON.stringify(JSONValue.Object({"cookie": JSONValue.Text(cookie)})));
+			self.status(self.request("/api/config", cookie = cookie), 200);
+			SunshineFixture.user(["systemctl", "--user", "stop", "sunshine"]);
+			JSONValue password = JSON.parse(File.readText(credentials));
+			Check.equal(Check.exited(Process.run("stat", ["-c", "%a", credentials])).stdout.trim(), "600", "password record mode");
+			SunshineFixture.user(["nixosctl-sunshine", "prepare"]);
+			Check.equal(JSON.stringify(JSON.parse(File.readText(credentials)), sortKeys = true), JSON.stringify(password, sortKeys = true), "preparation preserves password record");
+			string state = self.home + "/.config/sunshine/sunshine_state.json";
+			JSONValue legacyVal = File.exists(state) ? JSON.parse(File.readText(state)) : JSONValue.Object({});
+			Map<string, JSONValue>? legacyMap = JSON.asObject(legacyVal);
+			Map<string, JSONValue>? passwordMap = JSON.asObject(password);
+			Check.that(legacyMap != null && passwordMap != null, "legacy and password objects");
+			if (legacyMap != null && passwordMap != null) {
+				for key in passwordMap.keys() {
+					legacyMap[key] = passwordMap[key] || JSONValue.Null;
+				}
+			}
+			SunshineFixture.write(state, JSON.stringify(legacyVal));
+			SunshineFixture.owned(state);
+			SunshineFixture.command(["rm", credentials]);
+			SunshineFixture.user(["nixosctl-sunshine", "prepare"]);
+			Check.equal(JSON.stringify(JSON.parse(File.readText(credentials)), sortKeys = true), JSON.stringify(password, sortKeys = true), "legacy transition preserves password record");
+			Check.equal(JSON.stringify(JSON.parse(File.readText(state)), sortKeys = true), JSON.stringify(legacyVal, sortKeys = true), "legacy transition preserves pairing state");
+		} finally {
+			agent.close();
+		}
+	}
+}
+
+i32 main(Vector<string> args) {
+	try {
+		SunshineSSHTests().check(args.length > 1);
+		Console.print("PASS: agent signing, browser binding, key-only setup, CSRF, logout and password/session revocation");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

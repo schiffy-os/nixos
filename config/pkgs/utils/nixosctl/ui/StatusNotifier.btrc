@@ -2,7 +2,7 @@
 
 import Library.Core.Concurrency.{Atomic, Mutex};
 import Library.Core.Time.Clock;
-import Library.System.{Process, Signal, SignalListener};
+import Library.System.Process;
 import Library.System.DBus.{DBusConnection, DBusInterface, DBusValue};
 import NixosSupport.Shell;
 
@@ -32,7 +32,7 @@ public class TrayEntry {
 	public string label;
 	public string runCommand;
 	public string statusCommand;
-	public string attentionMatch;
+	public string attentionCommand;
 	public string statusText = "";
 	public bool checked = false;
 	public bool attention = false;
@@ -43,13 +43,13 @@ public class TrayEntry {
 		string label,
 		string runCommand = "",
 		string statusCommand = "",
-		string attentionMatch = "",
+		string attentionCommand = "",
 	) {
 		self.kind = kind;
 		self.label = label;
 		self.runCommand = runCommand;
 		self.statusCommand = statusCommand;
-		self.attentionMatch = attentionMatch;
+		self.attentionCommand = attentionCommand;
 	}
 
 	public void addChild(TrayEntry child) {
@@ -97,9 +97,10 @@ class TrayRuntime {
 		bool changed = false;
 		bool anyAttention = false;
 		for entry in self.statusEntries {
-			string out = Shell.run(entry.runCommand, timeoutMs = 5000).trimmed();
-			string display = out.isEmpty ? entry.label : f"{entry.label}: {out}";
-			bool attn = !entry.attentionMatch.isEmpty && out.contains(entry.attentionMatch);
+			string raw = Shell.run(entry.runCommand, timeoutMs = 5000).trimmed();
+			string firstLine = raw.isEmpty ? "" : raw.split("\n")[0].trim();
+			string display = firstLine.isEmpty ? entry.label : f"{entry.label}: {firstLine}";
+			bool attn = !entry.attentionCommand.isEmpty && Shell.run(entry.attentionCommand, timeoutMs = 5000).isOk;
 			if (attn) {
 				anyAttention = true;
 			}
@@ -431,35 +432,28 @@ public class StatusNotifierTray {
 		if (conn == null) {
 			return;
 		}
-		SignalListener signals = SignalListener([Signal.SIGINT, Signal.SIGTERM]);
-		try {
-			i64 pollTicks = 0;
-			while (!self.quitRequested.get() && conn.isConnected) {
-				if (signals.next(250) != null) {
-					break;
+		i64 pollTicks = 0;
+		while (!self.quitRequested.get() && conn.isConnected) {
+			Clock.sleepMillis(250);
+			pollTicks += 1;
+			if (pollTicks >= 8) {
+				pollTicks = 0;
+				bool changed = false;
+				u32 rev = 1;
+				string status = "Active";
+				{
+					MutexGuard<TrayRuntime> guard = self.runtime.lock();
+					changed = guard.value.refreshDynamic();
+					rev = guard.value.revision;
+					status = guard.value.needsAttention ? "NeedsAttention" : "Active";
 				}
-				pollTicks += 1;
-				if (pollTicks >= 40) {
-					pollTicks = 0;
-					bool changed = false;
-					u32 rev = 1;
-					string status = "Active";
-					{
-						MutexGuard<TrayRuntime> guard = self.runtime.lock();
-						changed = guard.value.refreshDynamic();
-						rev = guard.value.revision;
-						status = guard.value.needsAttention ? "NeedsAttention" : "Active";
-					}
-					if (changed && conn.isConnected) {
-						try {
-							conn.emit(MENU_PATH, MENU_IFACE, "LayoutUpdated", [DBusValue.u32(rev), DBusValue.i32(0)]);
-							conn.emit(SNI_PATH, SNI_IFACE, "NewStatus", [DBusValue.text(status)]);
-						} catch (IError ignored) {}
-					}
+				if (changed && conn.isConnected) {
+					try {
+						conn.emit(MENU_PATH, MENU_IFACE, "LayoutUpdated", [DBusValue.u32(rev), DBusValue.i32(0)]);
+						conn.emit(SNI_PATH, SNI_IFACE, "NewStatus", [DBusValue.text(status)]);
+					} catch (IError ignored) {}
 				}
 			}
-		} finally {
-			signals.close();
 		}
 	}
 }
