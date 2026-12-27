@@ -17,7 +17,7 @@ in {
   lib.steamPackage = builtins.path { name = "steam-cli"; path = inputs.steam-cli; };  # `btrc-build task steam-package` links it where the steam tools' manifest names it
   inherit (systems) nixosConfigurations darwinConfigurations;
   inherit (diskOperations) diskoConfigurations;
-  packages = import ./packages.nix { inherit inputs systems; installerPackages = installers.packages; };
+  packages = import ./packages.nix { inherit systems; installerPackages = installers.packages; };
   homeConfigurations = homes;
   devShells = lib.genAttrs [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system: {
     default = import ./dev-shell.nix {

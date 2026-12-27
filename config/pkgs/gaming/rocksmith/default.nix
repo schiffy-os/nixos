@@ -1,4 +1,4 @@
-{ config, pkgs, lib, inputs, proton, ... }:
+{ config, pkgs, lib, proton, ... }:
 let
   enabled = config.settings.apps.gaming.rocksmith.enable;
   user = config.settings.users.admin.username;

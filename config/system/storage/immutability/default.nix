@@ -16,7 +16,6 @@ in {
 		snapshotsMountPoint = settings.subvolumes.snapshots.mountPoint;
 		volumes = map (volume: { inherit (volume) name mountPoint resetOnBoot neededForBoot; }) settings.subvolumes.volumes;
 		after = [ "systemd-cryptsetup@${settings.partlabel.root}.service" ];  # the unit that opens an encrypted root
-		diffIgnore = ./diffignore;
 		persist = {
 			enable = settings.persistence.enable;
 			inherit (settings.immutability.persist) subvolumeRoot paths neededForBoot;

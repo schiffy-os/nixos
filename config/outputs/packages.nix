@@ -1,4 +1,4 @@
-{ inputs, systems, installerPackages }:
+{ systems, installerPackages }:
 let
   arm = "aarch64-linux";
   vmDeveloperImage = (systems.nixosConfigurations."VM-DEVELOPER-Standard-Boot".extendModules {

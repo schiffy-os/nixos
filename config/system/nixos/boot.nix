@@ -31,9 +31,9 @@
       "systemd.show_status=auto"        # Hide systemd boot status unless there's an error
       "rd.systemd.show_status=auto"     # Same as above, but for the initrd phase
       "plymouth.ignore-serial-consoles" # Force display rendering
-    ] ++ lib.optional (config.settings.boot.plymouth.enable && config.settings.boot.plymouth.drmDevice != "") (
+    ] ++ lib.optional (config.settings.boot.plymouth.enable && config.settings.boot.plymouth.drmDevice != "")
       "plymouth.drm-device=${config.settings.boot.plymouth.drmDevice}"
-    ) ++ [
+      ++ [
       "mem_sleep_default=${config.settings.sleep.suspendMode}"
     ];
   };

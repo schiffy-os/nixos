@@ -31,7 +31,7 @@
 
   security.sudo.wheelNeedsPassword = lib.mkForce false;
 
-boot.initrd.availableKernelModules = [
+  boot.initrd.availableKernelModules = [
     "9p"
     "9pnet_virtio"
     "hid_generic"
@@ -67,7 +67,7 @@ boot.initrd.availableKernelModules = [
     ];
   };
 
-boot = {
+  boot = {
     loader = {
       efi.canTouchEfiVariables = lib.mkDefault true;
       timeout = lib.mkDefault 0;

@@ -5,9 +5,8 @@ let
     integrated = { driver = "amdgpu"; pci = "0000:6b:00.0"; connectors = { DP = 2; HDMI-A = 1; }; enable = false; };  # off in firmware so the 4090 shows the boot menu
   };
   disk = {
-    device         = "/dev/nvme0n1";
-    swapSize       = "65G";
-    externalNvmeId = "nvme-WD_BLACK_SN850X_4000GB_22461L800626";
+    device   = "/dev/nvme0n1";
+    swapSize = "65G";
   };
   tpm = {
     device = "/dev/tpmrm0";
