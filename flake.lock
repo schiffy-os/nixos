@@ -6,6 +6,25 @@
         "nixpkgs-darwin": "nixpkgs-darwin"
       },
       "locked": {
+        "lastModified": 1798388283,
+        "narHash": "sha256-zavSh7ArGEIT5ltBFbIxeSk80w7D0rBYPbejPLOVi1A=",
+        "owner": "btr-apps",
+        "repo": "btrc",
+        "rev": "0abc09669f2844a08da20d1dcaf67362ae400d10",
+        "type": "github"
+      },
+      "original": {
+        "owner": "btr-apps",
+        "repo": "btrc",
+        "type": "github"
+      }
+    },
+    "btrc-v1": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2",
+        "nixpkgs-darwin": "nixpkgs-darwin_2"
+      },
+      "locked": {
         "lastModified": 1797349865,
         "narHash": "sha256-RlqE62A37tqxLyh+ijXKIDXRDQf47mDhYphogSKwNis=",
         "owner": "btr-apps",
@@ -16,13 +35,14 @@
       "original": {
         "owner": "btr-apps",
         "repo": "btrc",
+        "rev": "69c3222b4d435fac018a6f2d886ef85053c174b9",
         "type": "github"
       }
     },
     "btrci": {
       "inputs": {
         "btrc": [
-          "btrc"
+          "btrc-v1"
         ],
         "nixpkgs": [
           "btrci",
@@ -47,7 +67,7 @@
     "btrdrive": {
       "inputs": {
         "btrc": [
-          "btrc"
+          "btrc-v1"
         ],
         "nixpkgs": [
           "nixpkgs"
@@ -75,7 +95,7 @@
     "btremu": {
       "inputs": {
         "btrc": [
-          "btrc"
+          "btrc-v1"
         ],
         "core-azahar": "core-azahar",
         "core-citra": "core-citra",
@@ -99,11 +119,11 @@
         "emulator-ppsspp": "emulator-ppsspp",
         "emulator-ryujinx": "emulator-ryujinx",
         "esde": "esde",
-        "nixpkgs": "nixpkgs_3",
+        "nixpkgs": "nixpkgs_4",
         "renderer": "renderer",
         "retroarch": "retroarch",
         "steam-cli": [
-          "steam-cli"
+          "steam-cli-v1"
         ]
       },
       "locked": {
@@ -123,7 +143,7 @@
     "btrvpn": {
       "inputs": {
         "btrc": [
-          "btrc"
+          "btrc-v1"
         ],
         "nixpkgs": [
           "nixpkgs"
@@ -428,11 +448,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797168917,
-        "narHash": "sha256-Z1q4HSnouyet7AAj11Lo3TZ79qfPpGDpWvkYR8ENeSo=",
+        "lastModified": 1798388198,
+        "narHash": "sha256-k5mhWwJJZhN/rZsL6ML9hHZCTrhJBx235DbHNKU1oHk=",
         "owner": "schiffy-gaming",
         "repo": "deckpad",
-        "rev": "d2b9d8bcff4590c1281f925a5fdda8deca79e1df",
+        "rev": "0fd7af6daed16907eaf6ee519488e3c32e18e9a9",
         "type": "github"
       },
       "original": {
@@ -631,7 +651,7 @@
     },
     "esde": {
       "inputs": {
-        "nixpkgs": "nixpkgs_2",
+        "nixpkgs": "nixpkgs_3",
         "source": "source_22"
       },
       "locked": {
@@ -730,11 +750,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797151456,
-        "narHash": "sha256-+M2I8MpGMYM9luZOOQCipBdsDLZptQ9Dv/AxBG40974=",
+        "lastModified": 1798388192,
+        "narHash": "sha256-BegTA0dRxHvvCmQCI1ADdWc9cPj4vCye0q8cyXCDF4s=",
         "owner": "schiffy-os",
         "repo": "immutability",
-        "rev": "e11e290558f6ad4d100804a111072f7308e319bf",
+        "rev": "68ccfadae1d3e17496a807305ff340ea70a727ab",
         "type": "github"
       },
       "original": {
@@ -817,14 +837,19 @@
           "night-curtain",
           "btrc",
           "nixpkgs"
+        ],
+        "nixpkgs-darwin": [
+          "night-curtain",
+          "btrc",
+          "nixpkgs-darwin"
         ]
       },
       "locked": {
-        "lastModified": 1797302281,
-        "narHash": "sha256-4b+A1HpURT8us0U6rvoDhos9M2dlqtTDyXDGgKIRT+Y=",
+        "lastModified": 1798388203,
+        "narHash": "sha256-F3iznyFICdEB0PLJByFYhFxEn70ijfrJkiVRHJhNwiM=",
         "owner": "schiffy-misc",
         "repo": "night-curtain",
-        "rev": "c6bbd2fee2b8b1bbee8a5d7a792828a2ffe3fa39",
+        "rev": "63ef29cdc1be427eb7db9f8b045205618a78cda8",
         "type": "github"
       },
       "original": {
@@ -909,6 +934,22 @@
     },
     "nixpkgs-darwin_2": {
       "locked": {
+        "lastModified": 1796171705,
+        "narHash": "sha256-I9pn9wdXH4dhwQGMhbLLtUeVp1t4Rh1Y9s1PMA6SPaY=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "38ecf12a383071a988ae94e929e06447d74a34e4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-26.05-darwin",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs-darwin_3": {
+      "locked": {
         "lastModified": 1798263493,
         "narHash": "sha256-Xzd94Vb2UCVgPn2bCJ3LAsga+oRiIb8/d8sUdNqcZNY=",
         "owner": "NixOS",
@@ -925,6 +966,22 @@
     },
     "nixpkgs_2": {
       "locked": {
+        "lastModified": 1796840808,
+        "narHash": "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "a349d4b3ce421fa2a68b233bf13609665ebf0884",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_3": {
+      "locked": {
         "lastModified": 1767313136,
         "narHash": "sha256-16KkgfdYqjaeRGBaYsNrhPRRENs0qzkQVUooNHtoy2w=",
         "owner": "NixOS",
@@ -939,7 +996,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_3": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1796087880,
         "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
@@ -955,7 +1012,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_4": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1798271609,
         "narHash": "sha256-RyqXT19cGiIB62mtaHsO+FqelbvC+LbF0q211xQyCxY=",
@@ -971,7 +1028,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_5": {
+    "nixpkgs_6": {
       "locked": {
         "lastModified": 1796087880,
         "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
@@ -1037,14 +1094,14 @@
         "btrc": [
           "btrc"
         ],
-        "nixpkgs": "nixpkgs_5"
+        "nixpkgs": "nixpkgs_6"
       },
       "locked": {
-        "lastModified": 1797162777,
-        "narHash": "sha256-v1q2dQYnekOJSUSBXAN+YkJFSWIe7MNUYm6+XlFxHXY=",
+        "lastModified": 1798388200,
+        "narHash": "sha256-ANn4kZojWo1lZk+zGxIFKFLV7EWdY3IIKNZ5Flx1+B8=",
         "owner": "schiffy-gaming",
         "repo": "proton",
-        "rev": "2b659962398c7476badf84b9891dd21377ca1b32",
+        "rev": "0f3ce8b99eb9fe9baf154697d6619bcded424d82",
         "type": "github"
       },
       "original": {
@@ -1107,6 +1164,7 @@
     "root": {
       "inputs": {
         "btrc": "btrc",
+        "btrc-v1": "btrc-v1",
         "btrci": "btrci",
         "btrdrive": "btrdrive",
         "btremu": "btremu",
@@ -1121,11 +1179,12 @@
         "logitech-trueforce": "logitech-trueforce",
         "night-curtain": "night-curtain",
         "nix-darwin": "nix-darwin",
-        "nixpkgs": "nixpkgs_4",
-        "nixpkgs-darwin": "nixpkgs-darwin_2",
+        "nixpkgs": "nixpkgs_5",
+        "nixpkgs-darwin": "nixpkgs-darwin_3",
         "plasma-manager": "plasma-manager",
         "proton": "proton",
-        "steam-cli": "steam-cli"
+        "steam-cli": "steam-cli",
+        "steam-cli-v1": "steam-cli-v1"
       }
     },
     "rust-overlay": {
@@ -1563,6 +1622,36 @@
         ],
         "nixpkgs": [
           "nixpkgs"
+        ],
+        "nixpkgs-darwin": [
+          "steam-cli",
+          "btrc",
+          "nixpkgs-darwin"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798388195,
+        "narHash": "sha256-ia+qR8qPMEY7ibKgPIQOsfdiRBVeY1RIwpbPrtOkVXA=",
+        "owner": "schiffy-gaming",
+        "repo": "steam-cli",
+        "rev": "fa2ae68004725e260dfe45d7b46f40c8f3368e63",
+        "type": "github"
+      },
+      "original": {
+        "owner": "schiffy-gaming",
+        "repo": "steam-cli",
+        "type": "github"
+      }
+    },
+    "steam-cli-v1": {
+      "inputs": {
+        "btrc": [
+          "btrc-v1"
+        ],
+        "nixpkgs": [
+          "steam-cli-v1",
+          "btrc",
+          "nixpkgs"
         ]
       },
       "locked": {
@@ -1576,6 +1665,7 @@
       "original": {
         "owner": "schiffy-gaming",
         "repo": "steam-cli",
+        "rev": "b3e3d778a316470eddbac67665658a8e75bd36cc",
         "type": "github"
       }
     },
