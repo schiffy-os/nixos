@@ -17,7 +17,7 @@ let
     package = "tests/sleep-lock/helpers/bin/helper-tests";
     binName = "helper-tests";
     buildInputs = [ pkgs.pam pkgs.libdrm ];
-    env.NIX_LDFLAGS = "-Wl,--wrap=explicit_bzero,--defsym=__wrap_explicit_bzero=testWipe,--wrap=__explicit_bzero_chk,--defsym=__wrap___explicit_bzero_chk=testCheckedWipe";
+    env.NIX_LDFLAGS = "--wrap=explicit_bzero --defsym=__wrap_explicit_bzero=testWipe --wrap=__explicit_bzero_chk --defsym=__wrap___explicit_bzero_chk=testCheckedWipe";
   };
   helpers = inputs.btrc.lib.buildPackage pkgs {
     name = "sleep-helper-contracts";

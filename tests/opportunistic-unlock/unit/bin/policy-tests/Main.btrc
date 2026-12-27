@@ -5,14 +5,7 @@ import OpportunisticUnlock.{Devices, Secrets};
 
 class VolumeFixture {
 	public static BlockVolume range(string disk, i64 sequence, i64 start, i64 size) {
-		BlockVolume volume = BlockVolume();
-		volume.name = "fixture";
-		volume.number = "8:1";
-		volume.disk = disk;
-		volume.sequence = sequence;
-		volume.start = start;
-		volume.size = size;
-		return volume;
+		return BlockVolume("fixture", "8:1", disk, sequence, start, size);
 	}
 }
 

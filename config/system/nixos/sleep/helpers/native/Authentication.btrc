@@ -27,9 +27,11 @@ public class PasswordResponse {
 
 	@noThrow public void close() {
 		SleepPassword? current = self.handle;
+		self.handle = null;
 		if (current != null) {
-			sleepPasswordClose(current);
-			self.handle = null;
+			try {
+				sleepPasswordClose(current);
+			} catch (IError ignored) {}
 		}
 	}
 }

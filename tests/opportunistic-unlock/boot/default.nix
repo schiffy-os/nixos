@@ -1,13 +1,14 @@
-{ system ? builtins.currentSystem }:
+{ inputs ? null, system ? builtins.currentSystem }:
 let
   flakeLock = import ../../../config/lib/flake-lock.nix;
-  pkgs = import (flakeLock.fetch "nixpkgs") { inherit system; };
-  inputs.btrc = flakeLock.flake "btrc";
-  worker = import ../../../config/system/nixos/opportunistic-unlock/package.nix { inherit pkgs inputs; };
-in (import ../../lib/vm-test.nix { inherit pkgs inputs; }) {
+  pkgs = if inputs != null then import inputs.nixpkgs { inherit system; }
+    else import (flakeLock.fetch "nixpkgs") { inherit system; };
+  resolvedInputs = { btrc = if inputs != null then inputs.btrc else flakeLock.flake "btrc"; };
+  worker = import ../../../config/system/nixos/opportunistic-unlock/package.nix { inherit pkgs; inputs = resolvedInputs; };
+in (import ../../lib/vm-test.nix { inherit pkgs; inputs = resolvedInputs; }) {
   name = "opportunistic-unlock";
   nodes.machine = { config, ... }: {
-    _module.args.inputs = inputs;
+    _module.args.inputs = resolvedInputs;
     imports = [ ../../../config/settings.nix ../../../config/system/nixos/opportunistic-unlock.nix ];
     settings.disk.encryption.opportunisticUnlock.enable = true;
     settings.disk.label.root = "testroot";

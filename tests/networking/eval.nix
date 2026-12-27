@@ -1,11 +1,11 @@
-{ system ? builtins.currentSystem }:
+{ inputs ? null, system ? builtins.currentSystem }:
 let
   flakeLock = import ../../config/lib/flake-lock.nix;
-  source = flakeLock.fetch "nixpkgs";
+  source = if inputs != null then inputs.nixpkgs else flakeLock.fetch "nixpkgs";
   lib = import (source + "/lib");
   evaluate = networking: (import (source + "/nixos/lib/eval-config.nix") {
     inherit system;
-    specialArgs.inputs.btrc = flakeLock.flake "btrc";
+    specialArgs.inputs.btrc = if inputs != null then inputs.btrc else flakeLock.flake "btrc";
     modules = [ ../../config/settings.nix ../../config/system/nixos/networking.nix {
       settings.networking = networking;
       networking.hostName = "networking-check";

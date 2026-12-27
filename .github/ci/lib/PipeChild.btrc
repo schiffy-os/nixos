@@ -119,7 +119,7 @@ public class PipeChild {
 		i64 waitMs = leftNs > 0 ? (leftNs + 999999) / PIPE_NANOS_PER_MS : 0;
 		i32? code = self.process.waitFor(waitMs);
 		if (code == null) {
-			throw StateError("Child process did not exit before deadline");
+			throw StateError("Child process timed out before exiting");
 		}
 		return code;
 	}

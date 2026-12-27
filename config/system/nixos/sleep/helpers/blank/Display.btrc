@@ -22,11 +22,14 @@ public class DisplayCard {
 
 	@noThrow public bool close() {
 		DisplayCardNative? current = self.handle;
+		self.handle = null;
 		if (current == null) {
 			return true;
 		}
-		bool closed = displayCardClose(current);
-		self.handle = null;
-		return closed;
+		try {
+			return displayCardClose(current);
+		} catch (IError ignored) {
+			return false;
+		}
 	}
 }

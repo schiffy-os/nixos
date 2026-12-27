@@ -1,8 +1,9 @@
-{ system ? builtins.currentSystem, compiler ? null }:
+{ system ? builtins.currentSystem, compiler ? null, steamCli ? null }:
 let
   flakeLock = import ../../config/lib/flake-lock.nix;
   pkgs = import (flakeLock.fetch (if builtins.match ".*-darwin" system != null then "nixpkgs-darwin" else "nixpkgs")) { inherit system; };
   btrcFlake = if compiler != null then compiler else flakeLock.flake "btrc";
+  steamCliPath = if steamCli != null then steamCli else flakeLock.fetch "steam-cli";
   package = (btrcFlake.lib.buildPackageWith {
     inherit pkgs;
     inherit (btrcFlake.packages.${system}) btrc-build;
@@ -25,6 +26,8 @@ let
 in {
   inherit package;
   shell = (import ../../config/outputs/dev-shell.nix { inherit pkgs; btrc = btrcFlake; }).overrideAttrs (old: {
+    BTRC_TESTKIT = "${btrcFlake.lib.testkit}";
+    BTRC_STEAM_CLI = "${steamCliPath}";
     nativeBuildInputs = [ package pkgs.shellcheck pkgs.nodejs pkgs.lua5_1 pkgs.actionlint pkgs.taplo pkgs.yq-go pkgs.darkhttpd ] # WoW and CSP run Lua 5.1
       ++ old.nativeBuildInputs;
   });

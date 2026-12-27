@@ -6,7 +6,13 @@ import Library.System.Process;
 /// Reads primary display scaling from `kscreen-doctor --json`.
 public class ActiveDisplay {
 	public static i64 dpi(string inventory, i64 declared) {
-		JSONNode outputs = JSON.read(inventory)["outputs"];
+		JSONValue parsed = JSONValue.Null;
+		try {
+			parsed = JSON.parse(inventory);
+		} catch (IError ignored) {
+			return declared;
+		}
+		JSONNode outputs = JSON.view(parsed)["outputs"];
 		if (outputs.kind != JSONTapeKind.Array) {
 			return declared;
 		}

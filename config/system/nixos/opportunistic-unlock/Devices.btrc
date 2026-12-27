@@ -12,7 +12,7 @@ public class BlockVolume {
 	public const i64 start;
 	public const i64 size;
 
-	private BlockVolume(string name, string number, string disk, i64 sequence, i64 start, i64 size) {
+	public BlockVolume(string name, string number, string disk, i64 sequence, i64 start, i64 size) {
 		self.name = name;
 		self.number = number;
 		self.disk = disk;
@@ -140,7 +140,7 @@ public class VolumeInventory {
 		self.volumes = VolumeInventory.present();
 	}
 
-	static Vector<string> names(string path) {
+	public static Vector<string> names(string path) {
 		Vector<string> out = [];
 		for entry in Directory.list(path) {
 			out.push(entry.name);

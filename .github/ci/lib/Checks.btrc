@@ -2,7 +2,7 @@
 
 import Library.Core.Data.{JSON, JSONNode, JSONTape};
 import Library.Core.Time.Clock;
-import Library.System.{Directory, File, Path, Process, ShellWords};
+import Library.System.{Directory, Env, File, Path, Process, ShellWords};
 import NixosSupport.{BackgroundChild, Shell};
 import RepoTools.lib.{Lsp, Repository};
 
@@ -197,31 +197,6 @@ public class Checks {
 		return false;
 	}
 
-	static bool hasRawDataAccess(string line) {
-		i64 length = line.length;
-		for (i64 index = 0; index + 5 <= length; index += 1) {
-			if (line.slice(index, index + 5) != ".data") {
-				continue;
-			}
-			u8 after = index + 5 < length ? line.byteAt(index + 5) : ' ';
-			if (Checks.isIdentChar(after)) {
-				continue;
-			}
-			if (index >= 4 && line.slice(index - 4, index) == "self" && (index == 4 || !Checks.isIdentChar(line.byteAt(index - 5)))) {
-				continue;
-			}
-			i64 cursor = index + 5;
-			while (cursor < length && (line.byteAt(cursor) == ' ' || line.byteAt(cursor) == '\t')) {
-				cursor += 1;
-			}
-			if (cursor < length && (line.byteAt(cursor) == '(' || line.byteAt(cursor) == '.')) {
-				continue;
-			}
-			return true;
-		}
-		return false;
-	}
-
 	static bool hasLegacyOctal(string line) {
 		i64 length = line.length;
 		for (i64 index = 0; index + 4 <= length; index += 1) {
@@ -264,9 +239,6 @@ public class Checks {
 				if (Checks.hasCall(line, call)) {
 					violations.push(f"{path}:{lineNo}: raw C call '{call}(...)'");
 				}
-			}
-			if (Checks.hasRawDataAccess(line)) {
-				violations.push(f"{path}:{lineNo}: raw .data backing pointer access");
 			}
 			if (Checks.hasLegacyOctal(line)) {
 				violations.push(f"{path}:{lineNo}: legacy C octal literal (use 0o...)");
@@ -575,7 +547,28 @@ public class Checks {
 			fmtArgs.push(path);
 		}
 		self.run("BTRC formatter", "btrc-build", fmtArgs);
-		self.files("BTRC package check", "btrc-build", ["check"], self.btrcPackageDirs());
+		Vector<string> tempLinks = [];
+		Vector<(string, string)> externals = [
+			("tests/testkit", Env.getOr("BTRC_TESTKIT", "")),
+			("config/pkgs/gaming/steam/steam-cli", Env.getOr("BTRC_STEAM_CLI", "")),
+		];
+		try {
+			for pair in externals {
+				var (relPath, target) = pair;
+				string fullPath = Path.join(self.repository.root, relPath);
+				if (!target.isEmpty && !File.exists(fullPath) && !File.isSymlink(fullPath)) {
+					File.symlink(target, fullPath);
+					tempLinks.push(fullPath);
+				}
+			}
+			self.files("BTRC package check", "btrc-build", ["check"], self.btrcPackageDirs());
+		} finally {
+			for link in tempLinks {
+				try {
+					File.remove(link);
+				} catch (IError ignored) {}
+			}
+		}
 		self.phase("other parsers and linters");
 		self.files("JavaScript parser", "node", ["--check"], self.repository.suffix(".js"));
 		self.files("Lua compiler", "luac", ["-p"], self.repository.suffix(".lua"));

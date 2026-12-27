@@ -41,7 +41,7 @@ static inline int testReadWipeCount(void) {
 
 static inline bool testPamConversationContracts(const char *plymouth) {
     if (!plymouth) return false;
-    struct SleepPamPromptData request = { "success", plymouth, PR_SET_PDEATHSIG };
+    struct SleepPamPromptData request = { "success", plymouth };
     struct pam_message secret = { PAM_PROMPT_ECHO_OFF, "Password" };
     struct pam_message info = { PAM_TEXT_INFO, "Info" };
     struct pam_message rejected = { PAM_PROMPT_ECHO_ON, "Username" };

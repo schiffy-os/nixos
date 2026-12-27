@@ -24,4 +24,4 @@ let
     binName = "networking-tests";
     postInstall = ''"$out/bin/networking-tests"'';
   };
-in assert (import ../eval.nix { inherit system; }).roamingProfiles; tests
+in assert (import ../eval.nix { inherit inputs system; }).roamingProfiles; tests

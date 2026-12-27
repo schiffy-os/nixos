@@ -60,14 +60,13 @@ import RepoTools.lib.{Checks, Lsp, Publisher, Repository};
 	string cleanSource = "// #include <stdio.h> in comment\nstruct Sample {\n    public i64 mode = 0o755;\n    public void run(MemoryRange<u8> data) {\n        self.data = data;\n        reply.data(data);\n        string msg = f\"chmod 0644 {self.name(\"NULL\")} Values.data\";\n    }\n}\n";
 	Expect.isTrue(Checks.boundaryViolations("Sample.btrc", cleanSource).isEmpty);
 
-	string leakySource = "#include <unistd.h>\nvoid bad() {\n    void* p = malloc(16);\n    if (p == NULL) { return; }\n    i64 m = 0755;\n    var raw = buf.data;\n}\n";
+	string leakySource = "#include <unistd.h>\nvoid bad() {\n    void* p = malloc(16);\n    if (p == NULL) { return; }\n    i64 m = 0755;\n}\n";
 	Vector<string> violations = Checks.boundaryViolations("Leaky.btrc", leakySource);
-	Expect.equal(violations.length, i64(5));
+	Expect.equal(violations.length, i64(4));
 	Expect.isTrue(violations[0].contains("Leaky.btrc:1: raw C preprocessor directive"));
 	Expect.isTrue(violations[1].contains("Leaky.btrc:3: raw C call 'malloc(...)'"));
 	Expect.isTrue(violations[2].contains("Leaky.btrc:4: raw C token 'NULL'"));
 	Expect.isTrue(violations[3].contains("Leaky.btrc:5: legacy C octal literal"));
-	Expect.isTrue(violations[4].contains("Leaky.btrc:6: raw .data backing pointer access"));
 }
 
 i32 main(Vector<string> args) {

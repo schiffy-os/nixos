@@ -8,11 +8,6 @@ SleepLockNative = { path = "../../../../../config/system/nixos/sleep/helpers/nat
 
 [[native.libraries]]
 os = ["linux"]
-system = "pam"
-modules = ["SleepHelperTests.RawTestNative"]
-
-[[native.libraries]]
-os = ["linux"]
 pkg-config = "libdrm"
 modules = ["SleepHelperTests.RawTestNative"]
 
