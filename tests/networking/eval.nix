@@ -13,13 +13,15 @@ let
       system.stateVersion = "24.11";
     } ];
   }).config;
-  fixed = evaluate { lanSubnet = "192.168.50.0/24"; };
+  fixed = evaluate { lanSubnet = "192.168.50.0/24"; trustedSubnets = [ "10.6.0.0/24" ]; };
   roaming = evaluate { trustedConnections = [ "11111111-1111-4111-8111-111111111111" ]; ports.tcp = [ 8080 ]; };
   roamingWifi = evaluate { roaming = true; };
   closed = evaluate {};
   quiet = evaluate { wifi.backgroundScan = { signalThreshold = -76; recurringInterval = null; }; };
 in
 assert lib.hasInfix "-s 192.168.50.0/24" fixed.networking.firewall.extraCommands;
+assert lib.hasInfix "-s 10.6.0.0/24" fixed.networking.firewall.extraCommands;
+assert lib.hasInfix "-s 10.6.0.0/24" fixed.networking.firewall.extraStopCommands;
 assert fixed.networking.networkmanager.dispatcherScripts == [];
 assert !(fixed.systemd.services ? "nixos-network-trust@");
 assert roaming.settings.networking.lanSubnet == null;

@@ -39,23 +39,44 @@
         "type": "github"
       }
     },
+    "btrc-vscode": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798482662,
+        "narHash": "sha256-NAO9TgxxE9QC5oUGtuzMq9DKSsQ9tq8HVvK6V1DJNoA=",
+        "owner": "btr-apps",
+        "repo": "btrc-vscode",
+        "rev": "dee27c53ac44309c81f29c38c9f036371f73ccb9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "btr-apps",
+        "repo": "btrc-vscode",
+        "type": "github"
+      }
+    },
     "btrci": {
       "inputs": {
         "btrc": [
-          "btrc-v1"
+          "btrc"
         ],
         "nixpkgs": [
           "btrci",
           "btrc",
           "nixpkgs"
+        ],
+        "nixpkgs-darwin": [
+          "btrci",
+          "btrc",
+          "nixpkgs-darwin"
         ]
       },
       "locked": {
-        "lastModified": 1797365971,
-        "narHash": "sha256-Ge+26eC2edZsG1LDR48oeLLCiQfalRqWjNtquNeTq7E=",
+        "lastModified": 1798398987,
+        "narHash": "sha256-UvnrrMER28WXeKmVPY+ThOr/TaRweOxHHXTlt80njEc=",
         "owner": "btr-apps",
         "repo": "btrci",
-        "rev": "2ea5c6c087b357cd3d2e03e9e6c183a0b10b4384",
+        "rev": "69849da65022cc952d395cbc98ceabf62de329f8",
         "type": "github"
       },
       "original": {
@@ -67,7 +88,7 @@
     "btrdrive": {
       "inputs": {
         "btrc": [
-          "btrc-v1"
+          "btrc"
         ],
         "nixpkgs": [
           "nixpkgs"
@@ -79,11 +100,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797365492,
-        "narHash": "sha256-BR6rcYD4365Lys54q25h1FGcXRUiRZoAaArALHI0BG4=",
+        "lastModified": 1798452140,
+        "narHash": "sha256-oeugey7kmoT4J9KezQ43UaL4Q5IZHoVAWFmFKlRLNfE=",
         "owner": "btr-apps",
         "repo": "btrdrive",
-        "rev": "25cc5dc0cf80f8b74ef25e6044ade92ae87cf8e9",
+        "rev": "8d2b3dd6ad9a8f5ad3ed92a979b46faa4da944ec",
         "type": "github"
       },
       "original": {
@@ -146,18 +167,23 @@
     "btrvpn": {
       "inputs": {
         "btrc": [
-          "btrc-v1"
+          "btrc"
         ],
         "nixpkgs": [
           "nixpkgs"
+        ],
+        "nixpkgs-darwin": [
+          "btrvpn",
+          "btrc",
+          "nixpkgs-darwin"
         ]
       },
       "locked": {
-        "lastModified": 1797190518,
-        "narHash": "sha256-rVJcBSfG5T7oK2UyIodYuLICDLNjZ5Etw0GhFf7gc3o=",
+        "lastModified": 1798399678,
+        "narHash": "sha256-Yrkqa+AZ+e7iVdRJ8yt9JwI1sPd6HGDhaN3B2xa+Ie4=",
         "owner": "btr-apps",
         "repo": "btrvpn",
-        "rev": "5855377a60abfb3b66d98292f29378656b988a9f",
+        "rev": "cf84eef3f19dc2ffb6da799c51252c511ecd6da1",
         "type": "github"
       },
       "original": {
@@ -1152,6 +1178,7 @@
       "inputs": {
         "btrc": "btrc",
         "btrc-v1": "btrc-v1",
+        "btrc-vscode": "btrc-vscode",
         "btrci": "btrci",
         "btrdrive": "btrdrive",
         "btremu": "btremu",

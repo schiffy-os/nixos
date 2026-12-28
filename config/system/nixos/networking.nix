@@ -49,8 +49,10 @@ let
     [ "$2" != up ] || exec ${setBackgroundScan} "$1"
   '';
   ##### Firewall Functions #####
-  mkIptablesRule = { action, proto, port }: ''iptables -${action} nixos-fw -p ${proto} --dport ${toString port} -s ${config.settings.networking.lanSubnet} -j nixos-fw-accept${lib.optionalString (action == "D") " || true"}'';
-  mkPortRules = { action, protos, ports }: lib.concatStringsSep "\n" (lib.lists.flatten (map (proto: map (port: mkIptablesRule { inherit action port proto; }) ports) protos));
+  allowedSubnets = lib.unique (lib.optional (config.settings.networking.lanSubnet != null) config.settings.networking.lanSubnet
+    ++ config.settings.networking.trustedSubnets);
+  mkIptablesRule = { action, proto, port, subnet }: ''iptables -${action} nixos-fw -p ${proto} --dport ${toString port} -s ${subnet} -j nixos-fw-accept${lib.optionalString (action == "D") " || true"}'';
+  mkPortRules = { action, protos, ports }: lib.concatStringsSep "\n" (lib.lists.flatten (map (subnet: map (proto: map (port: mkIptablesRule { inherit action port proto subnet; }) ports) protos) allowedSubnets));
   mkServiceRules = action: lib.concatStringsSep "\n" (lib.remove null [
     (lib.optionalString config.services.openssh.enable (mkPortRules { inherit action; protos = ["tcp"]; ports = [ 22 ]; })) # SSH
     (lib.optionalString config.services.avahi.enable (mkPortRules { inherit action; protos = ["tcp" "udp"]; ports = [ 5353 ]; })) # Avahi
@@ -100,9 +102,9 @@ in {
       enable = true;
       allowedTCPPorts = [];
       allowedUDPPorts = [];
-      extraCommands = lib.optionalString (config.settings.networking.lanSubnet != null) (mkServiceRules "A")
+      extraCommands = lib.optionalString (allowedSubnets != []) (mkServiceRules "A")
         + lib.optionalString roaming "\n${reconcile}";
-      extraStopCommands = lib.optionalString (config.settings.networking.lanSubnet != null) (mkServiceRules "D")
+      extraStopCommands = lib.optionalString (allowedSubnets != []) (mkServiceRules "D")
         + lib.optionalString roaming "\n${reconcile} --stop";
     };
   };

@@ -12,6 +12,7 @@
   settings.networking = {
     forwardAgentHosts = [ "STEAM-DECK-OLED" "STEAM-DECK-OLED.local" "192.168.50.52" ];
     lanSubnet = host.network.lanSubnet;
+    trustedSubnets = host.network.trustedSubnets;
     primaryInterface = host.network.primaryInterface;
   };
   services = {

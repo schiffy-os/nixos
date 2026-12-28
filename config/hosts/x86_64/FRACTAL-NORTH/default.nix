@@ -24,6 +24,7 @@ let
   network = {
     primaryInterface = "eno2";  # onboard NIC; TB ethernet (eth0) deprioritized
     lanSubnet        = "192.168.50.0/24";
+    trustedSubnets   = [ "10.6.0.0/24" ];  # home router WireGuard VPN subnet
     unmanagedMacs    = [ "24:f5:a2:f1:4d:9b" ];  # Linksys USB3GIGV1 dongle (breaks WoL routing)
   };
   audio = {

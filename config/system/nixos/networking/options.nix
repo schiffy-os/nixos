@@ -4,6 +4,7 @@ let
 in {
   options = with lib.types; {
     settings.networking.lanSubnet = mkSetting (nullOr str) null; # Fixed networks can opt into subnet-scoped inbound access.
+    settings.networking.trustedSubnets = mkSetting (listOf str) []; # Additional fixed trusted CIDRs allowed inbound access (for example home WireGuard VPN).
     settings.networking.roaming = mkSetting bool false; # Roaming hosts trust declared Wi-Fi/profiles and runtime-trusted connections.
     settings.networking.trustedConnections = mkSetting (listOf str) []; # NetworkManager profile UUIDs; inbound access follows their current subnets.
     settings.networking.trustedWiFi = mkSetting (listOf str) [ "schi-fi" "🐻" ]; # WPA2/WPA3 Wi-Fi SSIDs trusted on roaming hosts across reinstalls and machines.

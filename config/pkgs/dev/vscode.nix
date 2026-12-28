@@ -13,15 +13,16 @@ let
     buildPhase = ''
       export HOME="$TMPDIR"
       mkdir -p stage
-      cp ${./btrc-vscode/extension.js} stage/extension.js
-      cp ${pkgs.nixos-icons}/share/icons/hicolor/128x128/apps/nix-snowflake.png stage/icon.png
-      printf 'btrc language support\n' > stage/README.md
+      cp ${inputs.btrc-vscode}/extension.js stage/extension.js
+      cp ${inputs.btrc-vscode}/icon.png stage/icon.png
+      cp ${inputs.btrc-vscode}/README.md stage/README.md
+      cp ${inputs.btrc-vscode}/LICENSE.txt stage/LICENSE.txt
       btrc-editor extension stage > /dev/null
     '';
     installPhase = ''
       extDir="$out/share/vscode/extensions/btrc-dev.btrc"
       mkdir -p "$extDir"
-      cp stage/package.json stage/grammar.json stage/language.json stage/extension.js stage/icon.png stage/README.md "$extDir/"
+      cp stage/package.json stage/grammar.json stage/language.json stage/extension.js stage/icon.png stage/README.md stage/LICENSE.txt "$extDir/"
     '';
     passthru = {
       vscodeExtPublisher = "btrc-dev";
